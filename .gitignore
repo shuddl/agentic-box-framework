@@ -399,3 +399,10 @@ FodyWeavers.xsd
 
 # JetBrains Rider
 *.sln.iml
+
+# Frontend build artifacts
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+.env.local
+.env*.local

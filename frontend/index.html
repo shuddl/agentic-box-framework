@@ -1,0 +1,791 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AgentBox Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0a0a0a;--bg-card:#111;--bg-card-hover:#161616;--bg-sidebar:#0e0e0e;
+  --border:#222;--border-hover:#22c55e;
+  --text:#fafafa;--text-dim:#888;--text-muted:#555;
+  --accent:#22c55e;--accent-dim:rgba(34,197,94,.12);
+  --blue:#3b82f6;--red:#ef4444;--yellow:#eab308;--gray:#6b7280;
+  --sidebar-w:240px;--header-h:56px;
+  --font-body:'Outfit',sans-serif;--font-mono:'JetBrains Mono',monospace;
+  --radius:8px;--radius-lg:12px;
+}
+html{font-size:14px}
+body{font-family:var(--font-body);background:var(--bg);color:var(--text);min-height:100vh;overflow-x:hidden}
+a{color:var(--accent);text-decoration:none}
+button{font-family:var(--font-body);cursor:pointer;border:none;outline:none}
+input,textarea,select{font-family:var(--font-body);background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:var(--radius);padding:10px 14px;outline:none;transition:border-color .2s}
+input:focus,textarea:focus,select:focus{border-color:var(--accent)}
+textarea{resize:vertical}
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:#333;border-radius:3px}
+::-webkit-scrollbar-thumb:hover{background:#555}
+
+/* Layout */
+.layout{display:flex;min-height:100vh}
+.sidebar{width:var(--sidebar-w);background:var(--bg-sidebar);border-right:1px solid var(--border);display:flex;flex-direction:column;position:fixed;top:0;left:0;bottom:0;z-index:100;transition:transform .3s}
+.sidebar-logo{display:flex;align-items:center;gap:10px;padding:20px 18px;font-weight:700;font-size:1.15rem}
+.sidebar-logo-icon{width:32px;height:32px;background:var(--accent);border-radius:6px;display:flex;align-items:center;justify-content:center;color:#000;font-weight:700;font-size:1rem}
+.sidebar-new{margin:0 14px 8px;padding:10px;background:var(--accent);color:#000;border-radius:var(--radius);font-weight:600;font-size:.9rem;text-align:center;transition:opacity .2s}
+.sidebar-new:hover{opacity:.85}
+.sidebar-nav{flex:1;padding:4px 8px}
+.nav-item{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:var(--radius);color:var(--text-dim);font-weight:500;font-size:.92rem;cursor:pointer;transition:all .15s;margin-bottom:2px}
+.nav-item:hover{color:var(--text);background:rgba(255,255,255,.04)}
+.nav-item.active{color:var(--accent);background:var(--accent-dim)}
+.nav-item span.icon{font-size:1.1rem;width:22px;text-align:center}
+.sidebar-footer{padding:14px 18px;border-top:1px solid var(--border);color:var(--text-muted);font-size:.75rem}
+
+.main{margin-left:var(--sidebar-w);flex:1;display:flex;flex-direction:column;min-height:100vh}
+.header{height:var(--header-h);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:0 28px;position:sticky;top:0;background:rgba(10,10,10,.92);backdrop-filter:blur(8px);z-index:50}
+.header-title{font-weight:600;font-size:1.1rem}
+.header-user{color:var(--text-dim);font-size:.85rem;display:flex;align-items:center;gap:6px}
+.content{flex:1;padding:28px;animation:fadeIn .25s ease}
+
+.mobile-toggle{display:none;background:none;color:var(--text);font-size:1.4rem;padding:4px}
+.overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:90}
+
+@keyframes fadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* Cards */
+.card{background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-lg);padding:20px;transition:border-color .2s,transform .2s}
+.card.clickable:hover{border-color:var(--border-hover);transform:translateY(-2px);cursor:pointer}
+
+/* Status dots */
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex-shrink:0}
+.dot-pending{background:var(--gray)}
+.dot-executing{background:var(--blue);animation:pulse 1.5s infinite}
+.dot-completed{background:var(--accent)}
+.dot-failed{background:var(--red)}
+
+/* Badge */
+.badge{display:inline-block;padding:3px 10px;border-radius:20px;font-size:.72rem;font-weight:600;text-transform:uppercase;letter-spacing:.5px}
+.badge-pending{background:rgba(107,114,128,.15);color:var(--gray)}
+.badge-executing{background:rgba(59,130,246,.15);color:var(--blue)}
+.badge-completed{background:rgba(34,197,94,.15);color:var(--accent)}
+.badge-failed{background:rgba(239,68,68,.15);color:var(--red)}
+
+/* Progress bar */
+.progress{height:4px;background:#1a1a1a;border-radius:2px;overflow:hidden;width:100%}
+.progress-bar{height:100%;border-radius:2px;transition:width .5s ease}
+.progress-bar-pending{background:var(--gray)}
+.progress-bar-executing{background:var(--blue)}
+.progress-bar-completed{background:var(--accent)}
+.progress-bar-failed{background:var(--red)}
+
+/* Buttons */
+.btn{padding:10px 20px;border-radius:var(--radius);font-weight:600;font-size:.88rem;transition:all .15s;display:inline-flex;align-items:center;gap:6px}
+.btn-primary{background:var(--accent);color:#000}
+.btn-primary:hover{opacity:.85}
+.btn-secondary{background:transparent;border:1px solid var(--border);color:var(--text)}
+.btn-secondary:hover{border-color:var(--text-dim)}
+.btn-danger{background:transparent;border:1px solid var(--red);color:var(--red)}
+.btn-danger:hover{background:rgba(239,68,68,.1)}
+.btn-sm{padding:6px 14px;font-size:.82rem}
+
+/* Grid */
+.grid-2{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+.grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.grid-4{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+
+/* Filter chips */
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{padding:6px 16px;border-radius:20px;font-size:.82rem;font-weight:500;border:1px solid var(--border);background:transparent;color:var(--text-dim);cursor:pointer;transition:all .15s}
+.chip.active{background:var(--accent-dim);border-color:var(--accent);color:var(--accent)}
+.chip:hover:not(.active){border-color:var(--text-dim)}
+
+/* Loading */
+.spinner{width:20px;height:20px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin .6s linear infinite;margin:0 auto}
+.loading-wrap{display:flex;flex-direction:column;align-items:center;gap:12px;padding:60px 0;color:var(--text-dim);font-size:.9rem}
+
+/* Empty state */
+.empty-state{text-align:center;padding:60px 20px;color:var(--text-dim)}
+.empty-state .icon{font-size:2.5rem;margin-bottom:12px}
+.empty-state p{font-size:.92rem;max-width:320px;margin:0 auto;line-height:1.5}
+
+/* Drop zone */
+.drop-zone{border:2px dashed var(--border);border-radius:var(--radius-lg);padding:32px;text-align:center;color:var(--text-dim);cursor:pointer;transition:border-color .2s,background .2s}
+.drop-zone:hover,.drop-zone.drag-over{border-color:var(--accent);background:var(--accent-dim)}
+.drop-zone .icon{font-size:1.8rem;margin-bottom:8px}
+
+/* Task detail specifics */
+.status-banner{padding:20px;border-radius:var(--radius-lg);display:flex;align-items:center;gap:14px;margin-bottom:20px}
+.status-banner-pending{background:rgba(107,114,128,.08);border:1px solid rgba(107,114,128,.2)}
+.status-banner-executing{background:rgba(59,130,246,.08);border:1px solid rgba(59,130,246,.2)}
+.status-banner-completed{background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.2)}
+.status-banner-failed{background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.2)}
+.metrics-row{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:20px}
+.metric-card{background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius);padding:14px;text-align:center}
+.metric-card .label{font-size:.75rem;color:var(--text-dim);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+.metric-card .value{font-size:1.3rem;font-weight:600;font-family:var(--font-mono)}
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.plan-step{display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)}
+.plan-step:last-child{border-bottom:none}
+.plan-step .step-icon{width:22px;height:22px;display:flex;align-items:center;justify-content:center;font-size:.85rem;flex-shrink:0}
+.step-completed{color:var(--accent)}
+.step-running{color:var(--blue);animation:spin 1.5s linear infinite}
+.step-pending{color:var(--text-muted)}
+.step-failed{color:var(--red)}
+.output-panel{background:#080808;border:1px solid var(--border);border-radius:var(--radius-lg);padding:16px;font-family:var(--font-mono);font-size:.8rem;line-height:1.6;min-height:300px;max-height:500px;overflow-y:auto;white-space:pre-wrap;word-break:break-word;color:#ccc}
+.artifact-item{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:8px}
+.artifact-item:hover{border-color:var(--accent)}
+.artifact-item .name{flex:1;font-size:.88rem}
+.error-box{background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.25);border-radius:var(--radius);padding:16px;color:var(--red);font-size:.9rem;margin-top:16px}
+
+/* Stats bar */
+.stats-bar{display:flex;gap:0;border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden;margin-top:28px}
+.stat-item{flex:1;padding:14px;text-align:center;border-right:1px solid var(--border)}
+.stat-item:last-child{border-right:none}
+.stat-item .label{font-size:.7rem;color:var(--text-dim);text-transform:uppercase;letter-spacing:.5px;margin-bottom:2px}
+.stat-item .value{font-size:1.15rem;font-weight:600;font-family:var(--font-mono)}
+
+/* Settings */
+.settings-section{margin-bottom:28px}
+.settings-section h3{font-size:1rem;margin-bottom:12px;font-weight:600}
+.form-group{margin-bottom:16px}
+.form-group label{display:block;font-size:.82rem;color:var(--text-dim);margin-bottom:6px;font-weight:500}
+.form-group input,.form-group textarea{width:100%;max-width:480px}
+.conn-status{display:inline-flex;align-items:center;gap:6px;font-size:.82rem;margin-left:12px;padding:4px 10px;border-radius:4px}
+.conn-ok{color:var(--accent);background:var(--accent-dim)}
+.conn-fail{color:var(--red);background:rgba(239,68,68,.1)}
+
+/* File card */
+.file-card{display:flex;align-items:center;gap:12px;cursor:pointer}
+.file-card .file-icon{font-size:1.8rem}
+.file-card .file-info{flex:1;min-width:0}
+.file-card .file-name{font-weight:500;font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.file-card .file-meta{font-size:.75rem;color:var(--text-dim);margin-top:2px}
+
+/* Template card */
+.tpl-card{cursor:pointer;text-align:center;padding:24px 16px}
+.tpl-card .tpl-icon{font-size:2rem;margin-bottom:8px}
+.tpl-card .tpl-name{font-weight:600;font-size:.95rem;margin-bottom:4px}
+.tpl-card .tpl-desc{font-size:.78rem;color:var(--text-dim);line-height:1.4}
+
+/* Quick-start cards */
+.qs-card{cursor:pointer;text-align:center;padding:28px 16px}
+.qs-card .qs-icon{font-size:2.2rem;margin-bottom:10px}
+.qs-card .qs-title{font-weight:600;font-size:1rem;margin-bottom:4px}
+.qs-card .qs-desc{font-size:.78rem;color:var(--text-dim)}
+
+/* Task list item */
+.task-item{display:flex;align-items:center;gap:14px;padding:14px 18px;border-bottom:1px solid var(--border);cursor:pointer;transition:background .15s}
+.task-item:hover{background:rgba(255,255,255,.02)}
+.task-item:last-child{border-bottom:none}
+.task-item .ti-info{flex:1;min-width:0}
+.task-item .ti-title{font-weight:500;font-size:.92rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.task-item .ti-meta{font-size:.75rem;color:var(--text-dim);margin-top:2px;display:flex;align-items:center;gap:8px}
+.task-item .ti-right{display:flex;align-items:center;gap:12px;flex-shrink:0}
+
+/* Responsive */
+@media(max-width:1024px){
+  .grid-4{grid-template-columns:repeat(2,1fr)}
+  .two-col{grid-template-columns:1fr}
+  .metrics-row{grid-template-columns:repeat(3,1fr)}
+}
+@media(max-width:768px){
+  .sidebar{transform:translateX(-100%)}
+  .sidebar.open{transform:translateX(0)}
+  .overlay.open{display:block}
+  .main{margin-left:0}
+  .mobile-toggle{display:block}
+  .grid-4,.grid-3{grid-template-columns:repeat(2,1fr)}
+  .grid-2{grid-template-columns:1fr}
+  .metrics-row{grid-template-columns:1fr}
+  .stats-bar{flex-direction:column}
+  .stat-item{border-right:none;border-bottom:1px solid var(--border)}
+  .stat-item:last-child{border-bottom:none}
+}
+@media(max-width:480px){
+  .grid-4,.grid-3,.grid-2{grid-template-columns:1fr}
+  .content{padding:16px}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-logo"><div class="sidebar-logo-icon">A</div>AgentBox</div>
+    <button class="sidebar-new" onclick="AgentBox.navigate('/tasks/new')">+ New Task</button>
+    <nav class="sidebar-nav" id="sidebarNav"></nav>
+    <div class="sidebar-footer">AgentBox v0.1.0</div>
+  </aside>
+  <div class="overlay" id="overlay" onclick="AgentBox.closeSidebar()"></div>
+  <div class="main">
+    <header class="header">
+      <div style="display:flex;align-items:center;gap:12px">
+        <button class="mobile-toggle" onclick="AgentBox.toggleSidebar()">☰</button>
+        <div class="header-title" id="headerTitle">Dashboard</div>
+      </div>
+      <div class="header-user">👤 <span id="headerUser">demo-user</span></div>
+    </header>
+    <main class="content" id="app"></main>
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+/* ── Helpers ── */
+function escHtml(s){
+  if(s==null) return '';
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+function formatBytes(b){
+  if(!b||b===0)return '0 B';
+  const u=['B','KB','MB','GB'];let i=0;let v=b;
+  while(v>=1024&&i<u.length-1){v/=1024;i++}
+  return v.toFixed(i?1:0)+' '+u[i];
+}
+function timeAgo(d){
+  if(!d)return '—';
+  const s=Math.floor((Date.now()-new Date(d).getTime())/1000);
+  if(s<60)return 'just now';if(s<3600)return Math.floor(s/60)+'m ago';
+  if(s<86400)return Math.floor(s/3600)+'h ago';
+  return Math.floor(s/86400)+'d ago';
+}
+function fmtDuration(ms){
+  if(!ms||ms<=0)return '0s';
+  const s=Math.floor(ms/1000);
+  if(s<60)return s+'s';
+  const m=Math.floor(s/60);const r=s%60;
+  return m+'m '+r+'s';
+}
+function statusClass(s){return (s||'pending').toLowerCase()}
+function pct(cur,tot){return tot>0?Math.round((cur/tot)*100):0}
+
+/* ── Demo data ── */
+const DEMO_TEMPLATES=[
+  {id:'t1',name:'Deep Research',slug:'research',category:'Research',description:'Comprehensive research on any topic with sourced findings.',inputSchema:{},estimatedSteps:8,estimatedSeconds:120,usageCount:342},
+  {id:'t2',name:'Content Writer',slug:'content',category:'Content',description:'Generate blog posts, articles, and marketing copy.',inputSchema:{},estimatedSteps:5,estimatedSeconds:90,usageCount:218},
+  {id:'t3',name:'Data Analysis',slug:'analysis',category:'Analysis',description:'Analyze datasets and generate visual insights.',inputSchema:{},estimatedSteps:6,estimatedSeconds:100,usageCount:156},
+  {id:'t4',name:'Code Review',slug:'code-review',category:'Development',description:'Review code for bugs, performance, and best practices.',inputSchema:{},estimatedSteps:4,estimatedSeconds:60,usageCount:189},
+  {id:'t5',name:'Document Summary',slug:'summarize',category:'Content',description:'Summarize long documents into key takeaways.',inputSchema:{},estimatedSteps:3,estimatedSeconds:45,usageCount:410},
+  {id:'t6',name:'Language Translator',slug:'translate',category:'Content',description:'Translate text between 50+ languages accurately.',inputSchema:{},estimatedSteps:2,estimatedSeconds:30,usageCount:275}
+];
+
+const DEMO_TASKS=[
+  {id:'demo-1',userId:'demo-user',title:'Research AI agent frameworks',description:'Comprehensive analysis of modern AI agent frameworks.',status:'completed',plan:['Identify frameworks','Compare features','Benchmark performance','Write report'],currentStep:4,totalSteps:4,inputData:{},outputData:{summary:'Analysis complete. Top frameworks: LangChain, CrewAI, AutoGen.'},artifacts:[{id:'a1',filename:'report.pdf',size:245000,type:'application/pdf'}],executionLog:['Starting research...\n','Found 12 frameworks.\n','Comparing features across dimensions.\n','Benchmarking performance metrics.\n','Generating final report.\n','✓ Complete'],tokensUsed:12840,costCents:4.2,createdAt:new Date(Date.now()-7200000).toISOString(),startedAt:new Date(Date.now()-7100000).toISOString(),completedAt:new Date(Date.now()-3600000).toISOString(),errorMessage:null},
+  {id:'demo-2',userId:'demo-user',title:'Generate Q3 marketing copy',description:'Create marketing materials for Q3 campaign.','status':'executing',plan:['Analyze brief','Draft headlines','Write body copy','Review & polish'],currentStep:2,totalSteps:4,inputData:{},outputData:null,artifacts:[],executionLog:['Reading campaign brief...\n','Drafting headline variants...\n'],tokensUsed:3200,costCents:1.1,createdAt:new Date(Date.now()-1800000).toISOString(),startedAt:new Date(Date.now()-1700000).toISOString(),completedAt:null,errorMessage:null},
+  {id:'demo-3',userId:'demo-user',title:'Translate docs to Spanish',description:'Translate user documentation to Spanish.','status':'pending',plan:['Parse documents','Translate sections','Quality check'],currentStep:0,totalSteps:3,inputData:{},outputData:null,artifacts:[],executionLog:[],tokensUsed:0,costCents:0,createdAt:new Date(Date.now()-600000).toISOString(),startedAt:null,completedAt:null,errorMessage:null},
+  {id:'demo-4',userId:'demo-user',title:'Code review: auth module',description:'Review authentication module for security issues.','status':'failed',plan:['Parse codebase','Static analysis','Security scan','Generate report'],currentStep:3,totalSteps:4,inputData:{},outputData:null,artifacts:[],executionLog:['Parsing codebase...\n','Running static analysis...\n','Security scan encountered error.\n'],tokensUsed:5400,costCents:1.8,createdAt:new Date(Date.now()-86400000).toISOString(),startedAt:new Date(Date.now()-86300000).toISOString(),completedAt:new Date(Date.now()-82800000).toISOString(),errorMessage:'Security scanner timed out after 120s. Partial results available.'}
+];
+
+const DEMO_FILES=[
+  {id:'f1',filename:'report.pdf',taskId:'demo-1',size:245000,uploadedAt:new Date(Date.now()-3600000).toISOString()},
+  {id:'f2',filename:'campaign-brief.docx',taskId:'demo-2',size:52000,uploadedAt:new Date(Date.now()-7200000).toISOString()},
+  {id:'f3',filename:'dataset.csv',taskId:null,size:1840000,uploadedAt:new Date(Date.now()-86400000).toISOString()}
+];
+
+/* ── API ── */
+function getApiUrl(){return localStorage.getItem('agentbox_api_url')||'https://agentbox-engine.prettygood.workers.dev'}
+function getUserId(){return localStorage.getItem('agentbox_user_id')||'demo-user'}
+function apiHeaders(extra){return Object.assign({'x-user-id':getUserId(),'Content-Type':'application/json'},extra||{})}
+
+async function apiFetch(path,opts){
+  opts=opts||{};
+  const url=getApiUrl()+path;
+  const headers=apiHeaders(opts.headers);
+  try{
+    const r=await fetch(url,Object.assign({},opts,{headers}));
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    return await r.json();
+  }catch(e){
+    console.warn('API error:',e.message);
+    return null;
+  }
+}
+
+/* ── State ── */
+let currentRoute='';
+let activeSSE=null;
+let uploadedFiles=[];
+
+/* ── Navigation ── */
+const NAV_ITEMS=[
+  {hash:'#/',label:'Dashboard',icon:'🏠'},
+  {hash:'#/tasks',label:'Tasks',icon:'📋'},
+  {hash:'#/workspace',label:'Workspace',icon:'📁'},
+  {hash:'#/settings',label:'Settings',icon:'⚙️'}
+];
+
+function renderNav(){
+  const nav=document.getElementById('sidebarNav');
+  nav.innerHTML=NAV_ITEMS.map(n=>{
+    const active=(location.hash||'#/')===n.hash||(n.hash!=='#/'&&(location.hash||'#/').startsWith(n.hash));
+    return '<div class="nav-item'+(active?' active':'')+'" onclick="AgentBox.navigate(\''+n.hash.slice(1)+'\')"><span class="icon">'+n.icon+'</span>'+escHtml(n.label)+'</div>';
+  }).join('');
+}
+
+function navigate(path){
+  location.hash=path.startsWith('#')?path:'#'+path;
+}
+
+function closeSidebar(){
+  document.getElementById('sidebar').classList.remove('open');
+  document.getElementById('overlay').classList.remove('open');
+}
+function toggleSidebar(){
+  document.getElementById('sidebar').classList.toggle('open');
+  document.getElementById('overlay').classList.toggle('open');
+}
+
+async function route(){
+  closeSidebar();
+  if(activeSSE){activeSSE.close();activeSSE=null}
+  const hash=location.hash||'#/';
+  const app=document.getElementById('app');
+  document.getElementById('headerUser').textContent=getUserId();
+  renderNav();
+
+  if(hash==='#/'||hash==='#'){
+    document.getElementById('headerTitle').textContent='Dashboard';
+    await renderDashboard(app);
+  }else if(hash==='#/tasks/new'){
+    document.getElementById('headerTitle').textContent='Create Task';
+    renderCreateTask(app);
+  }else if(hash.startsWith('#/tasks/')){
+    document.getElementById('headerTitle').textContent='Task Detail';
+    const id=hash.split('/')[2];
+    await renderTaskDetail(app,id);
+  }else if(hash==='#/tasks'){
+    document.getElementById('headerTitle').textContent='Tasks';
+    await renderTasksList(app);
+  }else if(hash==='#/workspace'){
+    document.getElementById('headerTitle').textContent='Workspace';
+    await renderWorkspace(app);
+  }else if(hash==='#/settings'){
+    document.getElementById('headerTitle').textContent='Settings';
+    renderSettings(app);
+  }else{
+    app.innerHTML='<div class="empty-state"><div class="icon">🔍</div><p>Page not found</p></div>';
+  }
+}
+
+/* ── Dashboard ── */
+async function renderDashboard(el){
+  el.innerHTML='<div class="loading-wrap"><div class="spinner"></div>Loading dashboard...</div>';
+  const data=await apiFetch('/api/tasks');
+  const tasks=(data&&Array.isArray(data))?data:DEMO_TASKS;
+
+  const running=tasks.filter(t=>t.status==='executing').length;
+  const completed=tasks.filter(t=>t.status==='completed').length;
+  const totalTokens=tasks.reduce((a,t)=>a+(t.tokensUsed||0),0);
+  const totalCost=tasks.reduce((a,t)=>a+(t.costCents||0),0);
+
+  el.innerHTML=`
+    <h2 style="font-size:1.5rem;font-weight:700;margin-bottom:4px">Welcome back 👋</h2>
+    <p style="color:var(--text-dim);margin-bottom:24px">What would you like to accomplish today?</p>
+    <div class="grid-4" style="margin-bottom:28px">
+      <div class="card clickable qs-card" onclick="AgentBox.navigate('/tasks/new?tpl=research')"><div class="qs-icon">🔬</div><div class="qs-title">Research</div><div class="qs-desc">Deep dive on any topic</div></div>
+      <div class="card clickable qs-card" onclick="AgentBox.navigate('/tasks/new?tpl=content')"><div class="qs-icon">✍️</div><div class="qs-title">Content</div><div class="qs-desc">Write articles & copy</div></div>
+      <div class="card clickable qs-card" onclick="AgentBox.navigate('/tasks/new?tpl=analysis')"><div class="qs-icon">📊</div><div class="qs-title">Analysis</div><div class="qs-desc">Analyze data & trends</div></div>
+      <div class="card clickable qs-card" onclick="AgentBox.navigate('/tasks/new?tpl=custom')"><div class="qs-icon">✨</div><div class="qs-title">Custom</div><div class="qs-desc">Anything you need</div></div>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+      <h3 style="font-size:1.05rem;font-weight:600">Recent Tasks</h3>
+      <a href="#/tasks" style="font-size:.82rem">View all →</a>
+    </div>
+    <div class="card" style="padding:0;overflow:hidden" id="dashTasks"></div>
+    <div class="stats-bar">
+      <div class="stat-item"><div class="label">Total Tasks</div><div class="value">${tasks.length}</div></div>
+      <div class="stat-item"><div class="label">Running</div><div class="value" style="color:var(--blue)">${running}</div></div>
+      <div class="stat-item"><div class="label">Completed</div><div class="value" style="color:var(--accent)">${completed}</div></div>
+      <div class="stat-item"><div class="label">Tokens Used</div><div class="value">${totalTokens.toLocaleString()}</div></div>
+      <div class="stat-item"><div class="label">Est. Cost</div><div class="value">$${(totalCost/100).toFixed(2)}</div></div>
+    </div>
+  `;
+  const cont=document.getElementById('dashTasks');
+  if(!tasks.length){
+    cont.innerHTML='<div class="empty-state"><div class="icon">📭</div><p>No tasks yet. Create one to get started!</p></div>';
+  }else{
+    cont.innerHTML=tasks.slice(0,5).map(renderTaskItem).join('');
+  }
+}
+
+function renderTaskItem(t){
+  const sc=statusClass(t.status);
+  const p=pct(t.currentStep||0,t.totalSteps||1);
+  return `<div class="task-item" onclick="AgentBox.navigate('/tasks/${escHtml(t.id)}')">
+    <span class="dot dot-${sc}"></span>
+    <div class="ti-info">
+      <div class="ti-title">${escHtml(t.title||t.id)}</div>
+      <div class="ti-meta"><span>${timeAgo(t.createdAt)}</span><span>Step ${t.currentStep||0}/${t.totalSteps||0}</span></div>
+    </div>
+    <div class="ti-right">
+      <div class="progress" style="width:80px"><div class="progress-bar progress-bar-${sc}" style="width:${p}%"></div></div>
+      <span class="badge badge-${sc}">${escHtml(t.status)}</span>
+    </div>
+  </div>`;
+}
+
+/* ── Create Task ── */
+function renderCreateTask(el){
+  const urlParams=new URLSearchParams(location.hash.split('?')[1]||'');
+  const presetTpl=urlParams.get('tpl')||'';
+
+  el.innerHTML=`
+    <div style="max-width:720px;margin:0 auto">
+      <h2 style="font-size:1.3rem;font-weight:700;margin-bottom:20px">Create a New Task</h2>
+      <div class="form-group"><label>Title (optional)</label><input id="ctTitle" placeholder="Give your task a name..." style="width:100%"></div>
+      <div class="form-group"><label>What do you want to accomplish?</label><textarea id="ctInstruction" rows="5" style="width:100%" placeholder="Describe your task in detail..."></textarea></div>
+      <h3 style="font-size:.95rem;font-weight:600;margin:20px 0 12px">Or start from a template</h3>
+      <div class="grid-3" style="margin-bottom:20px" id="ctTemplates"></div>
+      <div class="form-group"><label>Attachments</label>
+        <div class="drop-zone" id="dropZone"><div class="icon">📎</div><div>Drop files here or click to browse</div>
+          <input type="file" id="fileInput" multiple style="display:none">
+        </div>
+        <div id="fileList" style="margin-top:8px"></div>
+      </div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px">
+        <button class="btn btn-secondary" onclick="AgentBox.navigate('/')">Cancel</button>
+        <button class="btn btn-primary" id="ctSubmit">🚀 Start Task</button>
+      </div>
+    </div>
+  `;
+
+  const tplCont=document.getElementById('ctTemplates');
+  tplCont.innerHTML=DEMO_TEMPLATES.map(t=>{
+    const sel=presetTpl===t.slug?' style="border-color:var(--accent)"':'';
+    return `<div class="card clickable tpl-card" data-slug="${escHtml(t.slug)}"${sel} onclick="AgentBox.selectTemplate('${escHtml(t.slug)}')"><div class="tpl-icon">${categoryIcon(t.category)}</div><div class="tpl-name">${escHtml(t.name)}</div><div class="tpl-desc">${escHtml(t.description)}</div></div>`;
+  }).join('');
+
+  if(presetTpl&&presetTpl!=='custom'){
+    const tpl=DEMO_TEMPLATES.find(t=>t.slug===presetTpl);
+    if(tpl)document.getElementById('ctInstruction').value=tpl.description;
+  }
+
+  // File drag-and-drop
+  const dz=document.getElementById('dropZone');
+  const fi=document.getElementById('fileInput');
+  dz.addEventListener('click',()=>fi.click());
+  dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('drag-over')});
+  dz.addEventListener('dragleave',()=>dz.classList.remove('drag-over'));
+  dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('drag-over');handleFiles(e.dataTransfer.files)});
+  fi.addEventListener('change',()=>handleFiles(fi.files));
+
+  document.getElementById('ctSubmit').addEventListener('click',submitTask);
+}
+
+function categoryIcon(c){
+  const m={Research:'🔬',Content:'✍️',Analysis:'📊',Development:'💻'};
+  return m[c]||'✨';
+}
+
+window.AgentBox={navigate,closeSidebar,toggleSidebar,selectTemplate:function(slug){
+  const cards=document.querySelectorAll('#ctTemplates .tpl-card');
+  cards.forEach(c=>{c.style.borderColor=c.dataset.slug===slug?'var(--accent)':'var(--border)'});
+  const tpl=DEMO_TEMPLATES.find(t=>t.slug===slug);
+  if(tpl){
+    const ta=document.getElementById('ctInstruction');
+    if(ta&&!ta.value)ta.value=tpl.description;
+  }
+}};
+
+function handleFiles(fileList){
+  uploadedFiles=Array.from(fileList);
+  const fl=document.getElementById('fileList');
+  if(!fl)return;
+  fl.innerHTML=uploadedFiles.map((f,i)=>`<div style="display:flex;align-items:center;gap:8px;padding:4px 0;font-size:.85rem"><span>📄</span><span>${escHtml(f.name)}</span><span style="color:var(--text-dim)">${formatBytes(f.size)}</span><button style="background:none;color:var(--red);font-size:.8rem;padding:2px 6px" onclick="AgentBox.removeFile(${i})">✕</button></div>`).join('');
+}
+window.AgentBox.removeFile=function(i){uploadedFiles.splice(i,1);handleFiles(uploadedFiles)};
+
+async function submitTask(){
+  const instruction=document.getElementById('ctInstruction').value.trim();
+  if(!instruction){document.getElementById('ctInstruction').style.borderColor='var(--red)';return}
+  const title=document.getElementById('ctTitle').value.trim();
+  const btn=document.getElementById('ctSubmit');
+  btn.disabled=true;btn.textContent='Starting...';
+
+  // Upload files first if any
+  if(uploadedFiles.length){
+    try{
+      const fd=new FormData();
+      uploadedFiles.forEach(f=>fd.append('files[]',f));
+      await fetch(getApiUrl()+'/api/files/upload',{method:'POST',headers:{'x-user-id':getUserId()},body:fd});
+    }catch(e){console.warn('File upload failed:',e)}
+  }
+
+  const body={instruction};
+  if(title)body.title=title;
+  const selTpl=document.querySelector('#ctTemplates .tpl-card[style*="accent"]');
+  if(selTpl)body.templateSlug=selTpl.dataset.slug;
+
+  const result=await apiFetch('/api/tasks',{method:'POST',body:JSON.stringify(body)});
+  if(result&&result.id){
+    navigate('/tasks/'+result.id);
+  }else{
+    // Demo fallback
+    const demoId='demo-'+Date.now();
+    DEMO_TASKS.unshift({id:demoId,userId:getUserId(),title:title||'New Task',description:instruction,status:'executing',plan:['Initialize','Process','Finalize'],currentStep:1,totalSteps:3,inputData:{},outputData:null,artifacts:[],executionLog:['Starting task...\n'],tokensUsed:0,costCents:0,createdAt:new Date().toISOString(),startedAt:new Date().toISOString(),completedAt:null,errorMessage:null});
+    navigate('/tasks/'+demoId);
+  }
+}
+
+/* ── Task Detail ── */
+async function renderTaskDetail(el,id){
+  el.innerHTML='<div class="loading-wrap"><div class="spinner"></div>Loading task...</div>';
+  let task=await apiFetch('/api/tasks/'+id);
+  if(!task)task=DEMO_TASKS.find(t=>t.id===id)||([...DEMO_TASKS][0]&&{...DEMO_TASKS[0],id});
+  if(!task){el.innerHTML='<div class="empty-state"><div class="icon">🔍</div><p>Task not found</p></div>';return}
+
+  renderTaskDetailContent(el,task);
+
+  // SSE for live tasks
+  if(task.status==='pending'||task.status==='executing'){
+    connectSSE(id,el,task);
+  }
+}
+
+function renderTaskDetailContent(el,task){
+  const sc=statusClass(task.status);
+  const p=pct(task.currentStep||0,task.totalSteps||1);
+  const elapsed=task.startedAt?fmtDuration((task.completedAt?new Date(task.completedAt):new Date()).getTime()-new Date(task.startedAt).getTime()):'—';
+  const plan=task.plan||[];
+  const logs=(task.executionLog||[]).join('');
+  const artifacts=task.artifacts||[];
+
+  el.innerHTML=`
+    <div style="margin-bottom:16px"><button class="btn btn-secondary btn-sm" onclick="AgentBox.navigate('/tasks')">← Back to Tasks</button></div>
+    <div class="status-banner status-banner-${sc}">
+      <span class="dot dot-${sc}" style="width:12px;height:12px"></span>
+      <div style="flex:1">
+        <div style="font-weight:600;font-size:1.1rem">${escHtml(task.title||task.id)}</div>
+        <div style="font-size:.82rem;color:var(--text-dim);margin-top:2px">${escHtml(task.description||'')}</div>
+      </div>
+      <span class="badge badge-${sc}">${escHtml(task.status)}</span>
+    </div>
+    <div class="progress" style="height:6px;margin-bottom:20px"><div class="progress-bar progress-bar-${sc}" style="width:${p}%"></div></div>
+    <div class="metrics-row">
+      <div class="metric-card"><div class="label">Elapsed</div><div class="value">${elapsed}</div></div>
+      <div class="metric-card"><div class="label">Tokens</div><div class="value">${(task.tokensUsed||0).toLocaleString()}</div></div>
+      <div class="metric-card"><div class="label">Est. Cost</div><div class="value">$${((task.costCents||0)/100).toFixed(2)}</div></div>
+    </div>
+    <div class="two-col">
+      <div>
+        <h3 style="font-size:1rem;font-weight:600;margin-bottom:12px">Execution Plan</h3>
+        <div class="card" style="padding:12px 16px" id="planSteps">
+          ${plan.length?plan.map((s,i)=>renderPlanStep(s,i,task.currentStep||0,task.totalSteps||0,task.status)).join(''):'<div style="color:var(--text-dim);font-size:.85rem;padding:8px 0">No plan available</div>'}
+        </div>
+      </div>
+      <div>
+        <h3 style="font-size:1rem;font-weight:600;margin-bottom:12px">Live Output</h3>
+        <div class="output-panel" id="outputPanel">${escHtml(logs)||'Waiting for output...'}</div>
+      </div>
+    </div>
+    ${artifacts.length?`<h3 style="font-size:1rem;font-weight:600;margin:20px 0 12px">Artifacts</h3><div id="artifactsSection">${artifacts.map(a=>`<div class="artifact-item"><span>📄</span><span class="name">${escHtml(a.filename||a.id)}</span><span style="color:var(--text-dim);font-size:.78rem">${formatBytes(a.size||0)}</span><a href="${getApiUrl()}/api/files/${escHtml(a.id)}" class="btn btn-secondary btn-sm" target="_blank">Download</a></div>`).join('')}</div>`:'<div id="artifactsSection"></div>'}
+    ${task.errorMessage?`<div class="error-box">⚠️ ${escHtml(task.errorMessage)}</div>`:''}
+    ${(task.status==='pending'||task.status==='executing')?`<div style="margin-top:20px;text-align:right"><button class="btn btn-danger" onclick="AgentBox.cancelTask('${escHtml(task.id)}')">Cancel Task</button></div>`:''}
+  `;
+}
+
+function renderPlanStep(label,idx,currentStep,totalSteps,status){
+  let cls='step-pending',icon='○';
+  if(idx<currentStep){cls='step-completed';icon='✓'}
+  else if(idx===currentStep&&(status==='executing')){cls='step-running';icon='◐'}
+  else if(status==='failed'&&idx===currentStep){cls='step-failed';icon='✕'}
+  return `<div class="plan-step"><div class="step-icon ${cls}">${icon}</div><div style="font-size:.88rem">${escHtml(label)}</div></div>`;
+}
+
+function connectSSE(taskId,el,task){
+  try{
+    const es=new EventSource(getApiUrl()+'/api/tasks/'+taskId+'/stream');
+    activeSSE=es;
+    es.addEventListener('status',e=>{
+      try{const d=JSON.parse(e.data);task.status=d.status||task.status}catch(err){}
+      renderTaskDetailContent(el,task);
+    });
+    es.addEventListener('plan',e=>{
+      try{const d=JSON.parse(e.data);task.plan=d.plan||d.steps||task.plan;task.totalSteps=(task.plan||[]).length}catch(err){}
+      renderTaskDetailContent(el,task);
+    });
+    es.addEventListener('step',e=>{
+      try{const d=JSON.parse(e.data);task.currentStep=d.step!=null?d.step:(task.currentStep||0)+1}catch(err){}
+      renderTaskDetailContent(el,task);
+    });
+    es.addEventListener('output',e=>{
+      try{const d=JSON.parse(e.data);if(!task.executionLog)task.executionLog=[];task.executionLog.push((d.text||d.output||'')+'\n');task.tokensUsed=d.tokensUsed||task.tokensUsed}catch(err){}
+      const op=document.getElementById('outputPanel');
+      if(op){op.textContent=(task.executionLog||[]).join('');op.scrollTop=op.scrollHeight}
+    });
+    es.addEventListener('artifact',e=>{
+      try{const d=JSON.parse(e.data);if(!task.artifacts)task.artifacts=[];task.artifacts.push(d)}catch(err){}
+      renderTaskDetailContent(el,task);
+    });
+    es.addEventListener('complete',e=>{
+      try{const d=JSON.parse(e.data);Object.assign(task,d);task.status='completed'}catch(err){task.status='completed'}
+      es.close();activeSSE=null;
+      renderTaskDetailContent(el,task);
+    });
+    es.addEventListener('error',e=>{
+      if(e.data){try{const d=JSON.parse(e.data);task.errorMessage=d.message||d.error||'Unknown error';task.status='failed'}catch(err){}}
+      es.close();activeSSE=null;
+      renderTaskDetailContent(el,task);
+    });
+    es.onerror=function(){es.close();activeSSE=null};
+  }catch(e){console.warn('SSE not available')}
+}
+
+window.AgentBox.cancelTask=async function(id){
+  await apiFetch('/api/tasks/'+id,{method:'DELETE'});
+  const t=DEMO_TASKS.find(t=>t.id===id);
+  if(t){t.status='failed';t.errorMessage='Cancelled by user';t.completedAt=new Date().toISOString()}
+  if(activeSSE){activeSSE.close();activeSSE=null}
+  route();
+};
+
+/* ── Tasks List ── */
+async function renderTasksList(el){
+  el.innerHTML='<div class="loading-wrap"><div class="spinner"></div>Loading tasks...</div>';
+  const data=await apiFetch('/api/tasks');
+  const tasks=(data&&Array.isArray(data))?data:DEMO_TASKS;
+
+  el.innerHTML=`
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:10px">
+      <div class="chips" id="filterChips">
+        <button class="chip active" data-filter="all">All</button>
+        <button class="chip" data-filter="pending">Pending</button>
+        <button class="chip" data-filter="executing">Executing</button>
+        <button class="chip" data-filter="completed">Completed</button>
+        <button class="chip" data-filter="failed">Failed</button>
+      </div>
+      <button class="btn btn-primary btn-sm" onclick="AgentBox.navigate('/tasks/new')">+ New Task</button>
+    </div>
+    <div class="card" style="padding:0;overflow:hidden" id="tasksListContainer"></div>
+  `;
+
+  function render(filter){
+    const filtered=filter==='all'?tasks:tasks.filter(t=>(t.status||'').toLowerCase()===filter);
+    const cont=document.getElementById('tasksListContainer');
+    if(!cont)return;
+    if(!filtered.length){
+      cont.innerHTML='<div class="empty-state" style="padding:40px"><div class="icon">📭</div><p>No tasks found</p></div>';
+    }else{
+      cont.innerHTML=filtered.map(renderTaskItem).join('');
+    }
+  }
+  render('all');
+
+  document.getElementById('filterChips').addEventListener('click',e=>{
+    const chip=e.target.closest('.chip');
+    if(!chip)return;
+    document.querySelectorAll('#filterChips .chip').forEach(c=>c.classList.remove('active'));
+    chip.classList.add('active');
+    render(chip.dataset.filter);
+  });
+}
+
+/* ── Workspace ── */
+async function renderWorkspace(el){
+  el.innerHTML='<div class="loading-wrap"><div class="spinner"></div>Loading workspace...</div>';
+  const data=await apiFetch('/api/workspace/files');
+  const files=(data&&data.files)?data.files:DEMO_FILES;
+
+  el.innerHTML=`
+    <div style="display:flex;gap:12px;margin-bottom:20px;flex-wrap:wrap">
+      <input id="wsSearch" placeholder="Search files..." style="flex:1;min-width:200px">
+      <select id="wsSort" style="width:140px"><option value="date">Sort: Date</option><option value="name">Sort: Name</option><option value="size">Sort: Size</option></select>
+    </div>
+    <div class="grid-3" id="wsGrid"></div>
+  `;
+
+  function render(){
+    const q=(document.getElementById('wsSearch').value||'').toLowerCase();
+    const sort=document.getElementById('wsSort').value;
+    let f=files.filter(f=>(f.filename||'').toLowerCase().includes(q));
+    if(sort==='name')f.sort((a,b)=>(a.filename||'').localeCompare(b.filename||''));
+    else if(sort==='size')f.sort((a,b)=>(b.size||0)-(a.size||0));
+    else f.sort((a,b)=>new Date(b.uploadedAt||0)-new Date(a.uploadedAt||0));
+
+    const grid=document.getElementById('wsGrid');
+    if(!grid)return;
+    if(!f.length){
+      grid.innerHTML='<div class="empty-state" style="grid-column:1/-1"><div class="icon">📂</div><p>No files found</p></div>';
+    }else{
+      grid.innerHTML=f.map(file=>`<div class="card clickable file-card" onclick="window.open('${escHtml(getApiUrl())}/api/files/${escHtml(file.id)}','_blank')"><div class="file-icon">${fileIcon(file.filename)}</div><div class="file-info"><div class="file-name">${escHtml(file.filename)}</div><div class="file-meta">${formatBytes(file.size)} · ${timeAgo(file.uploadedAt)}</div></div></div>`).join('');
+    }
+  }
+  render();
+  document.getElementById('wsSearch').addEventListener('input',render);
+  document.getElementById('wsSort').addEventListener('change',render);
+}
+
+function fileIcon(name){
+  if(!name)return '📄';
+  const ext=(name.split('.').pop()||'').toLowerCase();
+  const m={pdf:'📕',doc:'📘',docx:'📘',csv:'📊',xlsx:'📊',xls:'📊',png:'🖼️',jpg:'🖼️',jpeg:'🖼️',gif:'🖼️',svg:'🖼️',zip:'📦',json:'📋',txt:'📝',md:'📝',js:'💻',ts:'💻',py:'🐍',html:'🌐',css:'🎨'};
+  return m[ext]||'📄';
+}
+
+/* ── Settings ── */
+function renderSettings(el){
+  const apiUrl=getApiUrl();
+  const userId=getUserId();
+  el.innerHTML=`
+    <div style="max-width:560px">
+      <div class="settings-section">
+        <h3>API Configuration</h3>
+        <div class="form-group"><label>API URL</label><input id="setApiUrl" value="${escHtml(apiUrl)}"></div>
+        <div class="form-group"><label>User ID</label><input id="setUserId" value="${escHtml(userId)}"></div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" id="setSave">Save Settings</button>
+          <button class="btn btn-secondary btn-sm" id="setTest">Test Connection</button>
+          <span id="connStatus"></span>
+        </div>
+      </div>
+      <div class="settings-section">
+        <h3>Appearance</h3>
+        <div class="form-group">
+          <label>Theme</label>
+          <button class="btn btn-secondary btn-sm" disabled style="opacity:.5">🌙 Dark Mode — Coming Soon</button>
+        </div>
+      </div>
+      <div class="settings-section">
+        <h3>About</h3>
+        <p style="color:var(--text-dim);font-size:.88rem;line-height:1.6">AgentBox is an AI agent task runner that automates complex workflows. Configure your API connection above to get started. Version 0.1.0.</p>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('setSave').addEventListener('click',()=>{
+    localStorage.setItem('agentbox_api_url',document.getElementById('setApiUrl').value.trim());
+    localStorage.setItem('agentbox_user_id',document.getElementById('setUserId').value.trim()||'demo-user');
+    document.getElementById('headerUser').textContent=getUserId();
+    const cs=document.getElementById('connStatus');
+    cs.className='conn-status conn-ok';cs.textContent='✓ Saved';
+    setTimeout(()=>{cs.textContent=''},2000);
+  });
+
+  document.getElementById('setTest').addEventListener('click',async()=>{
+    const cs=document.getElementById('connStatus');
+    cs.className='conn-status';cs.textContent='Testing...';
+    try{
+      const r=await fetch(document.getElementById('setApiUrl').value.trim()+'/api/health',{headers:{'x-user-id':getUserId()}});
+      if(r.ok){cs.className='conn-status conn-ok';cs.textContent='✓ Connected'}
+      else{cs.className='conn-status conn-fail';cs.textContent='✕ HTTP '+r.status}
+    }catch(e){
+      cs.className='conn-status conn-fail';cs.textContent='✕ Unreachable';
+    }
+  });
+}
+
+/* ── Init ── */
+window.addEventListener('hashchange',route);
+route();
+
+})();
+</script>
+</body>
+</html>
