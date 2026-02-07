@@ -324,6 +324,11 @@ async function handleServePreview(path: string, env: Env): Promise<Response> {
   let filepath = parts.slice(1).join('/') || '';
   if (!filepath || filepath.endsWith('/')) filepath += 'index.html';
 
+  // Prevent path traversal attacks
+  const normalized = filepath.split('/').filter(s => s !== '.' && s !== '..' && s !== '').join('/');
+  if (normalized !== filepath.replace(/^\/+/, '')) return new Response('Invalid path', { status: 400 });
+  filepath = normalized;
+
   const preview = await env.DB.prepare('SELECT r2_prefix, status, entry_file FROM previews WHERE id = ?').bind(previewId).first();
   if (!preview) return new Response('Preview not found', { status: 404 });
   if (preview.status === 'stopped') return new Response('Preview has been stopped', { status: 410 });
@@ -338,14 +343,18 @@ async function handleServePreview(path: string, env: Env): Promise<Response> {
     return new Response(fallback.body, { headers: { 'Content-Type': 'text/html', 'Cache-Control': 'no-cache' } });
   }
 
-  const ext = filepath.split('.').pop()?.toLowerCase() || '';
-  const contentTypes: Record<string, string> = {
+  const contentType = mimeTypeFromPath(filepath) || object.httpMetadata?.contentType || 'application/octet-stream';
+  return new Response(object.body, { headers: { 'Content-Type': contentType, 'Cache-Control': 'no-cache', 'Access-Control-Allow-Origin': '*' } });
+}
+
+function mimeTypeFromPath(path: string): string {
+  const ext = path.split('.').pop()?.toLowerCase() || '';
+  const types: Record<string, string> = {
     html: 'text/html', css: 'text/css', js: 'application/javascript', json: 'application/json',
     svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', ico: 'image/x-icon',
     woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf',
   };
-  const contentType = contentTypes[ext] || object.httpMetadata?.contentType || 'application/octet-stream';
-  return new Response(object.body, { headers: { 'Content-Type': contentType, 'Cache-Control': 'no-cache', 'Access-Control-Allow-Origin': '*' } });
+  return types[ext] || '';
 }
 
 function json(data: any, status = 200): Response {

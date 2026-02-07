@@ -176,15 +176,18 @@ Respond ONLY with JSON in this exact format:
         const r = await this.claude(frontendPrompt, 8000);
         let parsed: { framework: string; files: { path: string; content: string }[] };
         let jsonStr = r;
-        if (r.includes('```')) jsonStr = r.split('```')[1].replace('json', '').trim();
+        const codeBlockMatch = r.match(/```(?:json)?\s*\n([\s\S]*?)\n```/);
+        if (codeBlockMatch) jsonStr = codeBlockMatch[1].trim();
         parsed = JSON.parse(jsonStr);
 
         const fileManifest: string[] = [];
         for (const file of parsed.files) {
-          const r2Key = `${r2Prefix}/${file.path}`;
-          await this.env.WORKSPACES.put(r2Key, file.content, { httpMetadata: { contentType: this.mimeType(file.path) } });
-          fileManifest.push(file.path);
-          this.broadcast('output', { content: `Created: ${file.path}\n` });
+          const safePath = file.path.split('/').filter(s => s !== '.' && s !== '..' && s !== '').join('/');
+          if (!safePath) continue;
+          const r2Key = `${r2Prefix}/${safePath}`;
+          await this.env.WORKSPACES.put(r2Key, file.content, { httpMetadata: { contentType: this.mimeType(safePath) } });
+          fileManifest.push(safePath);
+          this.broadcast('output', { content: `Created: ${safePath}\n` });
         }
 
         const previewUrl = `/preview/${previewId}/`;
@@ -195,7 +198,8 @@ Respond ONLY with JSON in this exact format:
 
         this.broadcast('preview', { previewId, previewUrl, status: 'live', files: fileManifest });
 
-        const artifact: Artifact = { id: previewId, filename: 'index.html', mimeType: 'text/html', size: parsed.files.reduce((s, f) => s + new TextEncoder().encode(f.content).length, 0), r2Key: `${r2Prefix}/index.html`, createdAt: now };
+        const totalSize = parsed.files.reduce((s, f) => s + new TextEncoder().encode(f.content).length, 0);
+        const artifact: Artifact = { id: previewId, filename: 'index.html', mimeType: 'text/html', size: totalSize, r2Key: `${r2Prefix}/index.html`, createdAt: now };
         return { success: true, tokensUsed: 8000, message: `Preview live at ${previewUrl}`, artifact };
       }
 
