@@ -219,7 +219,7 @@ textarea{resize:vertical}
     <div class="sidebar-logo"><div class="sidebar-logo-icon">A</div>AgentBox</div>
     <button class="sidebar-new" onclick="AgentBox.navigate('/tasks/new')">+ New Task</button>
     <nav class="sidebar-nav" id="sidebarNav"></nav>
-    <div class="sidebar-footer">AgentBox v0.1.0</div>
+    <div class="sidebar-footer" id="sidebarVersion">AgentBox v0.1.0</div>
   </aside>
   <div class="overlay" id="overlay" onclick="AgentBox.closeSidebar()"></div>
   <div class="main">
@@ -266,6 +266,8 @@ function fmtDuration(ms){
 function statusClass(s){return (s||'pending').toLowerCase()}
 function pct(cur,tot){return tot>0?Math.round((cur/tot)*100):0}
 
+const VERSION='0.1.0';
+
 /* ── Demo data ── */
 const DEMO_TEMPLATES=[
   {id:'t1',name:'Deep Research',slug:'research',category:'Research',description:'Comprehensive research on any topic with sourced findings.',inputSchema:{},estimatedSteps:8,estimatedSeconds:120,usageCount:342},
@@ -290,14 +292,17 @@ const DEMO_FILES=[
 ];
 
 /* ── API ── */
-function getApiUrl(){return localStorage.getItem('agentbox_api_url')||'https://agentbox-engine.prettygood.workers.dev'}
+function getApiUrl(){
+  const url=localStorage.getItem('agentbox_api_url')||'https://agentbox-engine.prettygood.workers.dev';
+  return url.replace(/\/+$/,'');
+}
 function getUserId(){return localStorage.getItem('agentbox_user_id')||'demo-user'}
-function apiHeaders(extra){return Object.assign({'x-user-id':getUserId(),'Content-Type':'application/json'},extra||{})}
-
 async function apiFetch(path,opts){
   opts=opts||{};
   const url=getApiUrl()+path;
-  const headers=apiHeaders(opts.headers);
+  const headers={'x-user-id':getUserId()};
+  if(opts.body&&typeof opts.body==='string')headers['Content-Type']='application/json';
+  Object.assign(headers,opts.headers||{});
   try{
     const r=await fetch(url,Object.assign({},opts,{headers}));
     if(!r.ok)throw new Error('HTTP '+r.status);
@@ -378,7 +383,7 @@ async function route(){
 async function renderDashboard(el){
   el.innerHTML='<div class="loading-wrap"><div class="spinner"></div>Loading dashboard...</div>';
   const data=await apiFetch('/api/tasks');
-  const tasks=(data&&Array.isArray(data))?data:DEMO_TASKS;
+  const tasks=(data&&data.tasks)?data.tasks:(data&&Array.isArray(data))?data:DEMO_TASKS;
 
   const running=tasks.filter(t=>t.status==='executing').length;
   const completed=tasks.filter(t=>t.status==='completed').length;
@@ -504,7 +509,7 @@ window.AgentBox.removeFile=function(i){uploadedFiles.splice(i,1);handleFiles(upl
 
 async function submitTask(){
   const instruction=document.getElementById('ctInstruction').value.trim();
-  if(!instruction){document.getElementById('ctInstruction').style.borderColor='var(--red)';return}
+  if(!instruction){document.getElementById('ctInstruction').style.borderColor='var(--red)';document.getElementById('ctInstruction').addEventListener('input',function(){this.style.borderColor=''},{ once:true });return}
   const title=document.getElementById('ctTitle').value.trim();
   const btn=document.getElementById('ctSubmit');
   btn.disabled=true;btn.textContent='Starting...';
@@ -515,7 +520,11 @@ async function submitTask(){
       const fd=new FormData();
       uploadedFiles.forEach(f=>fd.append('files[]',f));
       await fetch(getApiUrl()+'/api/files/upload',{method:'POST',headers:{'x-user-id':getUserId()},body:fd});
-    }catch(e){console.warn('File upload failed:',e)}
+    }catch(e){
+      console.warn('File upload failed:',e);
+      const fl=document.getElementById('fileList');
+      if(fl)fl.innerHTML='<div style="color:var(--red);font-size:.85rem;padding:4px 0">⚠ File upload failed — task will proceed without attachments.</div>';
+    }
   }
 
   const body={instruction};
@@ -634,7 +643,11 @@ function connectSSE(taskId,el,task){
       es.close();activeSSE=null;
       renderTaskDetailContent(el,task);
     });
-    es.onerror=function(){es.close();activeSSE=null};
+    es.onerror=function(){
+      es.close();activeSSE=null;
+      const op=document.getElementById('outputPanel');
+      if(op&&!task.executionLog?.length)op.textContent='Live connection lost. Refresh to retry.';
+    };
   }catch(e){console.warn('SSE not available')}
 }
 
@@ -650,7 +663,7 @@ window.AgentBox.cancelTask=async function(id){
 async function renderTasksList(el){
   el.innerHTML='<div class="loading-wrap"><div class="spinner"></div>Loading tasks...</div>';
   const data=await apiFetch('/api/tasks');
-  const tasks=(data&&Array.isArray(data))?data:DEMO_TASKS;
+  const tasks=(data&&data.tasks)?data.tasks:(data&&Array.isArray(data))?data:DEMO_TASKS;
 
   el.innerHTML=`
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:10px">
@@ -754,13 +767,18 @@ function renderSettings(el){
       </div>
       <div class="settings-section">
         <h3>About</h3>
-        <p style="color:var(--text-dim);font-size:.88rem;line-height:1.6">AgentBox is an AI agent task runner that automates complex workflows. Configure your API connection above to get started. Version 0.1.0.</p>
+        <p style="color:var(--text-dim);font-size:.88rem;line-height:1.6">AgentBox is an AI agent task runner that automates complex workflows. Configure your API connection above to get started. Version ${VERSION}.</p>
       </div>
     </div>
   `;
 
   document.getElementById('setSave').addEventListener('click',()=>{
-    localStorage.setItem('agentbox_api_url',document.getElementById('setApiUrl').value.trim());
+    const urlVal=document.getElementById('setApiUrl').value.trim().replace(/\/+$/,'');
+    try{new URL(urlVal)}catch(e){
+      const cs=document.getElementById('connStatus');
+      cs.className='conn-status conn-fail';cs.textContent='✕ Invalid URL';return;
+    }
+    localStorage.setItem('agentbox_api_url',urlVal);
     localStorage.setItem('agentbox_user_id',document.getElementById('setUserId').value.trim()||'demo-user');
     document.getElementById('headerUser').textContent=getUserId();
     const cs=document.getElementById('connStatus');
@@ -770,9 +788,11 @@ function renderSettings(el){
 
   document.getElementById('setTest').addEventListener('click',async()=>{
     const cs=document.getElementById('connStatus');
+    const testUrl=document.getElementById('setApiUrl').value.trim().replace(/\/+$/,'');
+    try{new URL(testUrl)}catch(e){cs.className='conn-status conn-fail';cs.textContent='✕ Invalid URL';return}
     cs.className='conn-status';cs.textContent='Testing...';
     try{
-      const r=await fetch(document.getElementById('setApiUrl').value.trim()+'/api/health',{headers:{'x-user-id':getUserId()}});
+      const r=await fetch(testUrl+'/api/health',{headers:{'x-user-id':getUserId()}});
       if(r.ok){cs.className='conn-status conn-ok';cs.textContent='✓ Connected'}
       else{cs.className='conn-status conn-fail';cs.textContent='✕ HTTP '+r.status}
     }catch(e){
