@@ -154,28 +154,63 @@ curl -X POST https://agentbox-engine.<subdomain>.workers.dev/api/tasks \
 
 ---
 
+## Development Workflow
+
+AgentBox enforces **vertical-slice development**: every backend change must ship with a corresponding frontend surface. This is enforced at three levels:
+
+1. **AI Rules** — [`.github/copilot-instructions.md`](.github/copilot-instructions.md) defines non-negotiable rules applied to every Copilot interaction.
+2. **PR Checklist** — [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) requires confirmation of FE/BE parity, assumption documentation, and security checks.
+3. **CI Enforcement** — [`scripts/check-fe-be-parity.sh`](scripts/check-fe-be-parity.sh) runs on every PR and fails if backend changes lack frontend counterparts.
+
+For full details, prompt patterns, and hidden-footgun mitigations, see [**docs/DEVELOPMENT_RULES.md**](docs/DEVELOPMENT_RULES.md).
+
+### Feature Folders
+
+New features use co-located vertical slices:
+
+```
+features/<feature-name>/
+├── backend/      # API handlers, models, jobs
+├── frontend/     # UI components, pages, hooks
+└── shared/       # Shared types, contracts, feature flags
+```
+
+See [`features/README.md`](features/README.md) for the full guide.
+
+---
+
 ## Project Structure
 
 ```
 agentbox/
+├── .github/
+│   ├── copilot-instructions.md     # Hard rules for AI agents
+│   ├── PULL_REQUEST_TEMPLATE.md    # PR checklist enforcing parity
+│   └── workflows/
+│       └── fe-be-parity.yml        # CI check for FE/BE pairing
 ├── backend/
 │   ├── src/
-│   │   ├── index.ts              # API routes + preview serving
+│   │   ├── index.ts                # API routes + preview serving
 │   │   └── orchestrator/
 │   │       └── TaskOrchestrator.ts  # Durable Object + build_frontend
 │   ├── migrations/
-│   │   ├── schema.sql            # D1 schema
-│   │   └── 002_previews.sql      # Previews table
+│   │   ├── schema.sql              # D1 schema
+│   │   └── 002_previews.sql        # Previews table
 │   ├── wrangler.toml
 │   └── package.json
+├── frontend/                       # Main SPA / Next.js app
 ├── landing/
-│   ├── index.html                # Waitlist page
+│   ├── index.html                  # Waitlist page
 │   └── _headers
-├── frontend/                     # Next.js app (see docs)
+├── features/                       # Vertical slice feature folders
+│   └── README.md                   # Feature folder guide
+├── scripts/
+│   └── check-fe-be-parity.sh       # CI lint for FE/BE drift
 └── docs/
-    ├── EXECUTION.md              # Deployment playbook
-    ├── engine-spec.md            # Technical spec
-    └── frontend-spec.md          # UI components
+    ├── DEVELOPMENT_RULES.md        # Dev workflow & rules
+    ├── EXECUTION.md                # Deployment playbook
+    ├── engine-spec.md              # Technical spec
+    └── frontend-spec.md            # UI components
 ```
 
 ---
