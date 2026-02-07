@@ -20,7 +20,7 @@ features/
 
 ## Rules
 
-1. **Every feature gets all three folders.** If you're adding backend code, you must also create or update `frontend/`. If product details are missing, scaffold a minimal UI and document assumptions.
+1. **Every feature gets all three folders.** If you're adding backend code, you must also create or update `frontend/`. If product details are missing, scaffold a minimal UI and document assumptions. If a feature genuinely has no frontend or no backend (e.g., a pure UI component or a pure data job), add a `.gitkeep` to the empty folder and note the exception in the PR description.
 
 2. **Shared contracts are the source of truth.** Define request/response types, Zod schemas, or API contracts in `shared/`. Both backend and frontend import from there—never hand-code duplicate types.
 

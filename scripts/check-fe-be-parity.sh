@@ -9,13 +9,24 @@
 # Usage:
 #   ./scripts/check-fe-be-parity.sh [base_ref]
 #   base_ref defaults to origin/main
+#
+# Environment:
+#   PR_BODY  (optional) — The pull request description. When set, the script
+#            checks for a "No-UI Justification" section. When unset (local dev),
+#            backend-only changes produce a warning instead of a failure.
 
 set -euo pipefail
 
 BASE_REF="${1:-origin/main}"
 
-# Get list of changed files relative to base
-CHANGED_FILES=$(git diff --name-only "$BASE_REF" -- 2>/dev/null || git diff --name-only HEAD~1 -- 2>/dev/null || echo "")
+# Get list of changed files relative to base.
+# In CI the base ref is always available. Locally, fall back to HEAD~1.
+if git rev-parse --verify "$BASE_REF" >/dev/null 2>&1; then
+  CHANGED_FILES=$(git diff --name-only "$BASE_REF" --)
+else
+  echo "⚠️  Base ref '$BASE_REF' not found. Falling back to HEAD~1."
+  CHANGED_FILES=$(git diff --name-only HEAD~1 -- 2>/dev/null || echo "")
+fi
 
 if [ -z "$CHANGED_FILES" ]; then
   echo "✅ No changed files detected. Skipping parity check."
@@ -26,7 +37,7 @@ ERRORS=0
 
 # --- Check 1: Feature folder parity ---
 # Find feature folders with backend changes but no frontend changes
-FEATURE_BACKEND_CHANGES=$(echo "$CHANGED_FILES" | grep -oP '^features/[^/]+/backend/' | sort -u || true)
+FEATURE_BACKEND_CHANGES=$(echo "$CHANGED_FILES" | grep -E '^features/[^/]+/backend/' | sed 's|\(features/[^/]*/backend/\).*|\1|' | sort -u || true)
 
 for feature_backend in $FEATURE_BACKEND_CHANGES; do
   feature_name=$(echo "$feature_backend" | cut -d'/' -f2)
