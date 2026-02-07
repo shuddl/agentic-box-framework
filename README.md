@@ -37,6 +37,12 @@ Output: competitor-analysis.xlsx (delivered in ~90 seconds)
 │  │   D1    │   │    R2    │         │  Artifacts  │        │
 │  │ SQLite  │   │ Storage  │         │ .xlsx .md   │        │
 │  └─────────┘   └──────────┘         └─────────────┘        │
+│       │              │                                      │
+│       ▼              ▼                                      │
+│  ┌──────────────────────────┐                               │
+│  │     Live Previews        │                               │
+│  │  /preview/:id/* (R2)     │                               │
+│  └──────────────────────────┘                               │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -123,6 +129,16 @@ curl -X POST https://agentbox-engine.<subdomain>.workers.dev/api/tasks \
 | GET | `/api/files/:id` | Download file |
 | GET | `/api/workspace/files` | List workspace |
 
+### Live Previews
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/previews` | List user's previews |
+| GET | `/api/previews/:id` | Get preview details |
+| PATCH | `/api/previews/:id` | Update preview |
+| DELETE | `/api/previews/:id` | Stop/delete preview |
+| GET | `/preview/:id/*` | Serve preview files (public) |
+
 ---
 
 ## Task Execution Flow
@@ -144,11 +160,12 @@ curl -X POST https://agentbox-engine.<subdomain>.workers.dev/api/tasks \
 agentbox/
 ├── backend/
 │   ├── src/
-│   │   ├── index.ts              # API routes
+│   │   ├── index.ts              # API routes + preview serving
 │   │   └── orchestrator/
-│   │       └── TaskOrchestrator.ts  # Durable Object
+│   │       └── TaskOrchestrator.ts  # Durable Object + build_frontend
 │   ├── migrations/
-│   │   └── schema.sql            # D1 schema
+│   │   ├── schema.sql            # D1 schema
+│   │   └── 002_previews.sql      # Previews table
 │   ├── wrangler.toml
 │   └── package.json
 ├── landing/

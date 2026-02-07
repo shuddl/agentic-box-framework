@@ -78,6 +78,25 @@ export default {
         return handleGetWaitlistStats(env);
       }
 
+      // Previews API
+      if (path === '/api/previews' && request.method === 'GET') {
+        return handleListPreviews(request, env);
+      }
+      if (path.match(/^\/api\/previews\/[\w-]+$/) && request.method === 'GET') {
+        return handleGetPreview(path.split('/').pop()!, env);
+      }
+      if (path.match(/^\/api\/previews\/[\w-]+$/) && request.method === 'DELETE') {
+        return handleDeletePreview(path.split('/').pop()!, env);
+      }
+      if (path.match(/^\/api\/previews\/[\w-]+$/) && request.method === 'PATCH') {
+        return handleUpdatePreview(path.split('/').pop()!, request, env);
+      }
+
+      // Preview serving (no auth - public by URL)
+      if (path.match(/^\/preview\/[\w-]+/)) {
+        return handleServePreview(path, env);
+      }
+
       return json({ error: 'Not found' }, 404);
     } catch (error) {
       console.error('Error:', error);
@@ -245,6 +264,88 @@ async function handleGetWaitlistStats(env: Env): Promise<Response> {
   const byUseCase = await env.DB.prepare('SELECT primary_use_case, COUNT(*) as count FROM waitlist WHERE primary_use_case IS NOT NULL GROUP BY primary_use_case').all();
   const recent = await env.DB.prepare('SELECT email, name, company, primary_use_case, created_at FROM waitlist ORDER BY created_at DESC LIMIT 10').all();
   return json({ total: total?.count || 0, byUseCase: byUseCase.results, recentSignups: recent.results });
+}
+
+// === PREVIEW HANDLERS ===
+
+async function handleListPreviews(request: Request, env: Env): Promise<Response> {
+  const userId = request.headers.get('x-user-id') || 'anonymous';
+  const result = await env.DB.prepare(
+    'SELECT id, task_id, name, status, framework, preview_url, file_manifest, created_at, updated_at FROM previews WHERE user_id = ? ORDER BY created_at DESC LIMIT 50'
+  ).bind(userId).all();
+  const previews = result.results.map(r => ({
+    id: r.id, taskId: r.task_id, name: r.name, status: r.status, framework: r.framework,
+    previewUrl: r.preview_url, files: JSON.parse(r.file_manifest as string || '[]'),
+    createdAt: r.created_at, updatedAt: r.updated_at
+  }));
+  return json({ previews });
+}
+
+async function handleGetPreview(previewId: string, env: Env): Promise<Response> {
+  const r = await env.DB.prepare('SELECT * FROM previews WHERE id = ?').bind(previewId).first();
+  if (!r) return json({ error: 'Preview not found' }, 404);
+  return json({
+    id: r.id, taskId: r.task_id, userId: r.user_id, name: r.name, status: r.status,
+    framework: r.framework, entryFile: r.entry_file, r2Prefix: r.r2_prefix,
+    previewUrl: r.preview_url, buildLog: JSON.parse(r.build_log as string || '[]'),
+    files: JSON.parse(r.file_manifest as string || '[]'),
+    createdAt: r.created_at, updatedAt: r.updated_at, expiresAt: r.expires_at
+  });
+}
+
+async function handleDeletePreview(previewId: string, env: Env): Promise<Response> {
+  const r = await env.DB.prepare('SELECT r2_prefix, file_manifest FROM previews WHERE id = ?').bind(previewId).first();
+  if (!r) return json({ error: 'Preview not found' }, 404);
+  const files = JSON.parse(r.file_manifest as string || '[]') as string[];
+  for (const file of files) {
+    await env.WORKSPACES.delete(`${r.r2_prefix}/${file}`);
+  }
+  await env.DB.prepare('UPDATE previews SET status = ? WHERE id = ?').bind('stopped', previewId).run();
+  return json({ success: true });
+}
+
+async function handleUpdatePreview(previewId: string, request: Request, env: Env): Promise<Response> {
+  const body = await request.json() as { name?: string; status?: string };
+  const r = await env.DB.prepare('SELECT id FROM previews WHERE id = ?').bind(previewId).first();
+  if (!r) return json({ error: 'Preview not found' }, 404);
+  const updates: string[] = [];
+  const values: any[] = [];
+  if (body.name) { updates.push('name = ?'); values.push(body.name); }
+  if (body.status) { updates.push('status = ?'); values.push(body.status); }
+  updates.push('updated_at = ?'); values.push(new Date().toISOString());
+  values.push(previewId);
+  await env.DB.prepare(`UPDATE previews SET ${updates.join(', ')} WHERE id = ?`).bind(...values).run();
+  return json({ success: true });
+}
+
+async function handleServePreview(path: string, env: Env): Promise<Response> {
+  const parts = path.replace(/^\/preview\//, '').split('/');
+  const previewId = parts[0];
+  let filepath = parts.slice(1).join('/') || '';
+  if (!filepath || filepath.endsWith('/')) filepath += 'index.html';
+
+  const preview = await env.DB.prepare('SELECT r2_prefix, status, entry_file FROM previews WHERE id = ?').bind(previewId).first();
+  if (!preview) return new Response('Preview not found', { status: 404 });
+  if (preview.status === 'stopped') return new Response('Preview has been stopped', { status: 410 });
+
+  const r2Key = `${preview.r2_prefix}/${filepath}`;
+  const object = await env.WORKSPACES.get(r2Key);
+  if (!object) {
+    // Fallback to entry file for SPA routing
+    const fallbackKey = `${preview.r2_prefix}/${preview.entry_file || 'index.html'}`;
+    const fallback = await env.WORKSPACES.get(fallbackKey);
+    if (!fallback) return new Response('File not found', { status: 404 });
+    return new Response(fallback.body, { headers: { 'Content-Type': 'text/html', 'Cache-Control': 'no-cache' } });
+  }
+
+  const ext = filepath.split('.').pop()?.toLowerCase() || '';
+  const contentTypes: Record<string, string> = {
+    html: 'text/html', css: 'text/css', js: 'application/javascript', json: 'application/json',
+    svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', ico: 'image/x-icon',
+    woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf',
+  };
+  const contentType = contentTypes[ext] || object.httpMetadata?.contentType || 'application/octet-stream';
+  return new Response(object.body, { headers: { 'Content-Type': contentType, 'Cache-Control': 'no-cache', 'Access-Control-Allow-Origin': '*' } });
 }
 
 function json(data: any, status = 200): Response {
