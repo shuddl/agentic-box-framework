@@ -65,24 +65,30 @@ textarea{resize:vertical}
 /* Status dots */
 .dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex-shrink:0}
 .dot-pending{background:var(--gray)}
+.dot-planning{background:var(--yellow);animation:pulse 1.5s infinite}
 .dot-executing{background:var(--blue);animation:pulse 1.5s infinite}
 .dot-completed{background:var(--accent)}
 .dot-failed{background:var(--red)}
+.dot-cancelled{background:var(--gray)}
 
 /* Badge */
 .badge{display:inline-block;padding:3px 10px;border-radius:20px;font-size:.72rem;font-weight:600;text-transform:uppercase;letter-spacing:.5px}
 .badge-pending{background:rgba(107,114,128,.15);color:var(--gray)}
+.badge-planning{background:rgba(234,179,8,.15);color:var(--yellow)}
 .badge-executing{background:rgba(59,130,246,.15);color:var(--blue)}
 .badge-completed{background:rgba(34,197,94,.15);color:var(--accent)}
 .badge-failed{background:rgba(239,68,68,.15);color:var(--red)}
+.badge-cancelled{background:rgba(107,114,128,.15);color:var(--gray)}
 
 /* Progress bar */
 .progress{height:4px;background:#1a1a1a;border-radius:2px;overflow:hidden;width:100%}
 .progress-bar{height:100%;border-radius:2px;transition:width .5s ease}
 .progress-bar-pending{background:var(--gray)}
+.progress-bar-planning{background:var(--yellow)}
 .progress-bar-executing{background:var(--blue)}
 .progress-bar-completed{background:var(--accent)}
 .progress-bar-failed{background:var(--red)}
+.progress-bar-cancelled{background:var(--gray)}
 
 /* Buttons */
 .btn{padding:10px 20px;border-radius:var(--radius);font-weight:600;font-size:.88rem;transition:all .15s;display:inline-flex;align-items:center;gap:6px}
@@ -122,9 +128,11 @@ textarea{resize:vertical}
 /* Task detail specifics */
 .status-banner{padding:20px;border-radius:var(--radius-lg);display:flex;align-items:center;gap:14px;margin-bottom:20px}
 .status-banner-pending{background:rgba(107,114,128,.08);border:1px solid rgba(107,114,128,.2)}
+.status-banner-planning{background:rgba(234,179,8,.08);border:1px solid rgba(234,179,8,.2)}
 .status-banner-executing{background:rgba(59,130,246,.08);border:1px solid rgba(59,130,246,.2)}
 .status-banner-completed{background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.2)}
 .status-banner-failed{background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.2)}
+.status-banner-cancelled{background:rgba(107,114,128,.08);border:1px solid rgba(107,114,128,.2)}
 .metrics-row{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:20px}
 .metric-card{background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius);padding:14px;text-align:center}
 .metric-card .label{font-size:.75rem;color:var(--text-dim);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
@@ -265,6 +273,17 @@ function fmtDuration(ms){
 }
 function statusClass(s){return (s||'pending').toLowerCase()}
 function pct(cur,tot){return tot>0?Math.round((cur/tot)*100):0}
+function formatLogEntries(arr){
+  return (arr||[]).map(function(e){
+    if(typeof e==='string')return e;
+    if(e&&typeof e==='object'){
+      const ts=e.timestamp?'['+e.timestamp.split('T')[1].split('.')[0]+'] ':'';
+      const msg=e.message!=null?String(e.message):JSON.stringify(e);
+      return ts+msg;
+    }
+    return String(e);
+  }).join('');
+}
 
 const VERSION='0.1.0';
 const DEFAULT_API_URL='https://agentbox-engine.prettygood.workers.dev';
@@ -307,9 +326,16 @@ async function apiFetch(path,opts){
   Object.assign(headers,opts.headers||{});
   try{
     const r=await fetch(url,Object.assign({},opts,{headers}));
-    if(!r.ok)throw new Error('HTTP '+r.status);
+    if(!r.ok){
+      let msg='HTTP '+r.status;
+      try{const err=await r.json();if(err.error)msg=err.error;else if(err.message)msg=err.message}catch(e){}
+      const error=new Error(msg);
+      error.httpStatus=r.status;
+      throw error;
+    }
     return await r.json();
   }catch(e){
+    if(e.httpStatus){throw e}
     console.warn('API error:',e.message);
     return null;
   }
@@ -319,6 +345,7 @@ async function apiFetch(path,opts){
 let currentRoute='';
 let activeSSE=null;
 let uploadedFiles=[];
+let activeTemplates=DEMO_TEMPLATES;
 
 /* ── Navigation ── */
 const NAV_ITEMS=[
@@ -362,7 +389,7 @@ async function route(){
     await renderDashboard(app);
   }else if(hash==='#/tasks/new'){
     document.getElementById('headerTitle').textContent='Create Task';
-    renderCreateTask(app);
+    await renderCreateTask(app);
   }else if(hash.startsWith('#/tasks/')){
     document.getElementById('headerTitle').textContent='Task Detail';
     const id=hash.split('/')[2];
@@ -439,7 +466,7 @@ function renderTaskItem(t){
 }
 
 /* ── Create Task ── */
-function renderCreateTask(el){
+async function renderCreateTask(el){
   const urlParams=new URLSearchParams(location.hash.split('?')[1]||'');
   const presetTpl=urlParams.get('tpl')||'';
 
@@ -449,7 +476,7 @@ function renderCreateTask(el){
       <div class="form-group"><label>Title (optional)</label><input id="ctTitle" placeholder="Give your task a name..." style="width:100%"></div>
       <div class="form-group"><label>What do you want to accomplish?</label><textarea id="ctInstruction" rows="5" style="width:100%" placeholder="Describe your task in detail..."></textarea></div>
       <h3 style="font-size:.95rem;font-weight:600;margin:20px 0 12px">Or start from a template</h3>
-      <div class="grid-3" style="margin-bottom:20px" id="ctTemplates"></div>
+      <div class="grid-3" style="margin-bottom:20px" id="ctTemplates"><div class="loading-wrap" style="grid-column:1/-1;padding:20px"><div class="spinner"></div></div></div>
       <div class="form-group"><label>Attachments</label>
         <div class="drop-zone" id="dropZone"><div class="icon">📎</div><div>Drop files here or click to browse</div>
           <input type="file" id="fileInput" multiple style="display:none">
@@ -463,14 +490,22 @@ function renderCreateTask(el){
     </div>
   `;
 
+  // Fetch templates from API with demo fallback
+  let templates=DEMO_TEMPLATES;
+  try{
+    const data=await apiFetch('/api/templates');
+    if(data&&data.templates&&data.templates.length)templates=data.templates;
+  }catch(e){}
+  activeTemplates=templates;
+
   const tplCont=document.getElementById('ctTemplates');
-  tplCont.innerHTML=DEMO_TEMPLATES.map(t=>{
+  tplCont.innerHTML=templates.map(t=>{
     const sel=presetTpl===t.slug?' style="border-color:var(--accent)"':'';
     return `<div class="card clickable tpl-card" data-slug="${escHtml(t.slug)}"${sel} onclick="AgentBox.selectTemplate('${escHtml(t.slug)}')"><div class="tpl-icon">${categoryIcon(t.category)}</div><div class="tpl-name">${escHtml(t.name)}</div><div class="tpl-desc">${escHtml(t.description)}</div></div>`;
   }).join('');
 
   if(presetTpl&&presetTpl!=='custom'){
-    const tpl=DEMO_TEMPLATES.find(t=>t.slug===presetTpl);
+    const tpl=templates.find(t=>t.slug===presetTpl);
     if(tpl)document.getElementById('ctInstruction').value=tpl.description;
   }
 
@@ -494,7 +529,7 @@ function categoryIcon(c){
 window.AgentBox={navigate,closeSidebar,toggleSidebar,selectTemplate:function(slug){
   const cards=document.querySelectorAll('#ctTemplates .tpl-card');
   cards.forEach(c=>{c.style.borderColor=c.dataset.slug===slug?'var(--accent)':'var(--border)'});
-  const tpl=DEMO_TEMPLATES.find(t=>t.slug===slug);
+  const tpl=activeTemplates.find(t=>t.slug===slug);
   if(tpl){
     const ta=document.getElementById('ctInstruction');
     if(ta&&!ta.value)ta.value=tpl.description;
@@ -520,7 +555,7 @@ async function submitTask(){
   if(uploadedFiles.length){
     try{
       const fd=new FormData();
-      uploadedFiles.forEach(f=>fd.append('files[]',f));
+      uploadedFiles.forEach(f=>fd.append('files',f));
       await fetch(getApiUrl()+'/api/files/upload',{method:'POST',headers:{'x-user-id':getUserId()},body:fd});
     }catch(e){
       console.warn('File upload failed:',e);
@@ -534,9 +569,23 @@ async function submitTask(){
   const selTpl=document.querySelector('#ctTemplates .tpl-card[style*="accent"]');
   if(selTpl)body.templateSlug=selTpl.dataset.slug;
 
-  const result=await apiFetch('/api/tasks',{method:'POST',body:JSON.stringify(body)});
+  let result=null;
+  let apiError=null;
+  try{
+    result=await apiFetch('/api/tasks',{method:'POST',body:JSON.stringify(body)});
+  }catch(e){
+    apiError=e;
+  }
   if(result&&result.id){
     navigate('/tasks/'+result.id);
+  }else if(apiError&&apiError.httpStatus){
+    // Server returned an error (validation, etc.)
+    btn.disabled=false;btn.textContent='🚀 Start Task';
+    const errEl=document.createElement('div');
+    errEl.className='error-box';errEl.style.marginTop='12px';
+    errEl.textContent='⚠️ '+apiError.message;
+    btn.parentNode.appendChild(errEl);
+    setTimeout(()=>errEl.remove(),5000);
   }else{
     // Demo fallback
     const demoId='demo-'+Date.now();
@@ -555,7 +604,7 @@ async function renderTaskDetail(el,id){
   renderTaskDetailContent(el,task);
 
   // SSE for live tasks
-  if(task.status==='pending'||task.status==='executing'){
+  if(task.status==='pending'||task.status==='planning'||task.status==='executing'){
     connectSSE(id,el,task);
   }
 }
@@ -565,7 +614,7 @@ function renderTaskDetailContent(el,task){
   const p=pct(task.currentStep||0,task.totalSteps||1);
   const elapsed=task.startedAt?fmtDuration((task.completedAt?new Date(task.completedAt):new Date()).getTime()-new Date(task.startedAt).getTime()):'—';
   const plan=task.plan||[];
-  const logs=(task.executionLog||[]).join('');
+  const logs=formatLogEntries(task.executionLog);
   const artifacts=task.artifacts||[];
 
   el.innerHTML=`
@@ -619,17 +668,38 @@ function connectSSE(taskId,el,task){
       renderTaskDetailContent(el,task);
     });
     es.addEventListener('plan',e=>{
-      try{const d=JSON.parse(e.data);task.plan=d.plan||d.steps||task.plan;task.totalSteps=(task.plan||[]).length}catch(err){}
+      try{
+        const d=JSON.parse(e.data);
+        const steps=(d.plan&&d.plan.steps)||d.steps||d.plan||task.plan||[];
+        task.plan=steps;
+        task.totalSteps=(task.plan||[]).length;
+      }catch(err){}
       renderTaskDetailContent(el,task);
     });
     es.addEventListener('step',e=>{
-      try{const d=JSON.parse(e.data);task.currentStep=d.step!=null?d.step:(task.currentStep||0)+1}catch(err){}
+      try{
+        const d=JSON.parse(e.data);
+        const stepNumber=d.stepNumber!=null?d.stepNumber:(d.step!=null?d.step:null);
+        if(stepNumber!=null){
+          task.currentStep=stepNumber;
+        }else{
+          task.currentStep=(task.currentStep||0)+1;
+        }
+        if(task.totalSteps==null||task.totalSteps<task.currentStep){
+          task.totalSteps=task.currentStep;
+        }
+      }catch(err){}
       renderTaskDetailContent(el,task);
     });
     es.addEventListener('output',e=>{
-      try{const d=JSON.parse(e.data);if(!task.executionLog)task.executionLog=[];task.executionLog.push((d.text||d.output||'')+'\n');task.tokensUsed=d.tokensUsed||task.tokensUsed}catch(err){}
+      try{
+        const d=JSON.parse(e.data);
+        if(!task.executionLog)task.executionLog=[];
+        task.executionLog.push((d.content||d.text||d.output||'')+'\n');
+        task.tokensUsed=d.tokensUsed||task.tokensUsed;
+      }catch(err){}
       const op=document.getElementById('outputPanel');
-      if(op){op.textContent=(task.executionLog||[]).join('');op.scrollTop=op.scrollHeight}
+      if(op){op.textContent=formatLogEntries(task.executionLog||[]);op.scrollTop=op.scrollHeight}
     });
     es.addEventListener('artifact',e=>{
       try{const d=JSON.parse(e.data);if(!task.artifacts)task.artifacts=[];task.artifacts.push(d)}catch(err){}
@@ -672,9 +742,11 @@ async function renderTasksList(el){
       <div class="chips" id="filterChips">
         <button class="chip active" data-filter="all">All</button>
         <button class="chip" data-filter="pending">Pending</button>
+        <button class="chip" data-filter="planning">Planning</button>
         <button class="chip" data-filter="executing">Executing</button>
         <button class="chip" data-filter="completed">Completed</button>
         <button class="chip" data-filter="failed">Failed</button>
+        <button class="chip" data-filter="cancelled">Cancelled</button>
       </div>
       <button class="btn btn-primary btn-sm" onclick="AgentBox.navigate('/tasks/new')">+ New Task</button>
     </div>
@@ -736,7 +808,7 @@ async function renderWorkspace(el){
         const fileId=card.getAttribute('data-file-id');
         if(!fileId)return;
         card.addEventListener('click',()=>{
-          const url=apiBase+'/api/files/'+encodeURIComponent(fileId);
+          const url=apiBase+'/api/files/'+encodeURIComponent(extractFileId(fileId));
           window.open(url,'_blank');
         });
       });
@@ -745,6 +817,12 @@ async function renderWorkspace(el){
   render();
   document.getElementById('wsSearch').addEventListener('input',render);
   document.getElementById('wsSort').addEventListener('change',render);
+}
+
+function extractFileId(id){
+  if(!id)return id;
+  const match=String(id).match(/(file_[\w-]+)/);
+  return match?match[1]:id;
 }
 
 function fileIcon(name){
