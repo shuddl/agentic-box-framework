@@ -729,7 +729,17 @@ async function renderWorkspace(el){
     if(!f.length){
       grid.innerHTML='<div class="empty-state" style="grid-column:1/-1"><div class="icon">📂</div><p>No files found</p></div>';
     }else{
-      grid.innerHTML=f.map(file=>`<div class="card clickable file-card" onclick="window.open('${escHtml(getApiUrl())}/api/files/${escHtml(file.id)}','_blank')"><div class="file-icon">${fileIcon(file.filename)}</div><div class="file-info"><div class="file-name">${escHtml(file.filename)}</div><div class="file-meta">${formatBytes(file.size)} · ${timeAgo(file.uploadedAt)}</div></div></div>`).join('');
+      const apiBase=getApiUrl();
+      grid.innerHTML=f.map(file=>`<div class="card clickable file-card" data-file-id="${escHtml(String(file.id||''))}"><div class="file-icon">${fileIcon(file.filename)}</div><div class="file-info"><div class="file-name">${escHtml(file.filename)}</div><div class="file-meta">${formatBytes(file.size)} · ${timeAgo(file.uploadedAt)}</div></div></div>`).join('');
+      const cards=grid.getElementsByClassName('file-card');
+      Array.prototype.forEach.call(cards,card=>{
+        const fileId=card.getAttribute('data-file-id');
+        if(!fileId)return;
+        card.addEventListener('click',()=>{
+          const url=apiBase+'/api/files/'+encodeURIComponent(fileId);
+          window.open(url,'_blank');
+        });
+      });
     }
   }
   render();
