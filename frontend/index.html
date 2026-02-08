@@ -494,7 +494,7 @@ async function renderCreateTask(el){
   let templates=DEMO_TEMPLATES;
   try{
     const data=await apiFetch('/api/templates');
-    if(data&&data.templates&&data.templates.length)templates=data.templates;
+    if(data&&Array.isArray(data.templates))templates=data.templates.length?data.templates:DEMO_TEMPLATES;
   }catch(e){}
   activeTemplates=templates;
 
@@ -587,7 +587,8 @@ async function submitTask(){
     btn.parentNode.appendChild(errEl);
     setTimeout(()=>errEl.remove(),5000);
   }else{
-    // Demo fallback
+    // Network failure — demo fallback with notice
+    console.warn('API unreachable, using demo mode');
     const demoId='demo-'+Date.now();
     DEMO_TASKS.unshift({id:demoId,userId:getUserId(),title:title||'New Task',description:instruction,status:'executing',plan:['Initialize','Process','Finalize'],currentStep:1,totalSteps:3,inputData:{},outputData:null,artifacts:[],executionLog:['Starting task...\n'],tokensUsed:0,costCents:0,createdAt:new Date().toISOString(),startedAt:new Date().toISOString(),completedAt:null,errorMessage:null});
     navigate('/tasks/'+demoId);
