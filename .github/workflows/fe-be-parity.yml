@@ -1,0 +1,20 @@
+name: FE/BE Parity Check
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  parity-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check frontend/backend parity
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          chmod +x ./scripts/check-fe-be-parity.sh
+          ./scripts/check-fe-be-parity.sh origin/${{ github.base_ref }}

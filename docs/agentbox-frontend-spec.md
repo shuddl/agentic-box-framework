@@ -1,19 +1,20 @@
 # AgentBox Frontend Specification
+
 ## Component Architecture & Implementation Guide
 
 ---
 
 ## 1. Technology Stack
 
-| Layer | Technology | Rationale |
-|-------|------------|-----------|
-| Framework | Next.js 14 (App Router) | SSR, API routes, file-based routing |
-| Styling | Tailwind CSS + shadcn/ui | Rapid development, consistent design system |
-| State | Zustand | Lightweight, no boilerplate |
-| Real-time | Native EventSource (SSE) | Simple, built-in, no websocket complexity |
-| Forms | React Hook Form + Zod | Type-safe validation |
-| Auth | Clerk | Quick setup, good DX, handles edge cases |
-| Deployment | Cloudflare Pages | Same ecosystem, edge rendering |
+| Layer      | Technology               | Rationale                                   |
+| ---------- | ------------------------ | ------------------------------------------- |
+| Framework  | Next.js 14 (App Router)  | SSR, API routes, file-based routing         |
+| Styling    | Tailwind CSS + shadcn/ui | Rapid development, consistent design system |
+| State      | Zustand                  | Lightweight, no boilerplate                 |
+| Real-time  | Native EventSource (SSE) | Simple, built-in, no websocket complexity   |
+| Forms      | React Hook Form + Zod    | Type-safe validation                        |
+| Auth       | Clerk                    | Quick setup, good DX, handles edge cases    |
+| Deployment | Cloudflare Pages         | Same ecosystem, edge rendering              |
 
 ---
 
@@ -305,12 +306,12 @@ agentbox-frontend/
 ```tsx
 // components/tasks/TaskProgress.tsx
 
-'use client';
+"use client";
 
-import { useEffect, useState } from 'react';
-import { Task, ExecutionLogEntry } from '@/types';
-import { cn } from '@/lib/utils';
-import { CheckCircle, Circle, Loader2, XCircle } from 'lucide-react';
+import { useEffect, useState } from "react";
+import { Task, ExecutionLogEntry } from "@/types";
+import { cn } from "@/lib/utils";
+import { CheckCircle, Circle, Loader2, XCircle } from "lucide-react";
 
 interface TaskProgressProps {
   taskId: string;
@@ -319,98 +320,113 @@ interface TaskProgressProps {
 
 export function TaskProgress({ taskId, initialTask }: TaskProgressProps) {
   const [task, setTask] = useState<Task | null>(initialTask || null);
-  const [currentOutput, setCurrentOutput] = useState<string>('');
+  const [currentOutput, setCurrentOutput] = useState<string>("");
   const [isConnected, setIsConnected] = useState(false);
 
   useEffect(() => {
     const eventSource = new EventSource(`/api/tasks/${taskId}/stream`);
-    
+
     eventSource.onopen = () => setIsConnected(true);
-    
-    eventSource.addEventListener('status', (e) => {
+
+    eventSource.addEventListener("status", (e) => {
       const data = JSON.parse(e.data);
-      setTask(prev => prev ? { ...prev, status: data.status } : null);
+      setTask((prev) => (prev ? { ...prev, status: data.status } : null));
     });
-    
-    eventSource.addEventListener('plan', (e) => {
+
+    eventSource.addEventListener("plan", (e) => {
       const data = JSON.parse(e.data);
-      setTask(prev => prev ? { ...prev, plan: data.plan, totalSteps: data.plan.steps.length } : null);
+      setTask((prev) =>
+        prev
+          ? { ...prev, plan: data.plan, totalSteps: data.plan.steps.length }
+          : null,
+      );
     });
-    
-    eventSource.addEventListener('step', (e) => {
+
+    eventSource.addEventListener("step", (e) => {
       const data = JSON.parse(e.data);
-      setTask(prev => {
+      setTask((prev) => {
         if (!prev) return null;
         const newLog: ExecutionLogEntry = {
           timestamp: new Date().toISOString(),
           stepNumber: data.stepNumber,
           action: data.action,
           status: data.status,
-          message: data.description || '',
-          tokensUsed: data.tokensUsed
+          message: data.description || "",
+          tokensUsed: data.tokensUsed,
         };
         return {
           ...prev,
           currentStep: data.stepNumber,
-          executionLog: [...prev.executionLog, newLog]
+          executionLog: [...prev.executionLog, newLog],
         };
       });
     });
-    
-    eventSource.addEventListener('output', (e) => {
+
+    eventSource.addEventListener("output", (e) => {
       const data = JSON.parse(e.data);
       setCurrentOutput(data.content);
     });
-    
-    eventSource.addEventListener('artifact', (e) => {
+
+    eventSource.addEventListener("artifact", (e) => {
       const data = JSON.parse(e.data);
-      setTask(prev => prev ? { ...prev, artifacts: [...prev.artifacts, data] } : null);
+      setTask((prev) =>
+        prev ? { ...prev, artifacts: [...prev.artifacts, data] } : null,
+      );
     });
-    
-    eventSource.addEventListener('complete', (e) => {
+
+    eventSource.addEventListener("complete", (e) => {
       const data = JSON.parse(e.data);
-      setTask(prev => prev ? { 
-        ...prev, 
-        status: 'completed',
-        artifacts: data.artifacts,
-        tokensUsed: data.totalTokens
-      } : null);
+      setTask((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: "completed",
+              artifacts: data.artifacts,
+              tokensUsed: data.totalTokens,
+            }
+          : null,
+      );
       eventSource.close();
     });
-    
-    eventSource.addEventListener('error', (e) => {
+
+    eventSource.addEventListener("error", (e) => {
       const data = JSON.parse(e.data);
-      setTask(prev => prev ? { ...prev, status: 'failed', errorMessage: data.error } : null);
+      setTask((prev) =>
+        prev ? { ...prev, status: "failed", errorMessage: data.error } : null,
+      );
       eventSource.close();
     });
-    
+
     eventSource.onerror = () => {
       setIsConnected(false);
       eventSource.close();
     };
-    
+
     return () => eventSource.close();
   }, [taskId]);
 
   if (!task) return <LoadingState />;
 
-  const progress = task.totalSteps > 0 
-    ? Math.round((task.currentStep / task.totalSteps) * 100) 
-    : 0;
+  const progress =
+    task.totalSteps > 0
+      ? Math.round((task.currentStep / task.totalSteps) * 100)
+      : 0;
 
   return (
     <div className="space-y-6">
       {/* Status Banner */}
-      <div className={cn(
-        "rounded-lg p-6 border",
-        task.status === 'completed' && "bg-green-500/10 border-green-500/30",
-        task.status === 'executing' && "bg-blue-500/10 border-blue-500/30",
-        task.status === 'failed' && "bg-red-500/10 border-red-500/30",
-        task.status === 'pending' && "bg-gray-500/10 border-gray-500/30"
-      )}>
+      <div
+        className={cn(
+          "rounded-lg p-6 border",
+          task.status === "completed" && "bg-green-500/10 border-green-500/30",
+          task.status === "executing" && "bg-blue-500/10 border-blue-500/30",
+          task.status === "failed" && "bg-red-500/10 border-red-500/30",
+          task.status === "pending" && "bg-gray-500/10 border-gray-500/30",
+        )}
+      >
         <div className="flex justify-between items-center mb-4">
           <span className="text-sm font-medium uppercase tracking-wide">
-            {task.status === 'executing' ? 'Executing' : task.status}
+            {task.status === "executing" ? "Executing" : task.status}
           </span>
           {task.totalSteps > 0 && (
             <span className="text-sm text-muted-foreground">
@@ -418,27 +434,25 @@ export function TaskProgress({ taskId, initialTask }: TaskProgressProps) {
             </span>
           )}
         </div>
-        
+
         {/* Progress Bar */}
         <div className="h-2 bg-secondary rounded-full overflow-hidden">
-          <div 
+          <div
             className={cn(
               "h-full transition-all duration-500 ease-out",
-              task.status === 'completed' && "bg-green-500",
-              task.status === 'executing' && "bg-blue-500",
-              task.status === 'failed' && "bg-red-500"
+              task.status === "completed" && "bg-green-500",
+              task.status === "executing" && "bg-blue-500",
+              task.status === "failed" && "bg-red-500",
             )}
             style={{ width: `${progress}%` }}
           />
         </div>
-        
+
         {/* Metrics */}
         <div className="flex gap-6 mt-4 text-sm text-muted-foreground">
-          {task.startedAt && (
-            <span>⏱ {getElapsedTime(task.startedAt)}</span>
-          )}
+          {task.startedAt && <span>⏱ {getElapsedTime(task.startedAt)}</span>}
           <span>💰 Est. ${(task.tokensUsed * 0.000015).toFixed(2)}</span>
-          {task.status === 'executing' && (
+          {task.status === "executing" && (
             <span>🎯 ETA: {getEstimatedTime(task)}</span>
           )}
         </div>
@@ -452,31 +466,33 @@ export function TaskProgress({ taskId, initialTask }: TaskProgressProps) {
           <div className="space-y-3">
             {task.plan?.steps.map((step) => {
               const logEntry = task.executionLog.find(
-                l => l.stepNumber === step.stepNumber
+                (l) => l.stepNumber === step.stepNumber,
               );
-              const status = logEntry?.status || 'pending';
-              
+              const status = logEntry?.status || "pending";
+
               return (
                 <div key={step.stepNumber} className="flex gap-3">
                   <div className="flex-shrink-0 mt-0.5">
-                    {status === 'completed' && (
+                    {status === "completed" && (
                       <CheckCircle className="w-5 h-5 text-green-500" />
                     )}
-                    {status === 'running' && (
+                    {status === "running" && (
                       <Loader2 className="w-5 h-5 text-blue-500 animate-spin" />
                     )}
-                    {status === 'failed' && (
+                    {status === "failed" && (
                       <XCircle className="w-5 h-5 text-red-500" />
                     )}
-                    {status === 'pending' && (
+                    {status === "pending" && (
                       <Circle className="w-5 h-5 text-muted-foreground" />
                     )}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className={cn(
-                      "text-sm",
-                      status === 'pending' && "text-muted-foreground"
-                    )}>
+                    <p
+                      className={cn(
+                        "text-sm",
+                        status === "pending" && "text-muted-foreground",
+                      )}
+                    >
                       {step.stepNumber}. {step.description}
                     </p>
                     {logEntry?.tokensUsed && (
@@ -495,7 +511,7 @@ export function TaskProgress({ taskId, initialTask }: TaskProgressProps) {
         <div className="border rounded-lg p-4">
           <h3 className="font-semibold mb-4">Live Output</h3>
           <div className="bg-secondary/50 rounded p-4 font-mono text-sm whitespace-pre-wrap max-h-96 overflow-auto">
-            {currentOutput || 'Waiting for output...'}
+            {currentOutput || "Waiting for output..."}
           </div>
         </div>
       </div>
@@ -521,23 +537,31 @@ export function TaskProgress({ taskId, initialTask }: TaskProgressProps) {
 ```tsx
 // components/tasks/TaskForm.tsx
 
-'use client';
+"use client";
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
-import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { api } from '@/lib/api';
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { api } from "@/lib/api";
 
 const taskSchema = z.object({
-  instruction: z.string().min(10, 'Please provide more detail about your task'),
+  instruction: z.string().min(10, "Please provide more detail about your task"),
   templateSlug: z.string().optional(),
-  outputFormat: z.enum(['spreadsheet', 'document', 'markdown', 'auto']).default('auto'),
-  priority: z.number().default(0)
+  outputFormat: z
+    .enum(["spreadsheet", "document", "markdown", "auto"])
+    .default("auto"),
+  priority: z.number().default(0),
 });
 
 type TaskFormData = z.infer<typeof taskSchema>;
@@ -546,34 +570,34 @@ export function TaskForm() {
   const router = useRouter();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
-  
+
   const form = useForm<TaskFormData>({
     resolver: zodResolver(taskSchema),
     defaultValues: {
-      instruction: '',
-      outputFormat: 'auto',
-      priority: 0
-    }
+      instruction: "",
+      outputFormat: "auto",
+      priority: 0,
+    },
   });
 
   const onSubmit = async (data: TaskFormData) => {
     setIsSubmitting(true);
-    
+
     try {
       // Upload files first if any
       let uploadedFiles = [];
       if (files.length > 0) {
         uploadedFiles = await api.uploadFiles(files);
       }
-      
+
       const response = await api.createTask({
         ...data,
-        files: uploadedFiles
+        files: uploadedFiles,
       });
-      
+
       router.push(`/tasks/${response.id}`);
     } catch (error) {
-      console.error('Failed to create task:', error);
+      console.error("Failed to create task:", error);
     } finally {
       setIsSubmitting(false);
     }
@@ -586,7 +610,7 @@ export function TaskForm() {
           What do you want to accomplish?
         </label>
         <Textarea
-          {...form.register('instruction')}
+          {...form.register("instruction")}
           placeholder="Research the top 10 project management tools and create a comparison spreadsheet with pricing, key features, and ideal use cases..."
           className="min-h-32 resize-y"
         />
@@ -599,12 +623,10 @@ export function TaskForm() {
 
       {/* File Upload */}
       <div className="space-y-2">
-        <label className="text-sm font-medium">
-          Attach files (optional)
-        </label>
-        <div 
+        <label className="text-sm font-medium">Attach files (optional)</label>
+        <div
           className="border-2 border-dashed rounded-lg p-6 text-center cursor-pointer hover:border-primary/50 transition-colors"
-          onClick={() => document.getElementById('file-input')?.click()}
+          onClick={() => document.getElementById("file-input")?.click()}
         >
           <input
             id="file-input"
@@ -634,8 +656,8 @@ export function TaskForm() {
         <div className="flex-1 space-y-2">
           <label className="text-sm font-medium">Output format</label>
           <Select
-            value={form.watch('outputFormat')}
-            onValueChange={(v) => form.setValue('outputFormat', v as any)}
+            value={form.watch("outputFormat")}
+            onValueChange={(v) => form.setValue("outputFormat", v as any)}
           >
             <SelectTrigger>
               <SelectValue />
@@ -648,12 +670,12 @@ export function TaskForm() {
             </SelectContent>
           </Select>
         </div>
-        
+
         <div className="flex-1 space-y-2">
           <label className="text-sm font-medium">Priority</label>
           <Select
-            value={String(form.watch('priority'))}
-            onValueChange={(v) => form.setValue('priority', Number(v))}
+            value={String(form.watch("priority"))}
+            onValueChange={(v) => form.setValue("priority", Number(v))}
           >
             <SelectTrigger>
               <SelectValue />
@@ -672,7 +694,7 @@ export function TaskForm() {
           Cancel
         </Button>
         <Button type="submit" disabled={isSubmitting}>
-          {isSubmitting ? 'Starting...' : 'Start Task →'}
+          {isSubmitting ? "Starting..." : "Start Task →"}
         </Button>
       </div>
     </form>
@@ -685,31 +707,33 @@ export function TaskForm() {
 ```typescript
 // lib/api.ts
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || '/api';
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api";
 
 class ApiClient {
   private async request<T>(path: string, options?: RequestInit): Promise<T> {
     const response = await fetch(`${API_BASE}${path}`, {
       ...options,
       headers: {
-        'Content-Type': 'application/json',
-        ...options?.headers
-      }
+        "Content-Type": "application/json",
+        ...options?.headers,
+      },
     });
-    
+
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
-      throw new Error(error.message || 'Request failed');
+      throw new Error(error.message || "Request failed");
     }
-    
+
     return response.json();
   }
 
   // Tasks
-  async createTask(data: TaskSubmission): Promise<{ id: string; status: string }> {
-    return this.request('/tasks', {
-      method: 'POST',
-      body: JSON.stringify(data)
+  async createTask(
+    data: TaskSubmission,
+  ): Promise<{ id: string; status: string }> {
+    return this.request("/tasks", {
+      method: "POST",
+      body: JSON.stringify(data),
     });
   }
 
@@ -717,18 +741,21 @@ class ApiClient {
     return this.request(`/tasks/${id}`);
   }
 
-  async getTasks(params?: { status?: string; limit?: number }): Promise<Task[]> {
+  async getTasks(params?: {
+    status?: string;
+    limit?: number;
+  }): Promise<Task[]> {
     const query = new URLSearchParams(params as any).toString();
-    return this.request(`/tasks${query ? `?${query}` : ''}`);
+    return this.request(`/tasks${query ? `?${query}` : ""}`);
   }
 
   async cancelTask(id: string): Promise<void> {
-    return this.request(`/tasks/${id}`, { method: 'DELETE' });
+    return this.request(`/tasks/${id}`, { method: "DELETE" });
   }
 
   // Templates
   async getTemplates(): Promise<TaskTemplate[]> {
-    return this.request('/templates');
+    return this.request("/templates");
   }
 
   async getTemplate(slug: string): Promise<TaskTemplate> {
@@ -738,14 +765,14 @@ class ApiClient {
   // Files
   async uploadFiles(files: File[]): Promise<UploadedFile[]> {
     const formData = new FormData();
-    files.forEach(file => formData.append('files', file));
-    
+    files.forEach((file) => formData.append("files", file));
+
     const response = await fetch(`${API_BASE}/files/upload`, {
-      method: 'POST',
-      body: formData
+      method: "POST",
+      body: formData,
     });
-    
-    if (!response.ok) throw new Error('Upload failed');
+
+    if (!response.ok) throw new Error("Upload failed");
     return response.json();
   }
 
@@ -755,18 +782,18 @@ class ApiClient {
 
   // Workspace
   async getWorkspaceFiles(): Promise<Artifact[]> {
-    return this.request('/workspace/files');
+    return this.request("/workspace/files");
   }
 
   // User
   async getUser(): Promise<User> {
-    return this.request('/user');
+    return this.request("/user");
   }
 
   async updateUser(data: Partial<User>): Promise<User> {
-    return this.request('/user', {
-      method: 'PATCH',
-      body: JSON.stringify(data)
+    return this.request("/user", {
+      method: "PATCH",
+      body: JSON.stringify(data),
     });
   }
 }
@@ -779,10 +806,10 @@ export const api = new ApiClient();
 ```typescript
 // lib/hooks/useTaskStream.ts
 
-'use client';
+"use client";
 
-import { useEffect, useState, useCallback } from 'react';
-import { Task, TaskStatus } from '@/types';
+import { useEffect, useState, useCallback } from "react";
+import { Task, TaskStatus } from "@/types";
 
 interface UseTaskStreamResult {
   task: Task | null;
@@ -791,40 +818,47 @@ interface UseTaskStreamResult {
   error: string | null;
 }
 
-export function useTaskStream(taskId: string, initialTask?: Task): UseTaskStreamResult {
+export function useTaskStream(
+  taskId: string,
+  initialTask?: Task,
+): UseTaskStreamResult {
   const [task, setTask] = useState<Task | null>(initialTask || null);
-  const [currentOutput, setCurrentOutput] = useState('');
+  const [currentOutput, setCurrentOutput] = useState("");
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!taskId) return;
-    
+
     const eventSource = new EventSource(`/api/tasks/${taskId}/stream`);
-    
+
     eventSource.onopen = () => {
       setIsConnected(true);
       setError(null);
     };
 
-    eventSource.addEventListener('status', (e) => {
+    eventSource.addEventListener("status", (e) => {
       const data = JSON.parse(e.data);
-      setTask(prev => prev ? { ...prev, status: data.status } : null);
+      setTask((prev) => (prev ? { ...prev, status: data.status } : null));
     });
 
-    eventSource.addEventListener('plan', (e) => {
+    eventSource.addEventListener("plan", (e) => {
       const data = JSON.parse(e.data);
-      setTask(prev => prev ? { 
-        ...prev, 
-        plan: data.plan, 
-        totalSteps: data.plan.steps.length,
-        status: 'executing'
-      } : null);
+      setTask((prev) =>
+        prev
+          ? {
+              ...prev,
+              plan: data.plan,
+              totalSteps: data.plan.steps.length,
+              status: "executing",
+            }
+          : null,
+      );
     });
 
-    eventSource.addEventListener('step', (e) => {
+    eventSource.addEventListener("step", (e) => {
       const data = JSON.parse(e.data);
-      setTask(prev => {
+      setTask((prev) => {
         if (!prev) return null;
         return {
           ...prev,
@@ -836,46 +870,56 @@ export function useTaskStream(taskId: string, initialTask?: Task): UseTaskStream
               stepNumber: data.stepNumber,
               action: data.action,
               status: data.status,
-              message: data.description || '',
-              tokensUsed: data.tokensUsed
-            }
-          ]
+              message: data.description || "",
+              tokensUsed: data.tokensUsed,
+            },
+          ],
         };
       });
     });
 
-    eventSource.addEventListener('output', (e) => {
+    eventSource.addEventListener("output", (e) => {
       const data = JSON.parse(e.data);
-      setCurrentOutput(prev => prev + data.content);
+      setCurrentOutput((prev) => prev + data.content);
     });
 
-    eventSource.addEventListener('artifact', (e) => {
+    eventSource.addEventListener("artifact", (e) => {
       const data = JSON.parse(e.data);
-      setTask(prev => prev ? { 
-        ...prev, 
-        artifacts: [...prev.artifacts, data] 
-      } : null);
+      setTask((prev) =>
+        prev
+          ? {
+              ...prev,
+              artifacts: [...prev.artifacts, data],
+            }
+          : null,
+      );
     });
 
-    eventSource.addEventListener('complete', (e) => {
+    eventSource.addEventListener("complete", (e) => {
       const data = JSON.parse(e.data);
-      setTask(prev => prev ? { 
-        ...prev, 
-        status: 'completed',
-        artifacts: data.artifacts,
-        tokensUsed: data.totalTokens,
-        completedAt: new Date().toISOString()
-      } : null);
+      setTask((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: "completed",
+              artifacts: data.artifacts,
+              tokensUsed: data.totalTokens,
+              completedAt: new Date().toISOString(),
+            }
+          : null,
+      );
       eventSource.close();
     });
 
-    eventSource.addEventListener('error', (e) => {
+    eventSource.addEventListener("error", (e) => {
       try {
         const data = JSON.parse(e.data);
         setError(data.error);
-        setTask(prev => prev ? { ...prev, status: 'failed', errorMessage: data.error } : null);
+        setTask((prev) =>
+          prev ? { ...prev, status: "failed", errorMessage: data.error } : null,
+        );
       } catch {
-        setError('Connection lost');
+        setError("Connection lost");
       }
       eventSource.close();
     });
@@ -903,27 +947,27 @@ export function useTaskStream(taskId: string, initialTask?: Task): UseTaskStream
 /* globals.css - extend with these tokens */
 
 :root {
-  --background: 10 10 10;       /* Near black */
-  --foreground: 250 250 250;    /* Off white */
-  
-  --card: 23 23 23;             /* Elevated surface */
+  --background: 10 10 10; /* Near black */
+  --foreground: 250 250 250; /* Off white */
+
+  --card: 23 23 23; /* Elevated surface */
   --card-foreground: 250 250 250;
-  
-  --primary: 34 197 94;         /* Green accent */
+
+  --primary: 34 197 94; /* Green accent */
   --primary-foreground: 10 10 10;
-  
-  --secondary: 39 39 42;        /* Muted surface */
+
+  --secondary: 39 39 42; /* Muted surface */
   --secondary-foreground: 161 161 170;
-  
+
   --muted: 39 39 42;
   --muted-foreground: 113 113 122;
-  
+
   --accent: 34 197 94;
   --accent-foreground: 10 10 10;
-  
+
   --destructive: 239 68 68;
   --destructive-foreground: 250 250 250;
-  
+
   --border: 39 39 42;
   --input: 39 39 42;
   --ring: 34 197 94;
@@ -933,16 +977,19 @@ export function useTaskStream(taskId: string, initialTask?: Task): UseTaskStream
 ### 5.2 Component Patterns
 
 **Status indicators:**
+
 - Pending: Gray (`text-muted-foreground`)
 - Executing: Blue with pulse animation
 - Completed: Green (`text-green-500`)
 - Failed: Red (`text-red-500`)
 
 **Progress bars:**
+
 - Use `transition-all duration-500 ease-out` for smooth fills
 - Color matches status
 
 **Cards:**
+
 - `bg-card border rounded-lg` base
 - Hover: `hover:border-primary/50`
 - Selected: `border-primary`

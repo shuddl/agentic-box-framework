@@ -13,6 +13,9 @@ export interface Env {
 
 export { TaskOrchestrator };
 
+// Single-user: no multi-tenant auth needed
+const OWNER_ID = 'owner';
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
@@ -31,24 +34,32 @@ export default {
     try {
       // Health
       if (path === '/api/health') {
-        return json({ status: 'ok', timestamp: new Date().toISOString(), version: '1.0.0' });
+        return json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });
       }
 
-      // Tasks
+      // Goals (creates tasks under the hood)
       if (path === '/api/tasks' && request.method === 'POST') {
-        return handleCreateTask(request, env, ctx);
+        return handleCreateGoal(request, env, ctx);
       }
       if (path === '/api/tasks' && request.method === 'GET') {
-        return handleListTasks(request, env);
+        return handleListGoals(env);
       }
       if (path.match(/^\/api\/tasks\/[\w-]+$/) && request.method === 'GET') {
-        return handleGetTask(path.split('/').pop()!, env);
+        return handleGetGoal(path.split('/').pop()!, env);
       }
       if (path.match(/^\/api\/tasks\/[\w-]+$/) && request.method === 'DELETE') {
-        return handleCancelTask(path.split('/').pop()!, env);
+        return handleCancelGoal(path.split('/').pop()!, env);
       }
       if (path.match(/^\/api\/tasks\/[\w-]+\/stream$/)) {
-        return handleTaskStream(path.split('/')[3], env);
+        return handleGoalStream(path.split('/')[3], env);
+      }
+
+      // Human tasks
+      if (path === '/api/human-tasks' && request.method === 'GET') {
+        return handleListHumanTasks(env);
+      }
+      if (path.match(/^\/api\/human-tasks\/[\w-]+\/complete$/) && request.method === 'POST') {
+        return handleCompleteHumanTask(path.split('/')[3], env);
       }
 
       // Templates
@@ -67,15 +78,7 @@ export default {
         return handleGetFile(path.split('/').pop()!, env);
       }
       if (path === '/api/workspace/files' && request.method === 'GET') {
-        return handleListWorkspaceFiles(request, env);
-      }
-
-      // Waitlist
-      if (path === '/api/waitlist' && request.method === 'POST') {
-        return handleWaitlistSubmission(request, env);
-      }
-      if (path === '/api/waitlist' && request.method === 'GET') {
-        return handleGetWaitlistStats(env);
+        return handleListWorkspaceFiles(env);
       }
 
       return json({ error: 'Not found' }, 404);
@@ -86,23 +89,22 @@ export default {
   }
 };
 
-// === HANDLERS ===
+// === GOAL HANDLERS ===
 
-async function handleCreateTask(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-  const body = await request.json() as { instruction: string; title?: string; templateSlug?: string; inputs?: Record<string, any> };
-  
+async function handleCreateGoal(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const body = await request.json() as { instruction: string; title?: string; templateSlug?: string; inputs?: Record<string, unknown> };
+
   if (!body.instruction || body.instruction.length < 10) {
     return json({ error: 'Instruction must be at least 10 characters' }, 400);
   }
 
-  const userId = request.headers.get('x-user-id') || 'anonymous';
   const taskId = `task_${crypto.randomUUID().slice(0, 12)}`;
   const now = new Date().toISOString();
 
   await env.DB.prepare(`
     INSERT INTO tasks (id, user_id, title, description, status, input_data, created_at, artifacts, execution_log)
     VALUES (?, ?, ?, ?, 'pending', ?, ?, '[]', '[]')
-  `).bind(taskId, userId, body.title || body.instruction.slice(0, 50), body.instruction, JSON.stringify(body.inputs || {}), now).run();
+  `).bind(taskId, OWNER_ID, body.title || body.instruction.slice(0, 50), body.instruction, JSON.stringify(body.inputs || {}), now).run();
 
   const orchestratorId = env.TASK_ORCHESTRATOR.idFromName(taskId);
   const orchestrator = env.TASK_ORCHESTRATOR.get(orchestratorId);
@@ -110,22 +112,18 @@ async function handleCreateTask(request: Request, env: Env, ctx: ExecutionContex
   ctx.waitUntil(
     orchestrator.fetch(new Request('https://internal/start', {
       method: 'POST',
-      body: JSON.stringify({ taskId, userId, instruction: body.instruction, inputs: body.inputs || {}, files: [], templateSlug: body.templateSlug })
+      body: JSON.stringify({ taskId, userId: OWNER_ID, instruction: body.instruction, inputs: body.inputs || {}, files: [], templateSlug: body.templateSlug })
     }))
   );
 
   return json({ id: taskId, status: 'pending', message: 'Task created and queued' }, 201);
 }
 
-async function handleListTasks(request: Request, env: Env): Promise<Response> {
-  const userId = request.headers.get('x-user-id') || 'anonymous';
-  const url = new URL(request.url);
-  const limit = parseInt(url.searchParams.get('limit') || '20');
-  
+async function handleListGoals(env: Env): Promise<Response> {
   const result = await env.DB.prepare(
-    'SELECT id, title, status, current_step, total_steps, artifacts, llm_tokens_used, created_at, completed_at FROM tasks WHERE user_id = ? ORDER BY created_at DESC LIMIT ?'
-  ).bind(userId, limit).all();
-  
+    'SELECT id, title, status, current_step, total_steps, artifacts, llm_tokens_used, created_at, completed_at FROM tasks WHERE user_id = ? ORDER BY created_at DESC LIMIT 50'
+  ).bind(OWNER_ID).all();
+
   const tasks = result.results.map(r => ({
     id: r.id, title: r.title, status: r.status,
     currentStep: r.current_step, totalSteps: r.total_steps,
@@ -133,16 +131,16 @@ async function handleListTasks(request: Request, env: Env): Promise<Response> {
     tokensUsed: r.llm_tokens_used,
     createdAt: r.created_at, completedAt: r.completed_at
   }));
-  
+
   return json({ tasks });
 }
 
-async function handleGetTask(taskId: string, env: Env): Promise<Response> {
+async function handleGetGoal(taskId: string, env: Env): Promise<Response> {
   const r = await env.DB.prepare('SELECT * FROM tasks WHERE id = ?').bind(taskId).first();
-  if (!r) return json({ error: 'Task not found' }, 404);
-  
+  if (!r) return json({ error: 'Goal not found' }, 404);
+
   return json({
-    id: r.id, userId: r.user_id, title: r.title, description: r.description, status: r.status,
+    id: r.id, title: r.title, description: r.description, status: r.status,
     plan: JSON.parse(r.plan as string || 'null'),
     currentStep: r.current_step, totalSteps: r.total_steps,
     inputData: JSON.parse(r.input_data as string || '{}'),
@@ -155,7 +153,7 @@ async function handleGetTask(taskId: string, env: Env): Promise<Response> {
   });
 }
 
-async function handleCancelTask(taskId: string, env: Env): Promise<Response> {
+async function handleCancelGoal(taskId: string, env: Env): Promise<Response> {
   await env.DB.prepare('UPDATE tasks SET status = ? WHERE id = ?').bind('cancelled', taskId).run();
   const orchestratorId = env.TASK_ORCHESTRATOR.idFromName(taskId);
   const orchestrator = env.TASK_ORCHESTRATOR.get(orchestratorId);
@@ -163,11 +161,44 @@ async function handleCancelTask(taskId: string, env: Env): Promise<Response> {
   return json({ success: true });
 }
 
-async function handleTaskStream(taskId: string, env: Env): Promise<Response> {
+async function handleGoalStream(taskId: string, env: Env): Promise<Response> {
   const orchestratorId = env.TASK_ORCHESTRATOR.idFromName(taskId);
   const orchestrator = env.TASK_ORCHESTRATOR.get(orchestratorId);
   return orchestrator.fetch(new Request('https://internal/stream'));
 }
+
+// === HUMAN TASK HANDLERS ===
+
+async function handleListHumanTasks(env: Env): Promise<Response> {
+  const result = await env.DB.prepare(
+    "SELECT * FROM human_tasks WHERE status = ? ORDER BY CASE priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 END, created_at DESC"
+  ).bind('pending').all();
+
+  const tasks = result.results.map(r => ({
+    id: r.id,
+    goalId: r.goal_id,
+    goalTitle: r.goal_title,
+    task: r.task,
+    reason: r.reason,
+    context: r.context,
+    afterCompletion: r.after_completion,
+    priority: r.priority,
+    timeSensitive: !!r.time_sensitive,
+    status: r.status,
+    createdAt: r.created_at,
+  }));
+
+  return json({ tasks });
+}
+
+async function handleCompleteHumanTask(taskId: string, env: Env): Promise<Response> {
+  await env.DB.prepare(
+    'UPDATE human_tasks SET status = ?, completed_at = ? WHERE id = ?'
+  ).bind('completed', new Date().toISOString(), taskId).run();
+  return json({ success: true });
+}
+
+// === TEMPLATE HANDLERS ===
 
 async function handleListTemplates(env: Env): Promise<Response> {
   const result = await env.DB.prepare('SELECT * FROM task_templates WHERE is_public = 1 ORDER BY usage_count DESC').all();
@@ -189,15 +220,16 @@ async function handleGetTemplate(slug: string, env: Env): Promise<Response> {
   });
 }
 
+// === FILE HANDLERS ===
+
 async function handleFileUpload(request: Request, env: Env): Promise<Response> {
-  const userId = request.headers.get('x-user-id') || 'anonymous';
   const formData = await request.formData();
   const files = formData.getAll('files') as File[];
   const uploaded = [];
-  
+
   for (const file of files) {
     const fileId = `file_${crypto.randomUUID().slice(0, 12)}`;
-    const r2Key = `uploads/${userId}/${fileId}/${file.name}`;
+    const r2Key = `uploads/${OWNER_ID}/${fileId}/${file.name}`;
     await env.WORKSPACES.put(r2Key, file.stream(), { httpMetadata: { contentType: file.type } });
     uploaded.push({ id: fileId, filename: file.name, mimeType: file.type, size: file.size, r2Key });
   }
@@ -208,18 +240,17 @@ async function handleGetFile(fileId: string, env: Env): Promise<Response> {
   const list = await env.WORKSPACES.list({ prefix: '' });
   const file = list.objects.find(o => o.key.includes(fileId));
   if (!file) return json({ error: 'File not found' }, 404);
-  
+
   const object = await env.WORKSPACES.get(file.key);
   if (!object) return json({ error: 'File not found' }, 404);
-  
+
   return new Response(object.body, {
     headers: { 'Content-Type': object.httpMetadata?.contentType || 'application/octet-stream', ...corsHeaders }
   });
 }
 
-async function handleListWorkspaceFiles(request: Request, env: Env): Promise<Response> {
-  const userId = request.headers.get('x-user-id') || 'anonymous';
-  const list = await env.WORKSPACES.list({ prefix: `workspaces/${userId}/`, limit: 100 });
+async function handleListWorkspaceFiles(env: Env): Promise<Response> {
+  const list = await env.WORKSPACES.list({ prefix: `workspaces/${OWNER_ID}/`, limit: 100 });
   const files = list.objects.map(o => {
     const parts = o.key.split('/');
     return { id: o.key, filename: parts[parts.length - 1], taskId: parts[2], size: o.size, uploadedAt: o.uploaded.toISOString() };
@@ -227,26 +258,8 @@ async function handleListWorkspaceFiles(request: Request, env: Env): Promise<Res
   return json({ files });
 }
 
-async function handleWaitlistSubmission(request: Request, env: Env): Promise<Response> {
-  const data = await request.json() as { email: string; name?: string; company?: string; role?: string; primary_use_case?: string; current_tools?: string; task_volume?: string };
-  if (!data.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) {
-    return json({ error: 'Valid email required' }, 400);
-  }
-  const existing = await env.DB.prepare('SELECT id FROM waitlist WHERE email = ?').bind(data.email.toLowerCase()).first();
-  if (existing) return json({ success: true, message: 'Already on waitlist', existing: true });
-  
-  await env.DB.prepare(`INSERT INTO waitlist (email, name, company, role, primary_use_case, current_tools, task_volume) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-    .bind(data.email.toLowerCase(), data.name || null, data.company || null, data.role || null, data.primary_use_case || null, data.current_tools || null, data.task_volume || null).run();
-  return json({ success: true, message: 'Added to waitlist' });
-}
+// === UTILS ===
 
-async function handleGetWaitlistStats(env: Env): Promise<Response> {
-  const total = await env.DB.prepare('SELECT COUNT(*) as count FROM waitlist').first();
-  const byUseCase = await env.DB.prepare('SELECT primary_use_case, COUNT(*) as count FROM waitlist WHERE primary_use_case IS NOT NULL GROUP BY primary_use_case').all();
-  const recent = await env.DB.prepare('SELECT email, name, company, primary_use_case, created_at FROM waitlist ORDER BY created_at DESC LIMIT 10').all();
-  return json({ total: total?.count || 0, byUseCase: byUseCase.results, recentSignups: recent.results });
-}
-
-function json(data: any, status = 200): Response {
+function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 }

@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ls:*)",
+      "Bash(cat:*)",
+      "Bash(head:*)",
+      "Bash(wc:*)",
+      "Bash(npx next build:*)",
+      "Bash(chmod:*)",
+      "Bash(cd:*)"
+    ]
+  }
+}
