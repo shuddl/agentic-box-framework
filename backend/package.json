@@ -1,13 +1,18 @@
 {
   "name": "agentbox-engine",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "tail": "wrangler tail",
+    "typecheck": "tsc --noEmit",
+    "test:integration": "node --test tests/*.test.mjs",
     "db:execute": "wrangler d1 execute agentbox-core",
-    "db:migrate": "wrangler d1 execute agentbox-core --file=./migrations/schema.sql"
+    "db:migrate": "wrangler d1 execute agentbox-core --file=./migrations/001_tasks.sql && wrangler d1 execute agentbox-core --file=./migrations/002_templates.sql && wrangler d1 execute agentbox-core --file=./migrations/003_previews.sql && wrangler d1 execute agentbox-core --file=./migrations/004_goals_and_human_tasks.sql && wrangler d1 execute agentbox-core --file=./migrations/005_interactive_loop.sql && wrangler d1 execute agentbox-core --file=./migrations/006_launch_hardening.sql"
+  },
+  "dependencies": {
+    "jose": "^6.1.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20240117.0",

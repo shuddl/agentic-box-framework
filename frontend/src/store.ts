@@ -7,10 +7,13 @@ interface AgentBoxState {
   activity: ActivityEvent[];
   isConnected: boolean;
 
+  setGoals: (goals: Goal[]) => void;
   addGoal: (goal: Goal) => void;
   updateGoal: (id: string, updates: Partial<Goal>) => void;
   removeGoal: (id: string) => void;
 
+  setHumanTasks: (tasks: HumanTask[]) => void;
+  upsertHumanTask: (task: HumanTask) => void;
   addHumanTask: (task: HumanTask) => void;
   completeHumanTask: (id: string) => void;
 
@@ -24,25 +27,34 @@ export const useStore = create<AgentBoxState>((set) => ({
   activity: [],
   isConnected: false,
 
-  addGoal: (goal) =>
-    set((state) => ({ goals: [goal, ...state.goals] })),
+  setGoals: (goals) => set({ goals }),
+
+  addGoal: (goal) => set((state) => ({ goals: [goal, ...state.goals] })),
 
   updateGoal: (id, updates) =>
     set((state) => ({
       goals: state.goals.map((g) => (g.id === id ? { ...g, ...updates } : g)),
     })),
 
-  removeGoal: (id) =>
-    set((state) => ({ goals: state.goals.filter((g) => g.id !== id) })),
+  removeGoal: (id) => set((state) => ({ goals: state.goals.filter((g) => g.id !== id) })),
 
-  addHumanTask: (task) =>
-    set((state) => ({ humanTasks: [task, ...state.humanTasks] })),
+  setHumanTasks: (tasks) => set({ humanTasks: tasks }),
+
+  upsertHumanTask: (task) =>
+    set((state) => {
+      const exists = state.humanTasks.some((t) => t.id === task.id);
+      return {
+        humanTasks: exists
+          ? state.humanTasks.map((t) => (t.id === task.id ? { ...t, ...task } : t))
+          : [task, ...state.humanTasks],
+      };
+    }),
+
+  addHumanTask: (task) => set((state) => ({ humanTasks: [task, ...state.humanTasks] })),
 
   completeHumanTask: (id) =>
     set((state) => ({
-      humanTasks: state.humanTasks.map((t) =>
-        t.id === id ? { ...t, status: 'completed' as const } : t
-      ),
+      humanTasks: state.humanTasks.map((t) => (t.id === id ? { ...t, status: 'completed' as const } : t)),
     })),
 
   addActivity: (event) =>

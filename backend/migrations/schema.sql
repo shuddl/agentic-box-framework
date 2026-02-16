@@ -1,5 +1,9 @@
--- Additional schema and seed data for templates
--- Run with: wrangler d1 execute agentbox-core --file=./migrations/schema.sql
+-- Deprecated migration entrypoint.
+-- Use the ordered migration files:
+--   001_tasks.sql
+--   002_templates.sql
+--   003_previews.sql
+--   004_goals_and_human_tasks.sql
 
 -- Task Templates (if not exists)
 CREATE TABLE IF NOT EXISTS task_templates (

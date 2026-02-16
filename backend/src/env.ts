@@ -1,0 +1,25 @@
+export type GoalType = 'build' | 'grow' | 'operate' | 'custom';
+
+export interface AppEnv {
+  DB: D1Database;
+  WORKSPACES: R2Bucket;
+  TASK_ORCHESTRATOR: DurableObjectNamespace;
+  ANTHROPIC_API_KEY: string;
+  SECRETS_ENCRYPTION_KEY?: string;
+  ENVIRONMENT: string;
+  ALLOWED_ORIGINS?: string;
+  REQUIRE_CLOUDFLARE_ACCESS?: string;
+  DEV_BYPASS_AUTH?: string;
+  ACCESS_TEAM_DOMAIN?: string;
+  ACCESS_AUDIENCE?: string;
+  ACCESS_ISSUER?: string;
+  OPS_TRIGGER_TOKEN?: string;
+  SLACK_ALERT_WEBHOOK?: string;
+  RELEASE_OWNER?: string;
+  ROLLBACK_OWNER?: string;
+}
+
+export function parseAllowedOrigins(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw.split(',').map((v) => v.trim()).filter(Boolean);
+}

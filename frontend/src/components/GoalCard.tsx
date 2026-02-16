@@ -2,68 +2,100 @@
 
 import type { Goal } from '@/types';
 
-const STATUS_COLORS: Record<string, string> = {
-  queued: 'text-muted-foreground',
-  planning: 'text-accent',
-  building: 'text-accent',
-  deploying: 'text-warning',
-  growing: 'text-accent',
-  operating: 'text-accent',
-  completed: 'text-accent',
-  failed: 'text-danger',
-  paused: 'text-warning',
+const STATUS_LABELS: Record<string, string> = {
+  queued: 'Queued',
+  planning: 'Planning',
+  building: 'Executing',
+  deploying: 'Deploying',
+  growing: 'Growing',
+  operating: 'Operating',
+  completed: 'Delivered',
+  failed: 'Failed',
+  paused: 'Paused',
 };
 
-const TYPE_LABELS: Record<string, string> = {
-  build: 'BUILD',
-  grow: 'GROW',
-  operate: 'OPS',
-  custom: 'TASK',
+const PRIORITY_CLASS: Record<string, string> = {
+  critical: 'text-[var(--danger)]',
+  high: 'text-[var(--warning)]',
+  medium: 'text-[var(--accent)]',
+  low: 'text-[var(--muted-foreground)]',
 };
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8787';
 
 export function GoalCard({ goal }: { goal: Goal }) {
   const isActive = ['planning', 'building', 'deploying', 'growing', 'operating'].includes(goal.status);
+  const progress = Math.max(0, Math.min(goal.progress, 100));
 
   return (
-    <div className="border border-border rounded-lg p-3 bg-muted/20 hover:bg-muted/40 transition-colors">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-[10px] font-mono font-bold tracking-wider text-accent bg-accent/10 px-1.5 py-0.5 rounded">
-              {TYPE_LABELS[goal.type] || 'TASK'}
-            </span>
-            <span className={`text-[10px] font-mono uppercase ${STATUS_COLORS[goal.status]}`}>
-              {isActive && <span className="inline-block w-1.5 h-1.5 rounded-full bg-accent mr-1 animate-pulse-dot" />}
-              {goal.status}
-            </span>
-          </div>
-          <p className="text-sm font-medium text-foreground truncate">{goal.title}</p>
-          <p className="text-xs text-muted-foreground mt-0.5 truncate">{goal.currentStep}</p>
+    <article className="panel surface-glow p-3 transition-transform hover:-translate-y-[1px]">
+      <div className="flex items-start justify-between gap-3 mb-2">
+        <div>
+          <p className="mono-face text-[10px] uppercase tracking-[0.15em] text-[var(--muted-foreground)]">Deliver</p>
+          <h3 className="display-face text-base leading-tight text-[var(--foreground)]">{goal.title}</h3>
+        </div>
+        <div className="text-right">
+          <p className="mono-face text-[10px] text-[var(--muted-foreground)]">{STATUS_LABELS[goal.status] || goal.status}</p>
+          {isActive && <span className="inline-block w-2 h-2 rounded-full bg-[var(--accent)] animate-pulse-dot" />}
         </div>
       </div>
 
-      {goal.progress > 0 && (
-        <div className="mt-2.5">
-          <div className="h-1 bg-muted rounded-full overflow-hidden">
-            <div
-              className="h-full bg-accent rounded-full transition-all duration-500"
-              style={{ width: `${goal.progress}%` }}
-            />
-          </div>
-          <p className="text-[10px] text-muted-foreground mt-1 text-right font-mono">{goal.progress}%</p>
-        </div>
-      )}
+      <p className="text-xs text-[var(--foreground-soft)] mb-2 line-clamp-2">{goal.currentStep}</p>
+      <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-2">
+        Checkpoint: {goal.checkpointState || 'idle'}{goal.pendingCommentCount ? ` · queued notes: ${goal.pendingCommentCount}` : ''}
+      </p>
 
-      {goal.previewUrl && (
+      <div className="grid grid-cols-2 gap-2 mb-2">
+        <div className="rounded-md border border-[var(--border)] p-2 bg-[var(--surface)]">
+          <p className="mono-face text-[10px] text-[var(--muted-foreground)]">Type</p>
+          <p className="text-xs text-[var(--foreground)] uppercase">{goal.type}</p>
+        </div>
+        <div className="rounded-md border border-[var(--border)] p-2 bg-[var(--surface)]">
+          <p className="mono-face text-[10px] text-[var(--muted-foreground)]">Priority</p>
+          <p className={`text-xs uppercase ${PRIORITY_CLASS[goal.priority || 'medium']}`}>{goal.priority || 'medium'}</p>
+        </div>
+      </div>
+
+      <div className="mb-2">
+        <div className="h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
+          <div
+            className="h-full bg-[linear-gradient(90deg,#f4f1ea_0%,#c4bda8_100%)] transition-all duration-500"
+            style={{ width: `${progress}%` }}
+          />
+        </div>
+        <div className="flex justify-between mt-1 text-[10px] mono-face text-[var(--muted-foreground)]">
+          <span>{goal.deliverableType || 'Deliverable pending'}</span>
+          <span>{progress}%</span>
+        </div>
+      </div>
+
+      <div className="flex gap-2 flex-wrap pt-1">
+        {goal.previewUrl ? (
+          <a
+            href={goal.previewUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[10px] px-2.5 py-1 rounded-full border border-[var(--accent)] text-[var(--foreground)] hover:bg-[var(--surface-strong)] mono-face"
+          >
+            Open Preview
+          </a>
+        ) : (
+          <button
+            disabled
+            className="text-[10px] px-2.5 py-1 rounded-full border border-[var(--border)] text-[var(--muted-foreground)] mono-face"
+          >
+            Preview Pending
+          </button>
+        )}
         <a
-          href={goal.previewUrl}
+          href={`${API_BASE}/api/tasks/${goal.id}`}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-block mt-2 text-[10px] text-accent hover:underline font-mono"
+          className="text-[10px] px-2.5 py-1 rounded-full border border-[var(--border)] text-[var(--foreground-soft)] hover:text-[var(--foreground)] mono-face"
         >
-          Live Preview &rarr;
+          View Deliverables
         </a>
-      )}
-    </div>
+      </div>
+    </article>
   );
 }

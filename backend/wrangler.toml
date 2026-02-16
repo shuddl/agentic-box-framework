@@ -25,5 +25,15 @@ new_classes = ["TaskOrchestrator"]
 
 [vars]
 ENVIRONMENT = "production"
+ALLOWED_ORIGINS = "https://agentbox.prettygood.work"
+REQUIRE_CLOUDFLARE_ACCESS = "true"
+DEV_BYPASS_AUTH = "false"
+ACCESS_TEAM_DOMAIN = "your-team.cloudflareaccess.com"
+ACCESS_AUDIENCE = "replace-with-access-aud"
+RELEASE_OWNER = "owner@example.com"
+ROLLBACK_OWNER = "owner@example.com"
 
 # Add ANTHROPIC_API_KEY via: wrangler secret put ANTHROPIC_API_KEY
+# Add SECRETS_ENCRYPTION_KEY via: wrangler secret put SECRETS_ENCRYPTION_KEY
+# Add OPS_TRIGGER_TOKEN via: wrangler secret put OPS_TRIGGER_TOKEN
+# Add SLACK_ALERT_WEBHOOK via: wrangler secret put SLACK_ALERT_WEBHOOK

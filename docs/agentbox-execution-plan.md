@@ -3,7 +3,7 @@
 ## Strategic Position
 
 ### Market Timing
-- **Manus waitlist** = proven demand, constrained supply
+- **Constrained access by incumbents** = proven demand, constrained supply
 - **Enterprise AI adoption** = 2024-2025 inflection point
 - **Agent frameworks exploding** = LangChain, CrewAI, AutoGPT all gaining but none productized well
 - **Cloudflare stack maturity** = Workers AI, Durable Objects, MCP support all production-ready
@@ -22,13 +22,13 @@
 ### Phase 1: Validate (Weeks 1-2)
 **Objective:** Confirm demand and pricing tolerance
 
-1. **Landing page** with waitlist + use case survey
+1. **Pilot intake page** with use case survey
 2. **5 pilot users** from your network (logistics, content, recruiting verticals)
 3. **Manual fulfillment** — you + Claude execute tasks, learn friction points
 4. **Pricing test:** $99/mo starter, $499/mo pro, enterprise custom
 
 **Success Criteria:**
-- 100+ waitlist signups
+- 100+ pilot signups
 - 3/5 pilots convert to paid intent
 - Identify top 3 use cases by frequency
 
@@ -109,7 +109,7 @@ This could be the **rooth pre-seed pivot** or a parallel raise:
 ### This Week
 1. [ ] **Decision:** Proceed with AgentBox? (Y/N)
 2. [ ] **Domain:** Secure agentbox.ai or similar
-3. [ ] **Landing page:** Deploy waitlist with Cloudflare Pages
+3. [ ] **Pilot intake:** Deploy internal intake page with Cloudflare Pages
 4. [ ] **Pilot outreach:** Identify 5 beta users from network
 
 ### If YES to Proceed

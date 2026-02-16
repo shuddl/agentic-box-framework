@@ -1,13 +1,14 @@
 'use client';
 
 import { useStore } from '@/store';
+import { completeHumanTask as completeHumanTaskApi } from '@/lib/api';
 import type { HumanTask } from '@/types';
 
 const PRIORITY_STYLES: Record<string, { badge: string; border: string }> = {
-  critical: { badge: 'bg-danger/20 text-danger', border: 'border-danger/30' },
-  high: { badge: 'bg-warning/20 text-warning', border: 'border-warning/30' },
-  medium: { badge: 'bg-accent/20 text-accent', border: 'border-border' },
-  low: { badge: 'bg-muted text-muted-foreground', border: 'border-border' },
+  critical: { badge: 'text-[var(--danger)]', border: 'border-[rgba(240,128,128,0.45)]' },
+  high: { badge: 'text-[var(--warning)]', border: 'border-[rgba(244,194,120,0.42)]' },
+  medium: { badge: 'text-[var(--accent)]', border: 'border-[var(--border)]' },
+  low: { badge: 'text-[var(--muted-foreground)]', border: 'border-[var(--border)]' },
 };
 
 export function HumanTaskCard({ task }: { task: HumanTask }) {
@@ -15,59 +16,66 @@ export function HumanTaskCard({ task }: { task: HumanTask }) {
   const addActivity = useStore((s) => s.addActivity);
   const style = PRIORITY_STYLES[task.priority] || PRIORITY_STYLES.medium;
 
-  const handleComplete = () => {
-    completeHumanTask(task.id);
-    addActivity({
-      id: `act_${Date.now()}`,
-      goalId: task.goalId,
-      goalTitle: task.goalTitle,
-      type: 'success',
-      message: `Human task completed: ${task.task.slice(0, 60)}`,
-      timestamp: new Date().toISOString(),
-    });
+  const handleComplete = async () => {
+    try {
+      await completeHumanTaskApi(task.id);
+      completeHumanTask(task.id);
+      addActivity({
+        id: `act_${Date.now()}`,
+        goalId: task.goalId,
+        goalTitle: task.goalTitle,
+        type: 'success',
+        milestoneType: 'approval',
+        message: `Approval completed: ${task.task.slice(0, 60)}`,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (error) {
+      addActivity({
+        id: `act_${Date.now()}_human_err`,
+        goalId: task.goalId,
+        goalTitle: task.goalTitle,
+        type: 'error',
+        milestoneType: 'system',
+        message: `Failed to complete approval: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        timestamp: new Date().toISOString(),
+      });
+    }
   };
 
   if (task.status === 'completed') return null;
 
   return (
-    <div className={`border ${style.border} rounded-lg p-3 bg-muted/20`}>
+    <article className={`panel p-3 ${style.border}`}>
       <div className="flex items-start justify-between gap-2 mb-2">
-        <span className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ${style.badge}`}>
-          {task.priority.toUpperCase()}
-        </span>
-        {task.timeSensitive && (
-          <span className="text-[10px] font-mono text-warning">TIME-SENSITIVE</span>
-        )}
+        <div>
+          <p className="mono-face text-[10px] uppercase tracking-[0.16em] text-[var(--muted-foreground)]">Decide</p>
+          <h3 className="display-face text-base text-[var(--foreground)]">Approval needed</h3>
+        </div>
+        <span className={`mono-face text-[10px] uppercase ${style.badge}`}>{task.priority}</span>
       </div>
 
-      <p className="text-sm font-medium text-foreground">{task.task}</p>
+      <p className="text-sm text-[var(--foreground)]">{task.task}</p>
 
-      <div className="mt-2 space-y-1.5">
-        <div>
-          <p className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">Why you</p>
-          <p className="text-xs text-muted-foreground">{task.reason}</p>
+      <div className="mt-2 space-y-2">
+        <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-2">
+          <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-1">Blocker</p>
+          <p className="text-xs text-[var(--foreground-soft)]">{task.reason}</p>
         </div>
-        {task.context && (
-          <div>
-            <p className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">Context</p>
-            <p className="text-xs text-muted-foreground">{task.context}</p>
-          </div>
-        )}
-        <div>
-          <p className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">After you complete this</p>
-          <p className="text-xs text-muted-foreground">{task.afterCompletion}</p>
+        <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-2">
+          <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-1">Unlocks next</p>
+          <p className="text-xs text-[var(--foreground-soft)]">{task.afterCompletion}</p>
         </div>
       </div>
 
-      <div className="flex items-center justify-between mt-3 pt-2 border-t border-border">
-        <span className="text-[10px] text-accent font-mono">{task.goalTitle}</span>
+      <div className="flex items-center justify-between mt-3">
+        <span className="mono-face text-[10px] text-[var(--muted-foreground)]">{task.goalTitle}</span>
         <button
           onClick={handleComplete}
-          className="px-3 py-1 text-[10px] font-mono font-bold rounded bg-accent text-background hover:bg-accent-muted transition-colors"
+          className="px-3 py-1 rounded-full border border-[var(--accent)] text-[11px] mono-face text-[var(--foreground)] hover:bg-[var(--surface-strong)]"
         >
-          DONE
+          Complete Approval
         </button>
       </div>
-    </div>
+    </article>
   );
 }

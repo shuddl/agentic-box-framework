@@ -87,7 +87,7 @@
 | Orchestration | Durable Objects | Stateful workflows, long-running tasks |
 | Storage | R2 + D1 | Object storage + SQL, Cloudflare native |
 | LLM | Anthropic API (primary) | Best reasoning, tool use, long context |
-| Auth | Clerk or Auth0 | Quick implementation, enterprise features |
+| Auth | Cloudflare Access | Fast internal gating and policy control |
 | Frontend | Next.js on Pages | Fast iteration, SSR capabilities |
 | Payments | Stripe | Usage-based billing ready |
 
@@ -95,7 +95,7 @@
 
 | Feature | Manus | AgentBox |
 |---------|-------|----------|
-| Access | Waitlist/closed | Open/self-serve |
+| Access | Waitlist/closed | Internal pilot (Access-gated) |
 | LLM | Proprietary | BYO or provided |
 | Customization | None | Full API + templates |
 | Enterprise | No | Yes (SSO, audit, compliance) |

@@ -1,127 +1,92 @@
 # AgentBox Deployment Guide
 
-## Infrastructure Status ✅
+## Infrastructure
 
-| Resource | Status | ID/Name |
-|----------|--------|---------|
-| D1 Database | Created | `agentbox-core` (a6996478-36e2-4863-b3d8-93c1617a87a6) |
-| R2 Bucket | Created | `agentbox-workspaces` |
-| Schema | Deployed | waitlist, users, tasks, workspaces tables |
+| Resource | Status | Name |
+|----------|--------|------|
+| D1 Database | Required | `agentbox-core` |
+| R2 Bucket | Required | `agentbox-workspaces` |
+| Worker + Durable Object | Required | `agentbox-engine` |
 
----
+## Pre-Deploy Checklist
+
+- `npx wrangler whoami` returns the target account
+- `backend/.env.example` values reflected in `backend/wrangler.toml`
+- `npx wrangler secret put ANTHROPIC_API_KEY` set for the environment
+- `npx wrangler secret put SECRETS_ENCRYPTION_KEY` set for the environment
+- `npx wrangler secret put OPS_TRIGGER_TOKEN` set for synthetic alert validation
+- `npx wrangler secret put SLACK_ALERT_WEBHOOK` set for Slack validation path
+- Cloudflare Access policy is configured for the frontend and worker
+- `ALLOWED_ORIGINS` matches deployed frontend origin
 
 ## Deployment Steps
 
-### Step 1: Domain Setup
-
-**Option A: Use existing domain**
-- Add `agentbox.prettygood.work` as subdomain
-- Point to Cloudflare Pages
-
-**Option B: New domain**
-- Register `agentbox.ai` or `useagentbox.com`
-- Add to Cloudflare account
-- Configure DNS
-
-### Step 2: Deploy Landing Page (Cloudflare Pages)
+### 1. Install dependencies
 
 ```bash
-# Navigate to landing page directory
-cd agentbox-landing
-
-# Deploy via Wrangler
-npx wrangler pages deploy . --project-name=agentbox
-
-# Or via Cloudflare Dashboard:
-# 1. Go to Workers & Pages > Create
-# 2. Select "Pages" > "Upload assets"
-# 3. Upload the index.html file
-# 4. Set project name: agentbox
+cd backend
+npm install
+cd ../frontend
+npm install
 ```
 
-### Step 3: Deploy API Worker
+### 2. Run DB migrations
 
 ```bash
-# From the agentbox-landing directory
-npx wrangler deploy
-
-# Verify deployment
-curl https://agentbox-api.<your-subdomain>.workers.dev/api/health
+cd backend
+npm run db:migrate
 ```
 
-### Step 4: Connect Domain to Worker
+### 3. Deploy worker
 
 ```bash
-# Add custom domain route (update wrangler.toml first)
-npx wrangler deploy
-
-# Or via Dashboard:
-# Workers & Pages > agentbox-api > Settings > Triggers > Add Custom Domain
+cd backend
+npm run deploy
 ```
 
-### Step 5: Update Landing Page API Endpoint
-
-Edit `index.html` line ~420:
-```javascript
-// Change from:
-const response = await fetch('/api/waitlist', {
-
-// To (if using separate domain for API):
-const response = await fetch('https://api.agentbox.ai/api/waitlist', {
-```
-
----
-
-## Testing Checklist
-
-- [ ] Landing page loads at target domain
-- [ ] Form submission works (check D1 for entries)
-- [ ] API health endpoint responds
-- [ ] Mobile responsive layout verified
-- [ ] Terminal animation plays on load
-
-### Test Waitlist Submission
+### 4. Deploy frontend
 
 ```bash
-curl -X POST https://api.agentbox.ai/api/waitlist \
+cd frontend
+npm run build
+# Deploy output using your frontend platform
+```
+
+### 5. Smoke test
+
+```bash
+# Health
+curl https://agentbox-engine.<subdomain>.workers.dev/api/health
+
+# Create goal (dev only; production should pass Cloudflare Access headers)
+curl -X POST https://agentbox-engine.<subdomain>.workers.dev/api/tasks \
   -H "Content-Type: application/json" \
-  -d '{
-    "email": "test@example.com",
-    "name": "Test User",
-    "company": "Test Co",
-    "primary_use_case": "research"
-  }'
+  -H "x-user-id: owner" \
+  -d '{"instruction":"Generate a deployment checklist","goalType":"operate"}'
+
+# Synthetic alert validation (internal only)
+curl -X POST https://agentbox-engine.<subdomain>.workers.dev/api/ops/synthetic-failure \
+  -H "Content-Type: application/json" \
+  -H "x-ops-token: <OPS_TRIGGER_TOKEN>" \
+  -d '{"mode":"log_only","detail":"staging validation"}'
 ```
 
-### Check Waitlist Stats
+## Quick Commands
 
 ```bash
-curl https://api.agentbox.ai/api/waitlist
-```
+# Tail worker logs
+cd backend
+npm run tail
 
----
-
-## Quick Commands Reference
-
-```bash
-# Check D1 database
-npx wrangler d1 execute agentbox-core --command "SELECT * FROM waitlist"
-
-# View R2 bucket contents
+# List R2 objects
 npx wrangler r2 object list agentbox-workspaces
 
-# Tail worker logs
-npx wrangler tail agentbox-api
-
-# Update worker
-npx wrangler deploy
+# Check recent tasks
+npx wrangler d1 execute agentbox-core --command "SELECT id,status,created_at FROM tasks ORDER BY created_at DESC LIMIT 20"
 ```
 
----
+## Security Notes
 
-## Next Steps After Deployment
-
-1. **Send pilot outreach** — see `agentbox-pilot-outreach.md`
-2. **Set up analytics** — add Plausible or simple Cloudflare Analytics
-3. **Create pilot Slack/Discord** — for feedback loop
-4. **Build task execution prototype** — next phase
+- Keep `REQUIRE_CLOUDFLARE_ACCESS=true` in production.
+- Keep `DEV_BYPASS_AUTH=false` in production.
+- Never use wildcard CORS origins in production.

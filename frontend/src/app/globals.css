@@ -3,43 +3,140 @@
 @tailwind utilities;
 
 :root {
-  --background: #09090b;
-  --foreground: #fafafa;
-  --muted: #27272a;
-  --muted-foreground: #a1a1aa;
-  --border: #27272a;
-  --accent: #22c55e;
-  --accent-muted: #16a34a;
-  --danger: #ef4444;
-  --warning: #f59e0b;
+  --background: #0c0c0d;
+  --background-alt: #131315;
+  --surface: rgba(255, 255, 255, 0.04);
+  --surface-strong: rgba(255, 255, 255, 0.08);
+  --foreground: #f4f1ea;
+  --foreground-soft: #cbc8c1;
+  --muted-foreground: #9e9c97;
+  --border: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --accent: #d9d1be;
+  --accent-muted: #b7ae98;
+  --danger: #f08080;
+  --warning: #f4c278;
+  --ok: #91c9ac;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
 }
 
 body {
   color: var(--foreground);
-  background: var(--background);
-  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  background:
+    radial-gradient(circle at 15% -10%, rgba(255, 255, 255, 0.11), transparent 42%),
+    radial-gradient(circle at 90% 10%, rgba(250, 230, 190, 0.09), transparent 36%),
+    linear-gradient(180deg, var(--background-alt) 0%, var(--background) 100%);
+  font-family: var(--font-geist-sans), 'Avenir Next', 'Segoe UI', sans-serif;
+  letter-spacing: 0.005em;
 }
 
-/* Scrollbar styling for the always-on display */
-::-webkit-scrollbar {
-  width: 4px;
+.display-face {
+  font-family: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Garamond, serif;
+  letter-spacing: -0.01em;
 }
+
+.mono-face {
+  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.panel {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.02));
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  backdrop-filter: blur(10px);
+}
+
+.panel-strong {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  backdrop-filter: blur(14px);
+}
+
+.surface-glow {
+  position: relative;
+  isolation: isolate;
+}
+
+.surface-glow::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  z-index: -1;
+  opacity: 0;
+  transition: opacity 260ms ease;
+  background: linear-gradient(125deg, rgba(255, 255, 255, 0.18), rgba(210, 202, 177, 0.22), transparent 60%);
+}
+
+.surface-glow:hover::before {
+  opacity: 1;
+}
+
+.timeline-enter {
+  animation: timeline-enter 420ms ease both;
+}
+
+@keyframes timeline-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.92);
+  }
+}
+
+.animate-pulse-dot {
+  animation: pulse-dot 1.8s ease-in-out infinite;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
 ::-webkit-scrollbar-thumb {
-  background: var(--muted);
-  border-radius: 2px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--muted-foreground);
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 20px;
 }
 
-/* Pulse animation for active indicators */
-@keyframes pulse-dot {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.34);
 }
-.animate-pulse-dot {
-  animation: pulse-dot 2s ease-in-out infinite;
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
 }

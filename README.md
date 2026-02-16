@@ -1,234 +1,200 @@
 # AgentBox
 
-**Autonomous AI agents that execute complete tasks and deliver production-ready results.**
+Ship outcomes, not prompts.
 
-[![Deploy to Cloudflare](https://img.shields.io/badge/Deploy-Cloudflare-orange)](https://developers.cloudflare.com/workers/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+AgentBox is an autonomous execution layer for founder-operators: you define a goal, the system plans and executes it, streams progress live, asks for approval only when needed, and returns artifacts and previews.
 
----
+## Product Positioning
 
-## What is AgentBox?
+### Primary Persona
+- Founder-operator shipping product, growth, and ops outcomes quickly.
 
-Traditional AI tools require constant supervision. You guide them step by step, then piece together the results yourself. 
+### Secondary Persona
+- Solo builder teams running lightweight delivery loops.
 
-**AgentBox works differently.** It operates with a complete sandbox environment—web access, persistent file system, and the ability to create deliverables. You describe the task. It plans, executes, and delivers.
+## User Journey (Founder Product Loop)
 
-**Example:**
-```
-Input:  "Research the top 5 CRM tools and create a comparison spreadsheet"
-Output: competitor-analysis.xlsx (delivered in ~90 seconds)
-```
+1. Define
+- Enter a goal (`build`, `grow`, `operate`, `custom`).
+- Add outcome context such as deliverable type, deadline, and priority.
 
----
+2. Execute
+- AgentBox creates a step plan and executes it.
+- Timeline events stream in real time over SSE.
+- Founder can comment while execution is active; comments queue for checkpoint application.
+
+3. Decide
+- If the workflow blocks, AgentBox emits a human approval task.
+- Founder resolves the task to unblock delivery.
+
+4. Deliver
+- AgentBox emits preview/artifact events.
+- Founder gets embedded live preview plus final outputs for handoff.
+
+## What It Does (Current)
+
+- Goal orchestration end-to-end (`/api/tasks`, durable orchestrator).
+- Live timeline streaming (`/api/tasks/:id/stream`).
+- Checkpoint-driven execution control (`phase`/`milestone`) with queued replan support.
+- In-progress founder comments + PRD delta endpoints (`/api/tasks/:id/comments`, `/api/tasks/:id/replan`).
+- Deliverables history API + panel (`/api/tasks/:id/deliverables`).
+- Preview pipeline (`/preview/:id/*`) backed by R2 + D1 metadata.
+- Human approval loop (`/api/human-tasks`, complete via PATCH).
+- Account-level encrypted provider secret profiles (`/api/secrets/*`) with build-start secret gating.
+- Managed Cloudflare sandbox metadata per user/environment with stage-ready events.
+- Sandbox lifecycle APIs (`/api/sandboxes/:userId/status`, `/api/sandboxes/:userId/reconcile`, `/api/sandboxes/:id/teardown`).
+- Synthetic alert validation endpoint (`/api/ops/synthetic-failure`, internal token-protected).
+- Access-gated internal deployment model (Cloudflare Access JWT verification path).
+- Retry logic for transient API failures in frontend GET requests and Anthropic calls.
+
+## What It Does Not (Yet)
+
+- Enterprise-grade multi-tenant RBAC and permission model.
+- End-to-end regression suite (E2E/integration tests).
+- Deep product analytics, usage intelligence, and SLA/error-budget dashboards.
+- Full client portal / white-label collaborative delivery surface.
+- Hard Cloudflare resource provisioning lifecycle automation (current release tracks managed sandbox metadata and stage readiness in-app).
+
+## Ideal Use Case
+
+- A founder needs to ship a concrete deliverable quickly (prototype, report, content pack, operational output), wants continuous visibility while it runs, and can provide occasional human approvals.
+
+## Not Ideal Use Case
+
+- Large multi-role organizations requiring strict role permissions, complex approval chains, and audited enterprise workflow controls out of the box.
+
+## Key Features
+
+- Cinematic command center UI organized by the founder loop:
+  - Define (goal intake)
+  - Execute (visual timeline)
+  - Decide (approval tasks)
+  - Deliver (previews + artifacts)
+- Real-time orchestration lifecycle events.
+- Durable execution state persisted in D1.
+- Artifact and preview storage in R2.
 
 ## Architecture
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                      AGENTBOX ENGINE                         │
-├─────────────────────────────────────────────────────────────┤
-│  ┌─────────┐   ┌──────────────┐   ┌─────────────────────┐   │
-│  │  API    │──▶│ Orchestrator │──▶│ Claude + Web Search │   │
-│  │ Worker  │◀──│ Durable Obj  │◀──│                     │   │
-│  └─────────┘   └──────────────┘   └─────────────────────┘   │
-│       │              │                      │               │
-│       ▼              ▼                      ▼               │
-│  ┌─────────┐   ┌──────────┐         ┌─────────────┐        │
-│  │   D1    │   │    R2    │         │  Artifacts  │        │
-│  │ SQLite  │   │ Storage  │         │ .xlsx .md   │        │
-│  └─────────┘   └──────────┘         └─────────────┘        │
-│       │              │                                      │
-│       ▼              ▼                                      │
-│  ┌──────────────────────────┐                               │
-│  │     Live Previews        │                               │
-│  │  /preview/:id/* (R2)     │                               │
-│  └──────────────────────────┘                               │
-└─────────────────────────────────────────────────────────────┘
-```
+- Compute: Cloudflare Workers + Durable Objects
+- Database: Cloudflare D1
+- Storage: Cloudflare R2
+- AI: Anthropic Claude Sonnet + web search tools
+- Frontend: Next.js + Tailwind
 
-**Stack:**
-- **Compute:** Cloudflare Workers + Durable Objects
-- **Database:** Cloudflare D1 (SQLite)
-- **Storage:** Cloudflare R2
-- **AI:** Claude Sonnet 4 with web search
-- **Frontend:** Next.js + Tailwind + shadcn/ui
+## API Surface
 
----
+### Tasks
+- `POST /api/tasks`
+- `GET /api/tasks`
+- `GET /api/tasks/:id`
+- `GET /api/tasks/:id/stream`
+- `DELETE /api/tasks/:id`
+- `GET /api/tasks/:id/comments`
+- `POST /api/tasks/:id/comments`
+- `POST /api/tasks/:id/replan`
+- `GET /api/tasks/:id/deliverables`
+- `GET /api/tasks/:id/collaborators`
+- `POST /api/tasks/:id/collaborators`
+
+### Human Tasks
+- `GET /api/human-tasks`
+- `PATCH /api/human-tasks/:id`
+
+### Templates
+- `GET /api/templates`
+- `GET /api/templates/:slug`
+
+### Previews
+- `GET /api/previews`
+- `GET /api/previews/:id`
+- `PATCH /api/previews/:id`
+- `DELETE /api/previews/:id`
+- `GET /preview/:id/*`
+
+### Secrets
+- `GET /api/secrets/status`
+- `POST /api/secrets`
+- `DELETE /api/secrets/:provider`
+
+### Sandboxes
+- `GET /api/sandboxes/:userId/status`
+- `POST /api/sandboxes/:userId/reconcile`
+- `POST /api/sandboxes/:id/teardown`
+
+### Ops + Analytics
+- `POST /api/ops/synthetic-failure` (internal token-protected)
+- `POST /api/analytics/events`
 
 ## Quick Start
 
-### 1. Clone & Setup
-
-```bash
-git clone https://github.com/yourusername/agentbox.git
-cd agentbox
-```
-
-### 2. Deploy Backend
+### Backend
 
 ```bash
 cd backend
 npm install
-
-# Add your Anthropic API key
 npx wrangler secret put ANTHROPIC_API_KEY
-
-# Run migrations
 npm run db:migrate
-
-# Deploy
 npm run deploy
 ```
 
-### 3. Deploy Landing Page
+### Frontend
 
 ```bash
-cd ../landing
-npx wrangler pages deploy . --project-name=agentbox-landing
+cd frontend
+npm install
+cp .env.example .env.local
+npm run build
 ```
 
-### 4. Test
+## Environment
 
-```bash
-# Health check
-curl https://agentbox-engine.<subdomain>.workers.dev/api/health
+### Backend vars (`wrangler.toml`)
 
-# Create a task
-curl -X POST https://agentbox-engine.<subdomain>.workers.dev/api/tasks \
-  -H "Content-Type: application/json" \
-  -H "x-user-id: test" \
-  -d '{"instruction": "List the top 3 AI frameworks with pros and cons"}'
-```
+- `ALLOWED_ORIGINS`
+- `REQUIRE_CLOUDFLARE_ACCESS`
+- `DEV_BYPASS_AUTH`
+- `SECRETS_ENCRYPTION_KEY`
 
----
+### Frontend vars (`.env.local`)
 
-## API Reference
+- `NEXT_PUBLIC_API_URL`
+- `NEXT_PUBLIC_DEV_USER_ID`
 
-### Tasks
+## Production Gaps (Current)
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/tasks` | Create new task |
-| GET | `/api/tasks` | List tasks |
-| GET | `/api/tasks/:id` | Get task details |
-| GET | `/api/tasks/:id/stream` | SSE progress stream |
-| DELETE | `/api/tasks/:id` | Cancel task |
+See the live tracker: [`docs/production-tracker.md`](docs/production-tracker.md)
 
-### Templates
+Top open gaps:
+- E2E regression coverage depth (beyond founder-loop smoke + new checkpoint/secrets flows)
+- Product analytics instrumentation
+- Collaboration and multi-user controls
+- Cloudflare sandbox resource provisioning automation beyond metadata/state tracking
+- Staging environment provisioning and full authenticated smoke evidence capture
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/templates` | List templates |
-| GET | `/api/templates/:slug` | Get template |
+## Development Strength Grade
 
-### Files
+Overall: **B-**
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/files/upload` | Upload files |
-| GET | `/api/files/:id` | Download file |
-| GET | `/api/workspace/files` | List workspace |
+Rubric:
+- Architecture: **B+**
+- UX coherence: **B**
+- Reliability hardening: **C+**
+- Security maturity: **B-**
+- QA discipline: **C**
 
-### Live Previews
+Roadmap to raise grade:
+1. Expand Playwright from founder-loop smoke test to multi-path regression suite.
+2. Add structured analytics and error-budget metrics.
+3. Add role-aware collaboration controls.
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/previews` | List user's previews |
-| GET | `/api/previews/:id` | Get preview details |
-| PATCH | `/api/previews/:id` | Update preview |
-| DELETE | `/api/previews/:id` | Stop/delete preview |
-| GET | `/preview/:id/*` | Serve preview files (public) |
+## Launch and Ops Docs
 
----
-
-## Task Execution Flow
-
-```
-1. POST /api/tasks          → Task created, returns task_id
-2. TaskOrchestrator.plan()  → Claude analyzes, creates step plan
-3. TaskOrchestrator.execute() → Each step: search/analyze/write
-4. SSE stream               → Real-time progress to client
-5. R2 upload                → Artifacts stored
-6. Complete                 → Download URLs returned
-```
-
----
-
-## Development Workflow
-
-AgentBox enforces **vertical-slice development**: every backend change must ship with a corresponding frontend surface. This is enforced at three levels:
-
-1. **AI Rules** — [`.github/copilot-instructions.md`](.github/copilot-instructions.md) defines non-negotiable rules applied to every Copilot interaction.
-2. **PR Checklist** — [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) requires confirmation of FE/BE parity, assumption documentation, and security checks.
-3. **CI Enforcement** — [`scripts/check-fe-be-parity.sh`](scripts/check-fe-be-parity.sh) runs on every PR and fails if backend changes lack frontend counterparts.
-
-For full details, prompt patterns, and hidden-footgun mitigations, see [**docs/DEVELOPMENT_RULES.md**](docs/DEVELOPMENT_RULES.md).
-
-### Feature Folders
-
-New features use co-located vertical slices:
-
-```
-features/<feature-name>/
-├── backend/      # API handlers, models, jobs
-├── frontend/     # UI components, pages, hooks
-└── shared/       # Shared types, contracts, feature flags
-```
-
-See [`features/README.md`](features/README.md) for the full guide.
-
----
-
-## Project Structure
-
-```
-agentbox/
-├── .github/
-│   ├── copilot-instructions.md     # Hard rules for AI agents
-│   ├── PULL_REQUEST_TEMPLATE.md    # PR checklist enforcing parity
-│   └── workflows/
-│       └── fe-be-parity.yml        # CI check for FE/BE pairing
-├── backend/
-│   ├── src/
-│   │   ├── index.ts                # API routes + preview serving
-│   │   └── orchestrator/
-│   │       └── TaskOrchestrator.ts  # Durable Object + build_frontend
-│   ├── migrations/
-│   │   ├── schema.sql              # D1 schema
-│   │   └── 002_previews.sql        # Previews table
-│   ├── wrangler.toml
-│   └── package.json
-├── frontend/                       # Main SPA / Next.js app
-├── landing/
-│   ├── index.html                  # Waitlist page
-│   └── _headers
-├── features/                       # Vertical slice feature folders
-│   └── README.md                   # Feature folder guide
-├── scripts/
-│   └── check-fe-be-parity.sh       # CI lint for FE/BE drift
-└── docs/
-    ├── DEVELOPMENT_RULES.md        # Dev workflow & rules
-    ├── EXECUTION.md                # Deployment playbook
-    ├── engine-spec.md              # Technical spec
-    └── frontend-spec.md            # UI components
-```
-
----
-
-## Environment Variables
-
-**Backend (via `wrangler secret`):**
-```
-ANTHROPIC_API_KEY=sk-ant-...
-```
-
-**Frontend (.env.local):**
-```
-NEXT_PUBLIC_API_URL=https://agentbox-engine.<subdomain>.workers.dev
-```
-
----
+- Deployment: [`docs/agentbox-deployment.md`](docs/agentbox-deployment.md)
+- Runbook: [`docs/launch-runbook.md`](docs/launch-runbook.md)
+- Observability: [`docs/observability.md`](docs/observability.md)
+- Production tracker: [`docs/production-tracker.md`](docs/production-tracker.md)
 
 ## License
 
-MIT © 2026 Spencer Dent
+MIT

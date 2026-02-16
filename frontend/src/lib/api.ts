@@ -1,44 +1,109 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8787';
-const USER_ID = 'owner'; // Single-user — you
+const USER_ID = process.env.NEXT_PUBLIC_DEV_USER_ID || 'owner';
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      'x-user-id': USER_ID,
-      ...options.headers,
-    },
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: 'Request failed' }));
-    throw new Error(err.error || `HTTP ${res.status}`);
+type GoalType = 'build' | 'grow' | 'operate' | 'custom';
+type CheckpointMode = 'phase' | 'milestone';
+type SecretProvider = 'anthropic' | 'openai' | 'github' | 'stripe' | 'resend';
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function parseEventData<T>(raw: string, fallback: T): T {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
   }
-  return res.json();
+}
+
+async function request<T>(path: string, options: RequestInit = {}, attempts = 3): Promise<T> {
+  const method = (options.method || 'GET').toUpperCase();
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const res = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-id': USER_ID,
+          ...options.headers,
+        },
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: 'Request failed' }));
+        const retryable = method === 'GET' && (res.status === 429 || res.status >= 500);
+        if (retryable && attempt < attempts) {
+          await sleep(250 * attempt);
+          continue;
+        }
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+
+      return (await res.json()) as T;
+    } catch (error) {
+      const retryable = method === 'GET' && attempt < attempts;
+      if (!retryable) throw error;
+      await sleep(250 * attempt);
+    }
+  }
+
+  throw new Error('Request failed after retries');
 }
 
 export interface CreateGoalResponse {
   id: string;
   status: string;
+  goalType: GoalType;
+  checkpointMode: CheckpointMode;
+  requirements: {
+    providerKeysRequired: string[];
+    deployTarget: 'cloudflare_managed';
+  };
   message: string;
 }
 
-export async function createGoal(instruction: string, title?: string): Promise<CreateGoalResponse> {
+export async function createGoal(
+  instruction: string,
+  title?: string,
+  goalType: GoalType = 'custom',
+  checkpointMode: CheckpointMode = 'phase',
+  requirements: { providerKeysRequired: SecretProvider[]; deployTarget?: 'cloudflare_managed' } = {
+    providerKeysRequired: [],
+    deployTarget: 'cloudflare_managed',
+  }
+): Promise<CreateGoalResponse> {
   return request<CreateGoalResponse>('/api/tasks', {
     method: 'POST',
-    body: JSON.stringify({ instruction, title: title || instruction.slice(0, 50) }),
+    body: JSON.stringify({
+      instruction,
+      title: title || instruction.slice(0, 80),
+      goalType,
+      checkpointMode,
+      requirements,
+    }),
   });
 }
 
 export interface GoalListItem {
   id: string;
+  userId: string;
+  goalType: GoalType;
   title: string;
+  description: string;
   status: string;
   currentStep: number | null;
   totalSteps: number | null;
   artifacts: Array<{ id: string; filename: string }>;
   tokensUsed: number | null;
+  checkpointMode: CheckpointMode;
+  requirements: { providerKeysRequired?: string[]; deployTarget?: string };
+  activePhase?: string;
+  checkpointState?: string;
+  pendingCommentCount?: number;
   createdAt: string;
+  updatedAt: string;
   completedAt: string | null;
 }
 
@@ -54,35 +119,389 @@ export async function cancelGoal(id: string) {
   return request(`/api/tasks/${id}`, { method: 'DELETE' });
 }
 
-export function streamGoal(
-  goalId: string,
-  handlers: {
-    onStatus?: (data: { status: string; message?: string }) => void;
-    onPlan?: (data: { plan: { steps: Array<{ description: string; action: string }> } }) => void;
-    onStep?: (data: { stepNumber: number; action: string; status: string; description: string }) => void;
-    onOutput?: (data: { content: string }) => void;
-    onArtifact?: (data: { id: string; filename: string; size: number }) => void;
-    onComplete?: (data: { status: string; totalTokens: number; duration: number }) => void;
-    onError?: (data: { error: string }) => void;
-  }
-): () => void {
-  const es = new EventSource(`${API_BASE}/api/tasks/${goalId}/stream`);
-
-  es.addEventListener('status', (e) => handlers.onStatus?.(JSON.parse(e.data)));
-  es.addEventListener('plan', (e) => handlers.onPlan?.(JSON.parse(e.data)));
-  es.addEventListener('step', (e) => handlers.onStep?.(JSON.parse(e.data)));
-  es.addEventListener('output', (e) => handlers.onOutput?.(JSON.parse(e.data)));
-  es.addEventListener('artifact', (e) => handlers.onArtifact?.(JSON.parse(e.data)));
-  es.addEventListener('complete', (e) => {
-    handlers.onComplete?.(JSON.parse(e.data));
-    es.close();
-  });
-  es.addEventListener('error', (e) => {
-    if (e instanceof MessageEvent) {
-      handlers.onError?.(JSON.parse(e.data));
-    }
-    es.close();
-  });
-
-  return () => es.close();
+export interface BuildComment {
+  id: string;
+  taskId: string;
+  userId: string;
+  message: string;
+  intent: 'note' | 'change_request';
+  appliedAtCheckpoint: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
+
+export async function listGoalComments(goalId: string): Promise<{ comments: BuildComment[] }> {
+  return request(`/api/tasks/${goalId}/comments`);
+}
+
+export async function createGoalComment(
+  goalId: string,
+  message: string,
+  intent: 'note' | 'change_request' = 'note'
+): Promise<{ id: string; taskId: string; message: string; intent: 'note' | 'change_request'; createdAt: string }> {
+  return request(`/api/tasks/${goalId}/comments`, {
+    method: 'POST',
+    body: JSON.stringify({ message, intent }),
+  });
+}
+
+export async function replanGoal(goalId: string, prdDelta: string): Promise<{ accepted: boolean; id: string }> {
+  return request(`/api/tasks/${goalId}/replan`, {
+    method: 'POST',
+    body: JSON.stringify({ prdDelta, applyAtCheckpoint: true }),
+  });
+}
+
+export interface DeliverableItem {
+  id: string;
+  taskId: string;
+  type: 'preview' | 'artifact';
+  filename: string;
+  mimeType: string;
+  size: number;
+  r2Key: string;
+  url: string;
+  status: string;
+  framework?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export async function listGoalDeliverables(
+  goalId: string,
+  options: { type?: 'preview' | 'artifact'; limit?: number; cursor?: string } = {}
+) {
+  const params = new URLSearchParams();
+  if (options.type) params.set('type', options.type);
+  if (options.limit) params.set('limit', String(options.limit));
+  if (options.cursor) params.set('cursor', options.cursor);
+  const query = params.toString() ? `?${params.toString()}` : '';
+  return request<{ deliverables: DeliverableItem[]; nextCursor: string | null }>(
+    `/api/tasks/${goalId}/deliverables${query}`
+  );
+}
+
+export async function getSandboxStatus(userId: string) {
+  return request<{
+    sandbox: {
+      id: string;
+      userId: string;
+      environment: string;
+      namespace: string;
+      status: string;
+      metadata: Record<string, unknown>;
+      createdAt: string;
+      updatedAt: string;
+    } | null;
+    monitoring: { orphanPreviewCount: number };
+  }>(`/api/sandboxes/${encodeURIComponent(userId)}/status`);
+}
+
+export async function reconcileSandbox(userId: string) {
+  return request<{ sandboxId: string; namespace: string; status: string; created: boolean }>(
+    `/api/sandboxes/${encodeURIComponent(userId)}/reconcile`,
+    { method: 'POST' }
+  );
+}
+
+export async function teardownSandbox(sandboxId: string) {
+  return request<{ sandboxId: string; status: string; message: string }>(
+    `/api/sandboxes/${encodeURIComponent(sandboxId)}/teardown`,
+    { method: 'POST' }
+  );
+}
+
+export async function trackAnalytics(events: Array<{ name: string; properties?: Record<string, unknown> }>) {
+  return request('/api/analytics/events', {
+    method: 'POST',
+    body: JSON.stringify({ events }),
+  });
+}
+
+export interface SecretStatusItem {
+  provider: SecretProvider;
+  configured: boolean;
+  updatedAt: string;
+  version: number;
+}
+
+export async function getSecretStatus(): Promise<{ secrets: SecretStatusItem[] }> {
+  return request('/api/secrets/status');
+}
+
+export async function upsertSecret(provider: SecretProvider, value: string) {
+  return request('/api/secrets', {
+    method: 'POST',
+    body: JSON.stringify({ provider, value }),
+  });
+}
+
+export async function deleteSecret(provider: SecretProvider) {
+  return request(`/api/secrets/${provider}`, { method: 'DELETE' });
+}
+
+export interface HumanTaskApiItem {
+  id: string;
+  goalId: string;
+  goalTitle: string;
+  task: string;
+  reason: string;
+  context: string;
+  afterCompletion: string;
+  priority: 'critical' | 'high' | 'medium' | 'low';
+  timeSensitive: boolean;
+  status: 'pending' | 'completed';
+  createdAt: string;
+}
+
+export async function listHumanTasks(status?: 'pending' | 'completed') {
+  const query = status ? `?status=${status}` : '';
+  return request<{ humanTasks: HumanTaskApiItem[] }>(`/api/human-tasks${query}`);
+}
+
+export async function completeHumanTask(id: string) {
+  return request(`/api/human-tasks/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'completed' }),
+  });
+}
+
+interface StreamHandlers {
+  onStatus?: (data: {
+    status: string;
+    message?: string;
+    stepNumber?: number;
+    totalSteps?: number;
+    activePhase?: string;
+    checkpointState?: string;
+  }) => void;
+  onPlan?: (data: {
+    plan: { steps: Array<{ description: string; action: string; stepNumber?: number }> };
+    totalSteps?: number;
+  }) => void;
+  onStep?: (data: {
+    stepNumber: number;
+    totalSteps?: number;
+    action: string;
+    status: string;
+    description: string;
+    tokensUsed?: number;
+    activePhase?: string;
+    checkpointState?: string;
+  }) => void;
+  onOutput?: (data: { content: string }) => void;
+  onArtifact?: (data: { id: string; filename: string; size: number }) => void;
+  onPreview?: (data: { previewId: string; previewUrl: string; status: string; files: string[] }) => void;
+  onHumanTask?: (data: HumanTaskApiItem) => void;
+  onCheckpoint?: (data: {
+    checkpointId: string;
+    phase: string;
+    status: string;
+    pendingCommentCount: number;
+    message?: string;
+  }) => void;
+  onCommentQueued?: (data: {
+    commentId: string;
+    message: string;
+    intent: 'note' | 'change_request';
+    queuedAt: string;
+    applyAt: string;
+  }) => void;
+  onReplanApplied?: (data: {
+    checkpointId: string;
+    phase: string;
+    appliedChangeCount: number;
+    summary: string;
+    newTotalSteps?: number;
+  }) => void;
+  onDemoStageReady?: (data: {
+    stage: string;
+    status: string;
+    sandboxId?: string;
+    namespace?: string;
+    previewId?: string;
+    previewUrl?: string;
+  }) => void;
+  onSecretsMissing?: (data: {
+    requiredProviders: string[];
+    missingProviders: string[];
+    message?: string;
+  }) => void;
+  onComplete?: (data: {
+    status: string;
+    totalTokens: number;
+    duration: number;
+    stepNumber?: number;
+    totalSteps?: number;
+  }) => void;
+  onError?: (data: { error: string }) => void;
+}
+
+export function streamGoal(goalId: string, handlers: StreamHandlers): () => void {
+  let closed = false;
+  let eventSource: EventSource | null = null;
+  let reconnectAttempt = 0;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  const recentSignatures = new Set<string>();
+
+  const remember = (eventName: string, payload: unknown) => {
+    const signature = `${eventName}:${JSON.stringify(payload).slice(0, 240)}`;
+    if (recentSignatures.has(signature)) return false;
+    recentSignatures.add(signature);
+    if (recentSignatures.size > 300) {
+      const first = recentSignatures.values().next().value;
+      if (first) recentSignatures.delete(first);
+    }
+    return true;
+  };
+
+  const close = () => {
+    closed = true;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+    }
+  };
+
+  const connect = () => {
+    if (closed) return;
+
+    eventSource = new EventSource(`${API_BASE}/api/tasks/${goalId}/stream`);
+
+    eventSource.addEventListener('status', (e) => {
+      const data = parseEventData(e.data, { status: 'pending' });
+      if (remember('status', data)) handlers.onStatus?.(data);
+    });
+
+    eventSource.addEventListener('plan', (e) => {
+      const data = parseEventData(e.data, { plan: { steps: [] } });
+      if (remember('plan', data)) handlers.onPlan?.(data);
+    });
+
+    eventSource.addEventListener('step', (e) => {
+      const data = parseEventData(e.data, {
+        stepNumber: 0,
+        totalSteps: 0,
+        action: 'unknown',
+        status: 'running',
+        description: '',
+      });
+      if (remember('step', data)) handlers.onStep?.(data);
+    });
+
+    eventSource.addEventListener('output', (e) => {
+      handlers.onOutput?.(parseEventData(e.data, { content: '' }));
+    });
+
+    eventSource.addEventListener('artifact', (e) => {
+      const data = parseEventData(e.data, { id: '', filename: 'artifact', size: 0 });
+      if (remember('artifact', data)) handlers.onArtifact?.(data);
+    });
+
+    eventSource.addEventListener('preview', (e) => {
+      const data = parseEventData(e.data, { previewId: '', previewUrl: '', status: 'building', files: [] });
+      if (remember('preview', data)) handlers.onPreview?.(data);
+    });
+
+    eventSource.addEventListener('human_task', (e) => {
+      const data = parseEventData<HumanTaskApiItem>(e.data, {
+        id: '',
+        goalId: goalId,
+        goalTitle: '',
+        task: '',
+        reason: '',
+        context: '',
+        afterCompletion: '',
+        priority: 'medium' as const,
+        timeSensitive: false,
+        status: 'pending' as const,
+        createdAt: new Date().toISOString(),
+      });
+      if (remember('human_task', data)) handlers.onHumanTask?.(data);
+    });
+
+    eventSource.addEventListener('checkpoint_reached', (e) => {
+      const data = parseEventData(e.data, {
+        checkpointId: '',
+        phase: 'execute',
+        status: 'awaiting_input',
+        pendingCommentCount: 0,
+      });
+      if (remember('checkpoint_reached', data)) handlers.onCheckpoint?.(data);
+    });
+
+    eventSource.addEventListener('comment_queued', (e) => {
+      const data = parseEventData<{
+        commentId: string;
+        message: string;
+        intent: 'note' | 'change_request';
+        queuedAt: string;
+        applyAt: string;
+      }>(e.data, {
+        commentId: '',
+        message: '',
+        intent: 'note' as const,
+        queuedAt: new Date().toISOString(),
+        applyAt: 'next_checkpoint',
+      });
+      if (remember('comment_queued', data)) handlers.onCommentQueued?.(data);
+    });
+
+    eventSource.addEventListener('replan_applied', (e) => {
+      const data = parseEventData(e.data, {
+        checkpointId: '',
+        phase: 'execute',
+        appliedChangeCount: 0,
+        summary: 'Replan applied',
+        newTotalSteps: 0,
+      });
+      if (remember('replan_applied', data)) handlers.onReplanApplied?.(data);
+    });
+
+    eventSource.addEventListener('demo_stage_ready', (e) => {
+      const data = parseEventData(e.data, { stage: '', status: 'ready' });
+      if (remember('demo_stage_ready', data)) handlers.onDemoStageReady?.(data);
+    });
+
+    eventSource.addEventListener('secrets_missing', (e) => {
+      const data = parseEventData(e.data, {
+        requiredProviders: [],
+        missingProviders: [],
+        message: 'Missing secrets',
+      });
+      if (remember('secrets_missing', data)) handlers.onSecretsMissing?.(data);
+    });
+
+    eventSource.addEventListener('complete', (e) => {
+      handlers.onComplete?.(parseEventData(e.data, { status: 'completed', totalTokens: 0, duration: 0 }));
+      close();
+    });
+
+    eventSource.addEventListener('error', (e) => {
+      if (closed) return;
+
+      if (e instanceof MessageEvent && e.data) {
+        handlers.onError?.(parseEventData(e.data, { error: 'Stream error' }));
+      }
+
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+
+      reconnectAttempt += 1;
+      const baseDelay = Math.min(5000, 300 * 2 ** reconnectAttempt);
+      const jitter = Math.floor(Math.random() * 250);
+      reconnectTimer = setTimeout(connect, baseDelay + jitter);
+    });
+
+    reconnectAttempt = 0;
+  };
+
+  connect();
+  return close;
+}
+
+export { API_BASE };
+export { USER_ID };
