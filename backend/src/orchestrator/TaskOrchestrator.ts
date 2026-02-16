@@ -123,6 +123,7 @@ Create a plan with 4-8 concrete steps using these actions:
 - analyze: Synthesize/analyze gathered data
 - generate: Generate text content
 - write_file: Create output file (spreadsheet or document)
+- build_frontend: Generate a complete frontend application (HTML/CSS/JS) with a live preview
 
 Respond ONLY with JSON:
 {"objective":"goal","approach":"strategy","steps":[{"stepNumber":1,"action":"search","description":"what to do","dependencies":[],"estimatedTokens":1500}],"requiredTools":["search","write_file"]}`;
@@ -155,6 +156,53 @@ Respond ONLY with JSON:
         return { success: true, tokensUsed: 6000, message: 'Content generated' };
       }
       
+      if (step.action === 'build_frontend') {
+        const previewId = `prev_${crypto.randomUUID().slice(0, 12)}`;
+        const r2Prefix = `previews/${this.state!.userId}/${previewId}`;
+        this.broadcast('status', { status: 'building', message: 'Generating frontend application...' });
+
+        const frontendPrompt = `Generate a complete, self-contained frontend application.
+
+TASK: ${this.state!.instruction}
+CONTEXT: ${JSON.stringify(this.state!.outputData)}
+REQUIREMENT: ${step.description}
+
+Create a polished, responsive web application. Use modern CSS and vanilla JavaScript.
+All assets must be inlined or self-contained (no external CDN dependencies).
+
+Respond ONLY with JSON in this exact format:
+{"framework":"static","files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"body {...}"},{"path":"script.js","content":"..."}]}`;
+
+        const r = await this.claude(frontendPrompt, 8000);
+        let parsed: { framework: string; files: { path: string; content: string }[] };
+        let jsonStr = r;
+        const codeBlockMatch = r.match(/```(?:json)?\s*\n([\s\S]*?)\n```/);
+        if (codeBlockMatch) jsonStr = codeBlockMatch[1].trim();
+        parsed = JSON.parse(jsonStr);
+
+        const fileManifest: string[] = [];
+        for (const file of parsed.files) {
+          const safePath = file.path.split('/').filter(s => s !== '.' && s !== '..' && s !== '').join('/');
+          if (!safePath) continue;
+          const r2Key = `${r2Prefix}/${safePath}`;
+          await this.env.WORKSPACES.put(r2Key, file.content, { httpMetadata: { contentType: this.mimeType(safePath) } });
+          fileManifest.push(safePath);
+          this.broadcast('output', { content: `Created: ${safePath}\n` });
+        }
+
+        const previewUrl = `/preview/${previewId}/`;
+        const now = new Date().toISOString();
+        await this.env.DB.prepare(
+          `INSERT INTO previews (id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, created_at, updated_at) VALUES (?, ?, ?, ?, 'live', ?, 'index.html', ?, ?, '[]', ?, ?, ?)`
+        ).bind(previewId, this.state!.taskId, this.state!.userId, step.description.slice(0, 100), parsed.framework || 'static', r2Prefix, previewUrl, JSON.stringify(fileManifest), now, now).run();
+
+        this.broadcast('preview', { previewId, previewUrl, status: 'live', files: fileManifest });
+
+        const totalSize = parsed.files.reduce((s, f) => s + new TextEncoder().encode(f.content).length, 0);
+        const artifact: Artifact = { id: previewId, filename: 'index.html', mimeType: 'text/html', size: totalSize, r2Key: `${r2Prefix}/index.html`, createdAt: now };
+        return { success: true, tokensUsed: 8000, message: `Preview live at ${previewUrl}`, artifact };
+      }
+
       if (step.action === 'write_file') {
         const isSpreadsheet = /spreadsheet|xlsx|csv|table|matrix/i.test(step.description);
         const format = isSpreadsheet ? 'CSV with headers' : 'Markdown';
@@ -236,5 +284,15 @@ Respond ONLY with JSON:
   private duration(): number {
     if (!this.state?.startedAt || !this.state?.completedAt) return 0;
     return Math.round((new Date(this.state.completedAt).getTime() - new Date(this.state.startedAt).getTime()) / 1000);
+  }
+
+  private mimeType(path: string): string {
+    const ext = path.split('.').pop()?.toLowerCase() || '';
+    const types: Record<string, string> = {
+      html: 'text/html', css: 'text/css', js: 'application/javascript', json: 'application/json',
+      svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', ico: 'image/x-icon',
+      woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf',
+    };
+    return types[ext] || 'application/octet-stream';
   }
 }
