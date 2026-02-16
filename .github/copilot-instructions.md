@@ -9,13 +9,15 @@ You must follow these rules for all work in this repo:
 ## 1. Frontend/Backend Parity (Non-Negotiable)
 
 For every backend change (API endpoint, model, job, event, migration):
+
 - Also update or create a corresponding frontend surface that exposes or uses this capability.
 - It is not acceptable to leave backend-only features with no UI.
-- If no UI exists for a new capability, scaffold a minimal but functional component that surfaces it.
+- If no UI exists for a new capability, scaffold functional components in line with the design principles or other ui features.
 
 ## 2. Vertical Slices
 
 Always work in vertical slices:
+
 - One feature = backend + frontend + wiring + basic validation and error handling.
 - Do not propose or implement backend-only tickets unless explicitly told "backend-only infrastructure".
 - Prefer `features/<name>/backend/`, `features/<name>/frontend/`, `features/<name>/shared/` structure.
@@ -28,6 +30,7 @@ Always work in vertical slices:
 ## 4. Assumption-Making Over Stalling
 
 When product requirements are ambiguous:
+
 - Make a reasonable, conservative assumption that would be acceptable in production.
 - Document it under an `// Assumption:` comment in code and in the PR description.
 - Design the implementation so the assumption can be changed with minimal code edits (config, feature flag, copy change).
@@ -71,6 +74,7 @@ When product requirements are ambiguous:
 ## 12. When Implementing a Feature
 
 Always respond with:
+
 1. A short plan listing backend tasks and frontend tasks.
 2. The files you will create or modify.
 3. Any product assumptions you're making.
