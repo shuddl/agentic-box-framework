@@ -17,6 +17,7 @@ interface RequestContext {
 
 type CheckpointMode = 'phase' | 'milestone';
 type CommentIntent = 'note' | 'change_request';
+type TaskAccessRole = 'owner' | 'editor' | 'viewer';
 
 interface AuthResult {
   ok: boolean;
@@ -29,6 +30,11 @@ const GOAL_TYPES: GoalType[] = ['build', 'grow', 'operate', 'custom'];
 const CHECKPOINT_MODES: CheckpointMode[] = ['phase', 'milestone'];
 const SECRET_PROVIDERS = ['anthropic', 'openai', 'github', 'stripe', 'resend'] as const;
 type SecretProvider = (typeof SECRET_PROVIDERS)[number];
+const TASK_ROLE_RANK: Record<TaskAccessRole, number> = {
+  owner: 3,
+  editor: 2,
+  viewer: 1,
+};
 const ACCESS_CERTS_PATH = '/cdn-cgi/access/certs';
 const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 
@@ -92,6 +98,33 @@ export default {
       if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators$/) && request.method === 'POST') {
         return handleAddTaskCollaborator(request, path.split('/')[3], env, requestContext);
       }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/[^/]+$/) && request.method === 'DELETE') {
+        return handleRemoveTaskCollaborator(request, path.split('/')[3], decodeURIComponent(path.split('/')[5]), env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/graph$/) && request.method === 'GET') {
+        return handleGetTaskGraph(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/graph\/decompose$/) && request.method === 'POST') {
+        return handleDecomposeTaskGraph(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/memory$/) && request.method === 'GET') {
+        return handleListTaskAgentMemory(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/memory$/) && request.method === 'POST') {
+        return handleUpsertTaskAgentMemory(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/messages$/) && request.method === 'GET') {
+        return handleListTaskMessages(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/messages$/) && request.method === 'POST') {
+        return handleCreateTaskMessage(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/coordinator$/) && request.method === 'GET') {
+        return handleGetTaskCoordinator(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/costs$/) && request.method === 'GET') {
+        return handleGetTaskCosts(request, path.split('/')[3], env, requestContext);
+      }
 
       if (path === '/api/human-tasks' && request.method === 'GET') {
         return handleListHumanTasks(request, env, requestContext);
@@ -131,6 +164,9 @@ export default {
       }
       if (path === '/api/secrets/status' && request.method === 'GET') {
         return handleGetSecretStatus(request, env, requestContext);
+      }
+      if (path === '/api/secrets/audit' && request.method === 'GET') {
+        return handleGetSecretAuditEvents(request, env, requestContext);
       }
       if (path === '/api/secrets' && request.method === 'POST') {
         return handleUpsertSecret(request, env, requestContext);
@@ -489,9 +525,9 @@ async function handleListTaskComments(
   if (!access) return json(request, env, { error: 'Task not found' }, 404);
 
   const rows = await env.DB.prepare(
-    'SELECT id, task_id, user_id, message, intent, applied_at_checkpoint, created_at, updated_at FROM task_comments WHERE task_id = ? AND user_id = ? ORDER BY created_at ASC LIMIT 500'
+    'SELECT id, task_id, user_id, message, intent, applied_at_checkpoint, created_at, updated_at FROM task_comments WHERE task_id = ? ORDER BY created_at ASC LIMIT 500'
   )
-    .bind(taskId, requestContext.userId)
+    .bind(taskId)
     .all();
 
   return json(request, env, {
@@ -546,12 +582,12 @@ async function handleCreateTaskComment(
   await env.DB.prepare(
     `UPDATE tasks
      SET pending_comment_count = (
-       SELECT COUNT(*) FROM task_comments WHERE task_id = ? AND user_id = ? AND applied_at_checkpoint IS NULL
+       SELECT COUNT(*) FROM task_comments WHERE task_id = ? AND applied_at_checkpoint IS NULL
      ),
      updated_at = ?
-     WHERE id = ? AND user_id = ?`
+     WHERE id = ?`
   )
-    .bind(taskId, requestContext.userId, now, taskId, requestContext.userId)
+    .bind(taskId, now, taskId)
     .run();
 
   const orchestrator = env.TASK_ORCHESTRATOR.get(env.TASK_ORCHESTRATOR.idFromName(taskId));
@@ -602,12 +638,12 @@ async function handleTaskReplan(
   await env.DB.prepare(
     `UPDATE tasks
      SET pending_comment_count = (
-       SELECT COUNT(*) FROM task_comments WHERE task_id = ? AND user_id = ? AND applied_at_checkpoint IS NULL
+       SELECT COUNT(*) FROM task_comments WHERE task_id = ? AND applied_at_checkpoint IS NULL
      ),
      updated_at = ?
-     WHERE id = ? AND user_id = ?`
+     WHERE id = ?`
   )
-    .bind(taskId, requestContext.userId, now, taskId, requestContext.userId)
+    .bind(taskId, now, taskId)
     .run();
 
   const orchestrator = env.TASK_ORCHESTRATOR.get(env.TASK_ORCHESTRATOR.idFromName(taskId));
@@ -638,8 +674,8 @@ async function handleListTaskDeliverables(
   const limit = Number.isNaN(rawLimit) ? 30 : Math.min(Math.max(rawLimit, 1), 200);
   const cursor = url.searchParams.get('cursor');
 
-  const task = await env.DB.prepare('SELECT id, artifacts FROM tasks WHERE id = ? AND user_id = ?')
-    .bind(taskId, requestContext.userId)
+  const task = await env.DB.prepare('SELECT id, artifacts FROM tasks WHERE id = ?')
+    .bind(taskId)
     .first<{ id: string; artifacts: string }>();
   if (!task) return json(request, env, { error: 'Task not found' }, 404);
 
@@ -661,14 +697,14 @@ async function handleListTaskDeliverables(
   const previewQuery = cursor
     ? env.DB.prepare(
         `SELECT id, task_id, name, status, framework, preview_url, updated_at, created_at
-         FROM previews WHERE task_id = ? AND user_id = ? AND created_at < ?
+         FROM previews WHERE task_id = ? AND created_at < ?
          ORDER BY created_at DESC LIMIT ?`
-      ).bind(taskId, requestContext.userId, cursor, limit)
+      ).bind(taskId, cursor, limit)
     : env.DB.prepare(
         `SELECT id, task_id, name, status, framework, preview_url, updated_at, created_at
-         FROM previews WHERE task_id = ? AND user_id = ?
+         FROM previews WHERE task_id = ?
          ORDER BY created_at DESC LIMIT ?`
-      ).bind(taskId, requestContext.userId, limit);
+      ).bind(taskId, limit);
   const previews = await previewQuery.all();
   const previewRows = previews.results.map((row) => ({
     id: row.id as string,
@@ -704,13 +740,15 @@ async function handleListHumanTasks(
   const status = url.searchParams.get('status');
 
   const baseSql =
-    'SELECT ht.id, ht.goal_id, ht.goal_title, ht.task, ht.reason, ht.context, ht.after_completion, ht.priority, ht.time_sensitive, ht.status, ht.created_at, t.user_id FROM human_tasks ht LEFT JOIN tasks t ON t.id = ht.goal_id WHERE t.user_id = ?';
+    'SELECT ht.id, ht.goal_id, ht.goal_title, ht.task, ht.reason, ht.context, ht.after_completion, ht.priority, ht.time_sensitive, ht.status, ht.created_at, t.user_id FROM human_tasks ht LEFT JOIN tasks t ON t.id = ht.goal_id LEFT JOIN task_collaborators tc ON tc.task_id = ht.goal_id AND tc.user_id = ? WHERE t.user_id = ? OR tc.user_id = ?';
 
   const result = status
     ? await env.DB.prepare(`${baseSql} AND ht.status = ? ORDER BY ht.created_at DESC LIMIT 200`)
-        .bind(requestContext.userId, status)
+        .bind(requestContext.userId, requestContext.userId, requestContext.userId, status)
         .all()
-    : await env.DB.prepare(`${baseSql} ORDER BY ht.created_at DESC LIMIT 200`).bind(requestContext.userId).all();
+    : await env.DB.prepare(`${baseSql} ORDER BY ht.created_at DESC LIMIT 200`)
+        .bind(requestContext.userId, requestContext.userId, requestContext.userId)
+        .all();
 
   const humanTasks = result.results.map((r) => ({
     id: r.id,
@@ -741,12 +779,14 @@ async function handleUpdateHumanTask(
   }
 
   const existing = await env.DB.prepare(
-    'SELECT ht.id FROM human_tasks ht LEFT JOIN tasks t ON t.id = ht.goal_id WHERE ht.id = ? AND t.user_id = ?'
+    'SELECT ht.id, ht.goal_id FROM human_tasks ht WHERE ht.id = ?'
   )
-    .bind(taskId, requestContext.userId)
-    .first();
+    .bind(taskId)
+    .first<{ id: string; goal_id: string }>();
 
   if (!existing) return json(request, env, { error: 'Human task not found' }, 404);
+  const access = await requireTaskAccessRole(env, existing.goal_id, requestContext.userId, 'editor');
+  if (!access) return json(request, env, { error: 'Human task not found' }, 404);
 
   await env.DB.prepare('UPDATE human_tasks SET status = ?, completed_at = ? WHERE id = ?')
     .bind(body.status, body.status === 'completed' ? new Date().toISOString() : null, taskId)
@@ -856,9 +896,14 @@ async function handleListPreviews(
   requestContext: RequestContext
 ): Promise<Response> {
   const result = await env.DB.prepare(
-    'SELECT id, task_id, name, status, framework, preview_url, file_manifest, created_at, updated_at FROM previews WHERE user_id = ? ORDER BY created_at DESC LIMIT 50'
+    `SELECT DISTINCT p.id, p.task_id, p.name, p.status, p.framework, p.preview_url, p.file_manifest, p.created_at, p.updated_at
+     FROM previews p
+     LEFT JOIN task_collaborators tc ON tc.task_id = p.task_id AND tc.user_id = ?
+     WHERE p.user_id = ? OR tc.user_id = ?
+     ORDER BY p.created_at DESC
+     LIMIT 50`
   )
-    .bind(requestContext.userId)
+    .bind(requestContext.userId, requestContext.userId, requestContext.userId)
     .all();
 
   const previews = result.results.map((r) => ({
@@ -882,10 +927,9 @@ async function handleGetPreview(
   env: Env,
   requestContext: RequestContext
 ): Promise<Response> {
-  const r = await env.DB.prepare('SELECT * FROM previews WHERE id = ? AND user_id = ?')
-    .bind(previewId, requestContext.userId)
-    .first();
-  if (!r) return json(request, env, { error: 'Preview not found' }, 404);
+  const previewAccess = await requirePreviewAccessRole(env, previewId, requestContext.userId, 'viewer');
+  if (!previewAccess) return json(request, env, { error: 'Preview not found' }, 404);
+  const r = previewAccess.preview;
 
   return json(request, env, {
     id: r.id,
@@ -911,10 +955,9 @@ async function handleDeletePreview(
   env: Env,
   requestContext: RequestContext
 ): Promise<Response> {
-  const r = await env.DB.prepare('SELECT r2_prefix, file_manifest FROM previews WHERE id = ? AND user_id = ?')
-    .bind(previewId, requestContext.userId)
-    .first();
-  if (!r) return json(request, env, { error: 'Preview not found' }, 404);
+  const previewAccess = await requirePreviewAccessRole(env, previewId, requestContext.userId, 'editor');
+  if (!previewAccess) return json(request, env, { error: 'Preview not found' }, 404);
+  const r = previewAccess.preview;
 
   const files = parseJson<string[]>((r.file_manifest as string) || '[]', []);
   for (const file of files) {
@@ -936,10 +979,8 @@ async function handleUpdatePreview(
   requestContext: RequestContext
 ): Promise<Response> {
   const body = await readJsonBody<{ name?: string; status?: string }>(bodyRequest);
-  const r = await env.DB.prepare('SELECT id FROM previews WHERE id = ? AND user_id = ?')
-    .bind(previewId, requestContext.userId)
-    .first();
-  if (!r) return json(request, env, { error: 'Preview not found' }, 404);
+  const previewAccess = await requirePreviewAccessRole(env, previewId, requestContext.userId, 'editor');
+  if (!previewAccess) return json(request, env, { error: 'Preview not found' }, 404);
 
   const updates: string[] = [];
   const values: unknown[] = [];
@@ -1017,6 +1058,7 @@ async function handleUpsertSecret(
     .bind(requestContext.userId, provider, encrypted.ciphertext, encrypted.iv, now)
     .run();
   await logMetric(env, 'secret_upsert_count', 1, { provider, userId: requestContext.userId });
+  await logSecretAuditEvent(env, requestContext.userId, provider, 'upserted', { source: 'api' });
 
   return json(request, env, { provider, configured: true, updatedAt: now });
 }
@@ -1036,8 +1078,551 @@ async function handleDeleteSecret(
     .bind(requestContext.userId, provider)
     .run();
   await logMetric(env, 'secret_delete_count', 1, { provider, userId: requestContext.userId });
+  await logSecretAuditEvent(env, requestContext.userId, provider, 'deleted', { source: 'api' });
 
   return json(request, env, { provider, deleted: true });
+}
+
+async function handleGetSecretAuditEvents(
+  request: Request,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const rawLimit = Number(new URL(request.url).searchParams.get('limit') || '30');
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.round(rawLimit), 1), 200) : 30;
+
+  const rows = await env.DB.prepare(
+    `SELECT id, provider, action, metadata_json, created_at
+     FROM secret_audit_events
+     WHERE user_id = ?
+     ORDER BY created_at DESC
+     LIMIT ?`
+  )
+    .bind(requestContext.userId, limit)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  return json(request, env, {
+    events: rows.results.map((row) => ({
+      id: row.id,
+      provider: row.provider,
+      action: row.action,
+      metadata: parseJson((row.metadata_json as string) || '{}', {}),
+      createdAt: row.created_at,
+    })),
+  });
+}
+
+async function handleGetTaskGraph(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'viewer');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const graph = await env.DB.prepare(
+    `SELECT id, task_id, user_id, version, objective_json, strategy_summary, status, metadata_json, created_at, updated_at
+     FROM task_graphs
+     WHERE task_id = ?
+     ORDER BY version DESC
+     LIMIT 1`
+  )
+    .bind(taskId)
+    .first<{
+      id: string;
+      task_id: string;
+      user_id: string;
+      version: number;
+      objective_json: string;
+      strategy_summary: string;
+      status: string;
+      metadata_json: string;
+      created_at: string;
+      updated_at: string;
+    }>()
+    .catch(() => null);
+
+  if (!graph) {
+    return json(request, env, { graph: null, nodes: [] });
+  }
+
+  const nodes = await env.DB.prepare(
+    `SELECT id, node_id, label, assigned_agent, objective, success_criteria, iteration_budget, status, dependencies_json, metadata_json, created_at, updated_at
+     FROM task_graph_nodes
+     WHERE graph_id = ?
+     ORDER BY created_at ASC`
+  )
+    .bind(graph.id)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  return json(request, env, {
+    graph: {
+      id: graph.id,
+      taskId: graph.task_id,
+      userId: graph.user_id,
+      version: graph.version,
+      objective: parseJson(graph.objective_json || '{}', {}),
+      strategySummary: graph.strategy_summary,
+      status: graph.status,
+      metadata: parseJson(graph.metadata_json || '{}', {}),
+      createdAt: graph.created_at,
+      updatedAt: graph.updated_at,
+    },
+    nodes: nodes.results.map((row) => ({
+      id: row.id,
+      nodeId: row.node_id,
+      label: row.label,
+      assignedAgent: row.assigned_agent,
+      objective: row.objective,
+      successCriteria: row.success_criteria,
+      iterationBudget: row.iteration_budget,
+      status: row.status,
+      dependencies: parseJson((row.dependencies_json as string) || '[]', []),
+      metadata: parseJson((row.metadata_json as string) || '{}', {}),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    })),
+  });
+}
+
+async function handleDecomposeTaskGraph(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'editor');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const body = await readJsonBody<{
+    strategySummary?: string;
+    objective?: Record<string, unknown>;
+    nodes?: Array<{
+      nodeId?: string;
+      label?: string;
+      assignedAgent?: string;
+      objective?: string;
+      successCriteria?: string;
+      iterationBudget?: number;
+      dependencies?: string[];
+      metadata?: Record<string, unknown>;
+    }>;
+  }>(request);
+
+  const task = await env.DB.prepare(
+    'SELECT id, user_id, title, description, requirements_json FROM tasks WHERE id = ? LIMIT 1'
+  )
+    .bind(taskId)
+    .first<{
+      id: string;
+      user_id: string;
+      title: string;
+      description: string;
+      requirements_json: string;
+    }>();
+  if (!task) return json(request, env, { error: 'Task not found' }, 404);
+
+  const requirementPayload = parseJson<{
+    objective?: Record<string, unknown>;
+    agentSquad?: { enabled?: boolean; desiredAgents?: number };
+  }>(task.requirements_json || '{}', {});
+  const objectivePayload = body.objective || requirementPayload.objective || {};
+
+  const draftNodes = Array.isArray(body.nodes) && body.nodes.length > 0
+    ? body.nodes
+    : buildDefaultTaskGraphNodes(task.description, task.title, objectivePayload);
+
+  const normalizedNodes = draftNodes
+    .map((node, index) => normalizeTaskGraphNode(node, index))
+    .filter((node) => node !== null);
+
+  const validation = validateTaskGraph(normalizedNodes);
+  if (!validation.valid) {
+    return json(request, env, { error: validation.error || 'Invalid task graph' }, 400);
+  }
+
+  const versionRow = await env.DB.prepare(
+    'SELECT COALESCE(MAX(version), 0) as maxVersion FROM task_graphs WHERE task_id = ?'
+  )
+    .bind(taskId)
+    .first<{ maxVersion: number }>();
+  const version = Number(versionRow?.maxVersion || 0) + 1;
+  const graphId = `grf_${crypto.randomUUID().slice(0, 12)}`;
+  const now = new Date().toISOString();
+  const strategySummary =
+    (body.strategySummary || `Decomposed ${task.title} into ${normalizedNodes.length} dependency-aware work nodes.`)
+      .trim()
+      .slice(0, 600);
+
+  await env.DB.prepare(
+    `INSERT INTO task_graphs (id, task_id, user_id, version, objective_json, strategy_summary, status, metadata_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?)`
+  )
+    .bind(
+      graphId,
+      taskId,
+      task.user_id,
+      version,
+      JSON.stringify(objectivePayload),
+      strategySummary,
+      JSON.stringify({
+        generatedBy: requestContext.userId,
+        agentSquadEnabled: requirementPayload.agentSquad?.enabled === true,
+      }),
+      now,
+      now
+    )
+    .run();
+
+  for (const node of normalizedNodes) {
+    await env.DB.prepare(
+      `INSERT INTO task_graph_nodes (id, graph_id, task_id, node_id, label, assigned_agent, objective, success_criteria, iteration_budget, status, dependencies_json, metadata_json, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`
+    )
+      .bind(
+        `gn_${crypto.randomUUID().slice(0, 12)}`,
+        graphId,
+        taskId,
+        node.nodeId,
+        node.label,
+        node.assignedAgent,
+        node.objective,
+        node.successCriteria,
+        node.iterationBudget,
+        JSON.stringify(node.dependencies),
+        JSON.stringify(node.metadata || {}),
+        now,
+        now
+      )
+      .run();
+  }
+
+  await env.DB.prepare(
+    'INSERT INTO coordinator_events (id, task_id, user_id, event_type, severity, summary, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  )
+    .bind(
+      `coe_${crypto.randomUUID().slice(0, 12)}`,
+      taskId,
+      task.user_id,
+      'graph_decomposed',
+      'info',
+      strategySummary,
+      JSON.stringify({ graphId, version, nodeCount: normalizedNodes.length, requestedBy: requestContext.userId }),
+      now
+    )
+    .run()
+    .catch(() => null);
+
+  return json(request, env, {
+    graph: {
+      id: graphId,
+      taskId,
+      userId: task.user_id,
+      version,
+      objective: objectivePayload,
+      strategySummary,
+      status: 'ready',
+      createdAt: now,
+      updatedAt: now,
+    },
+    nodes: normalizedNodes,
+  });
+}
+
+async function handleListTaskAgentMemory(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'viewer');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const url = new URL(request.url);
+  const agentId = (url.searchParams.get('agentId') || '').trim();
+  const memoryKey = (url.searchParams.get('key') || '').trim();
+  const rawLimit = Number(url.searchParams.get('limit') || '100');
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.round(rawLimit), 1), 500) : 100;
+
+  let sql = `SELECT id, task_id, user_id, agent_id, memory_key, value_json, scope, updated_at, created_at
+             FROM agent_memory_entries
+             WHERE task_id = ?`;
+  const bindValues: Array<string | number> = [taskId];
+  if (agentId) {
+    sql += ' AND agent_id = ?';
+    bindValues.push(agentId);
+  }
+  if (memoryKey) {
+    sql += ' AND memory_key = ?';
+    bindValues.push(memoryKey);
+  }
+  sql += ' ORDER BY updated_at DESC LIMIT ?';
+  bindValues.push(limit);
+
+  const rows = await env.DB.prepare(sql)
+    .bind(...bindValues)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  return json(request, env, {
+    entries: rows.results.map((row) => ({
+      id: row.id,
+      taskId: row.task_id,
+      userId: row.user_id,
+      agentId: row.agent_id,
+      key: row.memory_key,
+      value: parseJson((row.value_json as string) || '{}', {}),
+      scope: row.scope,
+      updatedAt: row.updated_at,
+      createdAt: row.created_at,
+    })),
+  });
+}
+
+async function handleUpsertTaskAgentMemory(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'editor');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const body = await readJsonBody<{
+    agentId?: string;
+    key?: string;
+    value?: Record<string, unknown>;
+    scope?: 'task' | 'goal' | 'global';
+  }>(request);
+
+  const agentId = (body.agentId || '').trim();
+  const key = (body.key || '').trim();
+  const scope = body.scope === 'goal' || body.scope === 'global' ? body.scope : 'task';
+  if (!agentId) return json(request, env, { error: 'agentId is required' }, 400);
+  if (!key || key.length > 120) return json(request, env, { error: 'key is required (max 120 chars)' }, 400);
+
+  const agentExists = await isTaskAgentIdentity(env, taskId, agentId);
+  if (!agentExists) return json(request, env, { error: 'agentId is not part of this task' }, 400);
+
+  const now = new Date().toISOString();
+  const id = `mem_${crypto.randomUUID().slice(0, 12)}`;
+  await env.DB.prepare(
+    `INSERT INTO agent_memory_entries (id, task_id, user_id, agent_id, memory_key, value_json, scope, updated_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(task_id, agent_id, memory_key) DO UPDATE SET
+       value_json = excluded.value_json,
+       scope = excluded.scope,
+       updated_at = excluded.updated_at`
+  )
+    .bind(id, taskId, requestContext.userId, agentId, key, JSON.stringify(body.value || {}), scope, now, now)
+    .run();
+
+  await logMetric(env, 'agent_memory_upsert_count', 1, { taskId, agentId, key, scope });
+  return json(request, env, { taskId, agentId, key, scope, updatedAt: now }, 201);
+}
+
+async function handleListTaskMessages(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'viewer');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const url = new URL(request.url);
+  const fromAgentId = (url.searchParams.get('fromAgentId') || '').trim();
+  const toAgentId = (url.searchParams.get('toAgentId') || '').trim();
+  const status = (url.searchParams.get('status') || '').trim();
+  const rawLimit = Number(url.searchParams.get('limit') || '100');
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.round(rawLimit), 1), 500) : 100;
+
+  let sql = `SELECT id, task_id, user_id, from_agent_id, to_agent_id, message_type, payload_json, status, created_at, delivered_at
+             FROM agent_messages
+             WHERE task_id = ?`;
+  const bindValues: Array<string | number> = [taskId];
+  if (fromAgentId) {
+    sql += ' AND from_agent_id = ?';
+    bindValues.push(fromAgentId);
+  }
+  if (toAgentId) {
+    sql += ' AND to_agent_id = ?';
+    bindValues.push(toAgentId);
+  }
+  if (status) {
+    sql += ' AND status = ?';
+    bindValues.push(status);
+  }
+  sql += ' ORDER BY created_at DESC LIMIT ?';
+  bindValues.push(limit);
+
+  const rows = await env.DB.prepare(sql)
+    .bind(...bindValues)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  return json(request, env, {
+    messages: rows.results.map((row) => ({
+      id: row.id,
+      taskId: row.task_id,
+      userId: row.user_id,
+      fromAgentId: row.from_agent_id,
+      toAgentId: row.to_agent_id,
+      type: row.message_type,
+      payload: parseJson((row.payload_json as string) || '{}', {}),
+      status: row.status,
+      createdAt: row.created_at,
+      deliveredAt: row.delivered_at,
+    })),
+  });
+}
+
+async function handleCreateTaskMessage(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'editor');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const body = await readJsonBody<{
+    fromAgentId?: string;
+    toAgentId?: string;
+    type?: string;
+    payload?: Record<string, unknown>;
+  }>(request);
+
+  const fromAgentId = (body.fromAgentId || '').trim();
+  const toAgentId = (body.toAgentId || '').trim();
+  const type = (body.type || '').trim().slice(0, 80) || 'progress_update';
+  if (!fromAgentId || !toAgentId) return json(request, env, { error: 'fromAgentId and toAgentId are required' }, 400);
+
+  const fromExists = await isTaskAgentIdentity(env, taskId, fromAgentId);
+  const toExists = await isTaskAgentIdentity(env, taskId, toAgentId);
+  if (!fromExists || !toExists) {
+    return json(request, env, { error: 'Message participants must belong to this task or be coordinator/system' }, 400);
+  }
+
+  const id = `msg_${crypto.randomUUID().slice(0, 12)}`;
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    `INSERT INTO agent_messages (id, task_id, user_id, from_agent_id, to_agent_id, message_type, payload_json, status, created_at, delivered_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, NULL)`
+  )
+    .bind(id, taskId, requestContext.userId, fromAgentId, toAgentId, type, JSON.stringify(body.payload || {}), now)
+    .run();
+
+  await logMetric(env, 'agent_message_created_count', 1, { taskId, fromAgentId, toAgentId, type });
+  return json(request, env, {
+    id,
+    taskId,
+    fromAgentId,
+    toAgentId,
+    type,
+    payload: body.payload || {},
+    status: 'queued',
+    createdAt: now,
+  }, 201);
+}
+
+async function handleGetTaskCoordinator(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'viewer');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const task = await env.DB.prepare('SELECT status, output_data FROM tasks WHERE id = ? LIMIT 1')
+    .bind(taskId)
+    .first<{ status: string; output_data: string }>();
+
+  const outputData = parseJson<Record<string, unknown>>(task?.output_data || '{}', {});
+  const coordinatorState = parseJson<Record<string, unknown>>(JSON.stringify(outputData.coordinator || {}), {});
+
+  const rows = await env.DB.prepare(
+    `SELECT id, event_type, severity, summary, payload_json, created_at
+     FROM coordinator_events
+     WHERE task_id = ?
+     ORDER BY created_at DESC
+     LIMIT 40`
+  )
+    .bind(taskId)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  return json(request, env, {
+    status: task?.status || 'unknown',
+    coordinator: coordinatorState,
+    events: rows.results.map((row) => ({
+      id: row.id,
+      type: row.event_type,
+      severity: row.severity,
+      summary: row.summary,
+      payload: parseJson((row.payload_json as string) || '{}', {}),
+      createdAt: row.created_at,
+    })),
+  });
+}
+
+async function handleGetTaskCosts(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'viewer');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const task = await env.DB.prepare('SELECT id, llm_tokens_used, cost_cents, status FROM tasks WHERE id = ? LIMIT 1')
+    .bind(taskId)
+    .first<{ id: string; llm_tokens_used: number; cost_cents: number; status: string }>();
+  if (!task) return json(request, env, { error: 'Task not found' }, 404);
+
+  const rows = await env.DB.prepare(
+    `SELECT id, step_number, action, agent_role, token_count, cost_cents, metadata_json, created_at
+     FROM task_cost_events
+     WHERE task_id = ?
+     ORDER BY created_at DESC
+     LIMIT 200`
+  )
+    .bind(taskId)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  const byAgentRole: Record<string, { tokens: number; costCents: number }> = {};
+  for (const row of rows.results) {
+    const role = String(row.agent_role || 'unknown');
+    if (!byAgentRole[role]) byAgentRole[role] = { tokens: 0, costCents: 0 };
+    byAgentRole[role].tokens += Number(row.token_count || 0);
+    byAgentRole[role].costCents += Number(row.cost_cents || 0);
+  }
+
+  return json(request, env, {
+    summary: {
+      taskId,
+      status: task.status,
+      totalTokens: Number(task.llm_tokens_used || 0),
+      totalCostCents: Number(task.cost_cents || 0),
+      totalCostUsd: Number(task.cost_cents || 0) / 100,
+      byAgentRole,
+    },
+    events: rows.results.map((row) => ({
+      id: row.id,
+      stepNumber: row.step_number,
+      action: row.action,
+      agentRole: row.agent_role,
+      tokenCount: Number(row.token_count || 0),
+      costCents: Number(row.cost_cents || 0),
+      metadata: parseJson((row.metadata_json as string) || '{}', {}),
+      createdAt: row.created_at,
+    })),
+  });
 }
 
 async function handleSandboxStatus(
@@ -1344,10 +1929,8 @@ async function handleListTaskCollaborators(
   env: Env,
   requestContext: RequestContext
 ): Promise<Response> {
-  const owner = await env.DB.prepare('SELECT id FROM tasks WHERE id = ? AND user_id = ?')
-    .bind(taskId, requestContext.userId)
-    .first();
-  if (!owner) return json(request, env, { error: 'Task not found' }, 404);
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'editor');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
 
   const rows = await env.DB.prepare(
     'SELECT id, task_id, user_id, role, created_at FROM task_collaborators WHERE task_id = ? ORDER BY created_at ASC'
@@ -1372,10 +1955,8 @@ async function handleAddTaskCollaborator(
   env: Env,
   requestContext: RequestContext
 ): Promise<Response> {
-  const owner = await env.DB.prepare('SELECT id FROM tasks WHERE id = ? AND user_id = ?')
-    .bind(taskId, requestContext.userId)
-    .first();
-  if (!owner) return json(request, env, { error: 'Task not found' }, 404);
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'owner');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
 
   const body = await readJsonBody<{ userId?: string; role?: 'viewer' | 'editor' }>(request);
   const collaboratorId = (body.userId || '').trim().toLowerCase();
@@ -1391,6 +1972,29 @@ async function handleAddTaskCollaborator(
     .run();
 
   return json(request, env, { taskId, userId: collaboratorId, role, added: true }, 201);
+}
+
+async function handleRemoveTaskCollaborator(
+  request: Request,
+  taskId: string,
+  collaboratorIdPath: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'owner');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const collaboratorId = collaboratorIdPath.trim().toLowerCase();
+  if (!collaboratorId) return json(request, env, { error: 'userId is required' }, 400);
+  if (collaboratorId === requestContext.userId.toLowerCase()) {
+    return json(request, env, { error: 'Owner cannot remove themself' }, 400);
+  }
+
+  await env.DB.prepare('DELETE FROM task_collaborators WHERE task_id = ? AND user_id = ?')
+    .bind(taskId, collaboratorId)
+    .run();
+
+  return json(request, env, { taskId, userId: collaboratorId, removed: true });
 }
 
 async function handleServePreview(path: string, env: Env): Promise<Response> {
@@ -1461,8 +2065,37 @@ async function requireAuth(request: Request, env: Env, path: string): Promise<Au
   }
 
   const requireAccess = env.REQUIRE_CLOUDFLARE_ACCESS !== 'false';
+  const enableClerk = env.ENABLE_CLERK_AUTH === 'true';
+  const isOpsPath = path.startsWith('/api/ops/');
+  const bearerToken = readBearerToken(request);
+
+  if (isOpsPath) {
+    if (requireAccess) {
+      return verifyCloudflareAccessJwt(request, env);
+    }
+    if (enableClerk) {
+      return verifyClerkJwt(request, env);
+    }
+
+    const fallbackOpsUserId = request.headers.get('x-user-id');
+    if (!fallbackOpsUserId) {
+      return { ok: false, status: 401, error: 'Missing user identity' };
+    }
+    return { ok: true, userId: fallbackOpsUserId };
+  }
+
+  if (enableClerk && bearerToken) {
+    const clerkAuth = await verifyClerkJwt(request, env);
+    if (clerkAuth.ok) return clerkAuth;
+    if (!requireAccess) return clerkAuth;
+  }
+
   if (requireAccess) {
     return verifyCloudflareAccessJwt(request, env);
+  }
+
+  if (enableClerk) {
+    return { ok: false, status: 401, error: 'Missing Authorization bearer token' };
   }
 
   const fallbackUserId = request.headers.get('x-user-id');
@@ -1470,6 +2103,15 @@ async function requireAuth(request: Request, env: Env, path: string): Promise<Au
     return { ok: false, status: 401, error: 'Missing user identity' };
   }
   return { ok: true, userId: fallbackUserId };
+}
+
+function readBearerToken(request: Request): string | null {
+  const authHeader = request.headers.get('authorization') || request.headers.get('Authorization');
+  if (!authHeader) return null;
+  const [scheme, token] = authHeader.split(' ');
+  if (!scheme || scheme.toLowerCase() !== 'bearer') return null;
+  const normalized = (token || '').trim();
+  return normalized || null;
 }
 
 async function verifyCloudflareAccessJwt(request: Request, env: Env): Promise<AuthResult> {
@@ -1514,6 +2156,41 @@ async function verifyCloudflareAccessJwt(request: Request, env: Env): Promise<Au
     const message = error instanceof Error ? error.message : 'Invalid Access token';
     console.error('access_jwt_verification_failed', { message });
     return { ok: false, status: 401, error: 'Invalid Cloudflare Access token' };
+  }
+}
+
+async function verifyClerkJwt(request: Request, env: Env): Promise<AuthResult> {
+  const token = readBearerToken(request);
+  if (!token) {
+    return { ok: false, status: 401, error: 'Missing Authorization bearer token' };
+  }
+
+  const jwksUrl =
+    env.CLERK_JWKS_URL ||
+    (env.CLERK_ISSUER ? `${env.CLERK_ISSUER.replace(/\/+$/, '')}/.well-known/jwks.json` : '');
+  if (!jwksUrl) {
+    return { ok: false, status: 500, error: 'Missing Clerk verification configuration' };
+  }
+
+  try {
+    const jwks = getJwksResolver(jwksUrl);
+    const verifyOptions: Parameters<typeof jwtVerify>[2] = {};
+    if (env.CLERK_AUDIENCE) verifyOptions.audience = env.CLERK_AUDIENCE;
+    if (env.CLERK_ISSUER) verifyOptions.issuer = env.CLERK_ISSUER;
+
+    const { payload } = await jwtVerify(token, jwks, verifyOptions);
+    const subject = typeof payload.sub === 'string' ? payload.sub.trim() : '';
+    const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
+    const userId = (email || subject).trim();
+    if (!userId) {
+      return { ok: false, status: 401, error: 'Unable to resolve Clerk identity' };
+    }
+
+    return { ok: true, userId: userId.toLowerCase() };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Invalid Clerk token';
+    console.error('clerk_jwt_verification_failed', { message });
+    return { ok: false, status: 401, error: 'Invalid Clerk bearer token' };
   }
 }
 
@@ -1620,7 +2297,7 @@ async function resolveTaskAccess(
   env: Env,
   taskId: string,
   userId: string
-): Promise<{ role: 'owner' | 'editor' | 'viewer' } | null> {
+): Promise<{ role: TaskAccessRole } | null> {
   const owner = await env.DB.prepare('SELECT id FROM tasks WHERE id = ? AND user_id = ?')
     .bind(taskId, userId)
     .first();
@@ -1632,6 +2309,254 @@ async function resolveTaskAccess(
   if (!collaborator) return null;
   if (collaborator.role === 'editor') return { role: 'editor' };
   return { role: 'viewer' };
+}
+
+function hasTaskRole(access: { role: TaskAccessRole }, minimumRole: TaskAccessRole): boolean {
+  return TASK_ROLE_RANK[access.role] >= TASK_ROLE_RANK[minimumRole];
+}
+
+async function requireTaskAccessRole(
+  env: Env,
+  taskId: string,
+  userId: string,
+  minimumRole: TaskAccessRole
+): Promise<{ role: TaskAccessRole } | null> {
+  const access = await resolveTaskAccess(env, taskId, userId);
+  if (!access) return null;
+  if (!hasTaskRole(access, minimumRole)) return null;
+  return access;
+}
+
+type PreviewAccessRecord = {
+  id: string;
+  task_id: string | null;
+  user_id: string;
+  name: string;
+  status: string;
+  framework: string | null;
+  entry_file: string | null;
+  r2_prefix: string;
+  preview_url: string;
+  build_log: string;
+  file_manifest: string;
+  created_at: string;
+  updated_at: string;
+  expires_at: string | null;
+};
+
+async function requirePreviewAccessRole(
+  env: Env,
+  previewId: string,
+  userId: string,
+  minimumRole: TaskAccessRole
+): Promise<{ role: TaskAccessRole; preview: PreviewAccessRecord } | null> {
+  const preview = await env.DB.prepare(
+    `SELECT id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, created_at, updated_at, expires_at
+     FROM previews
+     WHERE id = ?
+     LIMIT 1`
+  )
+    .bind(previewId)
+    .first<PreviewAccessRecord>()
+    .catch(() => null);
+  if (!preview) return null;
+
+  if (preview.user_id === userId) {
+    return { role: 'owner', preview };
+  }
+
+  if (preview.task_id) {
+    const access = await requireTaskAccessRole(env, preview.task_id, userId, minimumRole);
+    if (!access) return null;
+    return { role: access.role, preview };
+  }
+
+  return null;
+}
+
+async function isTaskAgentIdentity(env: Env, taskId: string, agentId: string): Promise<boolean> {
+  const normalized = agentId.trim();
+  if (!normalized) return false;
+  const builtins = new Set(['coordinator', 'founder', 'system', 'human']);
+  if (builtins.has(normalized.toLowerCase())) return true;
+  const row = await env.DB.prepare('SELECT id FROM task_agents WHERE task_id = ? AND id = ? LIMIT 1')
+    .bind(taskId, normalized)
+    .first()
+    .catch(() => null);
+  return Boolean(row);
+}
+
+type TaskGraphNodeRecord = {
+  nodeId: string;
+  label: string;
+  assignedAgent: string;
+  objective: string;
+  successCriteria: string;
+  iterationBudget: number;
+  dependencies: string[];
+  metadata: Record<string, unknown>;
+};
+
+function buildDefaultTaskGraphNodes(
+  instruction: string,
+  title: string,
+  objective: Record<string, unknown>
+): TaskGraphNodeRecord[] {
+  const metric =
+    typeof objective.metric === 'string' && objective.metric.trim()
+      ? objective.metric.trim()
+      : 'primary outcome metric';
+  const target = Number(objective.targetValue);
+  const targetLabel = Number.isFinite(target) ? `Reach >= ${target}` : 'Reach success criteria';
+
+  return [
+    {
+      nodeId: 'research_baseline',
+      label: 'Research Baseline',
+      assignedAgent: 'research',
+      objective: `Map constraints, competitor context, and current baseline for: ${title}.`,
+      successCriteria: 'Evidence-backed baseline report with contradictions called out.',
+      iterationBudget: 3,
+      dependencies: [],
+      metadata: { workstream: 'discovery', source: 'default_decomposition' },
+    },
+    {
+      nodeId: 'strategy_plan',
+      label: 'Strategy & Plan',
+      assignedAgent: 'strategy',
+      objective: `Convert instruction into measurable DAG execution plan. Instruction: ${instruction.slice(0, 260)}.`,
+      successCriteria: 'Dependency-valid plan with machine-checkable success criteria.',
+      iterationBudget: 3,
+      dependencies: ['research_baseline'],
+      metadata: { workstream: 'planning', source: 'default_decomposition' },
+    },
+    {
+      nodeId: 'build_execution',
+      label: 'Build Execution',
+      assignedAgent: 'builder',
+      objective: `Deliver implementation increments directly tied to ${metric}.`,
+      successCriteria: 'Shippable increment passes automated checks and emits artifacts.',
+      iterationBudget: 4,
+      dependencies: ['strategy_plan'],
+      metadata: { workstream: 'execution', source: 'default_decomposition' },
+    },
+    {
+      nodeId: 'growth_optimization',
+      label: 'Growth Optimization',
+      assignedAgent: 'growth',
+      objective: `Run optimization loops against ${metric}.`,
+      successCriteria: `${targetLabel}; iteration summary recorded each cycle.`,
+      iterationBudget: 4,
+      dependencies: ['strategy_plan'],
+      metadata: { workstream: 'optimization', source: 'default_decomposition' },
+    },
+    {
+      nodeId: 'quality_delivery',
+      label: 'Quality & Delivery',
+      assignedAgent: 'operations',
+      objective: 'Validate quality gate, compile deliverables, and prepare handoff.',
+      successCriteria: 'Release checklist complete with evidence links and no blocker severity issues.',
+      iterationBudget: 2,
+      dependencies: ['build_execution', 'growth_optimization'],
+      metadata: { workstream: 'delivery', source: 'default_decomposition' },
+    },
+  ];
+}
+
+function normalizeTaskGraphNode(
+  node: {
+    nodeId?: string;
+    label?: string;
+    assignedAgent?: string;
+    objective?: string;
+    successCriteria?: string;
+    iterationBudget?: number;
+    dependencies?: string[];
+    metadata?: Record<string, unknown>;
+  },
+  index: number
+): TaskGraphNodeRecord | null {
+  const nodeId = String(node.nodeId || `node_${index + 1}`)
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 64);
+  if (!nodeId) return null;
+
+  const label = String(node.label || nodeId.replace(/_/g, ' '))
+    .trim()
+    .slice(0, 120);
+  const assignedAgent = String(node.assignedAgent || 'builder')
+    .trim()
+    .toLowerCase()
+    .slice(0, 60);
+  const objective = String(node.objective || label).trim().slice(0, 400);
+  const successCriteria = String(node.successCriteria || 'Complete task node successfully.').trim().slice(0, 320);
+  const iterationBudget = Number.isFinite(Number(node.iterationBudget))
+    ? Math.min(Math.max(Math.round(Number(node.iterationBudget)), 1), 12)
+    : 3;
+  const dependencies = Array.isArray(node.dependencies)
+    ? node.dependencies
+        .map((dependency) =>
+          String(dependency)
+            .toLowerCase()
+            .replace(/[^a-z0-9_]+/g, '_')
+            .replace(/^_+|_+$/g, '')
+            .slice(0, 64)
+        )
+        .filter(Boolean)
+    : [];
+
+  return {
+    nodeId,
+    label: label || nodeId,
+    assignedAgent: assignedAgent || 'builder',
+    objective: objective || label || nodeId,
+    successCriteria: successCriteria || 'Complete task node successfully.',
+    iterationBudget,
+    dependencies: Array.from(new Set(dependencies)),
+    metadata: node.metadata || {},
+  };
+}
+
+function validateTaskGraph(nodes: TaskGraphNodeRecord[]): { valid: boolean; error?: string } {
+  if (nodes.length === 0) return { valid: false, error: 'Task graph requires at least one node.' };
+  const idSet = new Set<string>();
+  for (const node of nodes) {
+    if (idSet.has(node.nodeId)) return { valid: false, error: `Duplicate nodeId: ${node.nodeId}` };
+    idSet.add(node.nodeId);
+  }
+
+  const adjacency = new Map<string, string[]>();
+  const inDegree = new Map<string, number>();
+  for (const node of nodes) {
+    adjacency.set(node.nodeId, []);
+    inDegree.set(node.nodeId, 0);
+  }
+  for (const node of nodes) {
+    for (const dependency of node.dependencies) {
+      if (!idSet.has(dependency)) {
+        return { valid: false, error: `Unknown dependency "${dependency}" for node "${node.nodeId}"` };
+      }
+      adjacency.get(dependency)?.push(node.nodeId);
+      inDegree.set(node.nodeId, (inDegree.get(node.nodeId) || 0) + 1);
+    }
+  }
+
+  const queue = [...nodes.map((node) => node.nodeId).filter((id) => (inDegree.get(id) || 0) === 0)];
+  let visited = 0;
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    visited += 1;
+    for (const neighbor of adjacency.get(current) || []) {
+      const nextInDegree = (inDegree.get(neighbor) || 0) - 1;
+      inDegree.set(neighbor, nextInDegree);
+      if (nextInDegree === 0) queue.push(neighbor);
+    }
+  }
+
+  if (visited !== nodes.length) return { valid: false, error: 'Task graph contains a dependency cycle.' };
+  return { valid: true };
 }
 
 function parseJson<T>(raw: string, fallback: T): T {
@@ -1690,5 +2615,30 @@ async function logSandboxEvent(
       .run();
   } catch (error) {
     console.warn('sandbox_event_log_failed', { eventName, error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+async function logSecretAuditEvent(
+  env: Env,
+  userId: string,
+  provider: string,
+  action: 'upserted' | 'deleted',
+  metadata: Record<string, unknown>
+): Promise<void> {
+  try {
+    await env.DB.prepare(
+      'INSERT INTO secret_audit_events (id, user_id, provider, action, metadata_json, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    )
+      .bind(
+        `sau_${crypto.randomUUID().slice(0, 12)}`,
+        userId,
+        provider,
+        action,
+        JSON.stringify(metadata),
+        new Date().toISOString()
+      )
+      .run();
+  } catch (error) {
+    console.warn('secret_audit_log_failed', { provider, action, error: error instanceof Error ? error.message : String(error) });
   }
 }

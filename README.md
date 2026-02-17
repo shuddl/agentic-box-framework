@@ -44,9 +44,13 @@ AgentBox is an autonomous execution layer for founder-operators: you define a go
 - Managed Cloudflare sandbox metadata per user/environment with stage-ready events.
 - Objective-driven autonomous iteration loops (multi-cycle execution toward measurable targets).
 - Agent force orchestration with per-task specialist agents, each assigned a sandbox namespace and role goal.
+- Goal decomposition service with dependency-valid task graphs (`/api/tasks/:id/graph`, `/api/tasks/:id/graph/decompose`).
+- Agent memory and message bus APIs for per-agent state and coordinator communication.
+- Coordinator status/escalation telemetry and per-task cost center APIs.
 - Sandbox lifecycle APIs (`/api/sandboxes/:userId/status`, `/api/sandboxes/:userId/reconcile`, `/api/sandboxes/:id/teardown`).
 - Synthetic alert validation endpoint (`/api/ops/synthetic-failure`, internal token-protected).
 - Access-gated internal deployment model (Cloudflare Access JWT verification path).
+- Optional Clerk bearer-token auth path for app endpoints (hybrid with Access perimeter).
 - Retry logic for transient API failures in frontend GET requests and Anthropic calls.
 
 ## What It Does Not (Yet)
@@ -98,6 +102,15 @@ AgentBox is an autonomous execution layer for founder-operators: you define a go
 - `GET /api/tasks/:id/deliverables`
 - `GET /api/tasks/:id/collaborators`
 - `POST /api/tasks/:id/collaborators`
+- `DELETE /api/tasks/:id/collaborators/:userId`
+- `GET /api/tasks/:id/graph`
+- `POST /api/tasks/:id/graph/decompose`
+- `GET /api/tasks/:id/memory`
+- `POST /api/tasks/:id/memory`
+- `GET /api/tasks/:id/messages`
+- `POST /api/tasks/:id/messages`
+- `GET /api/tasks/:id/coordinator`
+- `GET /api/tasks/:id/costs`
 
 ### Human Tasks
 - `GET /api/human-tasks`
@@ -116,6 +129,7 @@ AgentBox is an autonomous execution layer for founder-operators: you define a go
 
 ### Secrets
 - `GET /api/secrets/status`
+- `GET /api/secrets/audit`
 - `POST /api/secrets`
 - `DELETE /api/secrets/:provider`
 
@@ -155,13 +169,21 @@ npm run build
 
 - `ALLOWED_ORIGINS`
 - `REQUIRE_CLOUDFLARE_ACCESS`
+- `ENABLE_CLERK_AUTH`
 - `DEV_BYPASS_AUTH`
 - `SECRETS_ENCRYPTION_KEY`
+- `CLERK_ISSUER`
+- `CLERK_AUDIENCE`
+- `CLERK_JWKS_URL`
 
 ### Frontend vars (`.env.local`)
 
 - `NEXT_PUBLIC_API_URL`
 - `NEXT_PUBLIC_DEV_USER_ID`
+- `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`
+- `CLERK_SECRET_KEY`
+- `NEXT_PUBLIC_ENABLE_CLERK_AUTH`
+- `NEXT_PUBLIC_CLERK_TOKEN_TEMPLATE`
 
 ## Production Gaps (Current)
 

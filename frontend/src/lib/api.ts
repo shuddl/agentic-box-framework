@@ -1,9 +1,15 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8787';
 const USER_ID = process.env.NEXT_PUBLIC_DEV_USER_ID || 'owner';
+type AuthTokenProvider = () => Promise<string | null>;
+let authTokenProvider: AuthTokenProvider | null = null;
 
 type GoalType = 'build' | 'grow' | 'operate' | 'custom';
 type CheckpointMode = 'phase' | 'milestone';
 type SecretProvider = 'anthropic' | 'openai' | 'github' | 'stripe' | 'resend';
+
+export function setAuthTokenProvider(provider: AuthTokenProvider | null) {
+  authTokenProvider = provider;
+}
 
 export interface GoalObjectiveInput {
   metric: string;
@@ -40,13 +46,17 @@ async function request<T>(path: string, options: RequestInit = {}, attempts = 3)
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
+      const clerkToken = authTokenProvider ? await authTokenProvider().catch(() => null) : null;
+      const headers = new Headers(options.headers);
+      if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+      headers.set('x-user-id', USER_ID);
+      if (clerkToken && !headers.has('Authorization')) {
+        headers.set('Authorization', `Bearer ${clerkToken}`);
+      }
+
       const res = await fetch(`${API_BASE}${path}`, {
         ...options,
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-id': USER_ID,
-          ...options.headers,
-        },
+        headers,
       });
 
       if (!res.ok) {
@@ -159,12 +169,218 @@ export interface TaskObjectiveIteration {
   createdAt: string;
 }
 
+export interface TaskCollaborator {
+  id: string;
+  taskId: string;
+  userId: string;
+  role: 'viewer' | 'editor';
+  createdAt: string;
+}
+
+export interface TaskGraphNode {
+  id?: string;
+  nodeId: string;
+  label: string;
+  assignedAgent: string;
+  objective: string;
+  successCriteria: string;
+  iterationBudget: number;
+  status?: string;
+  dependencies: string[];
+  metadata?: Record<string, unknown>;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TaskGraph {
+  id: string;
+  taskId: string;
+  userId: string;
+  version: number;
+  objective: Record<string, unknown>;
+  strategySummary: string;
+  status: string;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskMemoryEntry {
+  id: string;
+  taskId: string;
+  userId: string;
+  agentId: string;
+  key: string;
+  value: Record<string, unknown>;
+  scope: 'task' | 'goal' | 'global';
+  updatedAt: string;
+  createdAt: string;
+}
+
+export interface TaskMessage {
+  id: string;
+  taskId: string;
+  userId: string;
+  fromAgentId: string;
+  toAgentId: string;
+  type: string;
+  payload: Record<string, unknown>;
+  status: string;
+  createdAt: string;
+  deliveredAt?: string | null;
+}
+
+export interface CoordinatorEvent {
+  id: string;
+  type: string;
+  severity: string;
+  summary: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface TaskCoordinatorSnapshot {
+  status: string;
+  coordinator: Record<string, unknown>;
+  events: CoordinatorEvent[];
+}
+
+export interface TaskCostEvent {
+  id: string;
+  stepNumber?: number | null;
+  action?: string | null;
+  agentRole?: string | null;
+  tokenCount: number;
+  costCents: number;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface TaskCostSummary {
+  taskId: string;
+  status: string;
+  totalTokens: number;
+  totalCostCents: number;
+  totalCostUsd: number;
+  byAgentRole: Record<string, { tokens: number; costCents: number }>;
+}
+
+export interface SecretAuditEvent {
+  id: string;
+  provider: SecretProvider;
+  action: 'upserted' | 'deleted' | string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
 export async function listTaskAgents(goalId: string): Promise<{ agents: TaskAgent[] }> {
   return request<{ agents: TaskAgent[] }>(`/api/tasks/${goalId}/agents`);
 }
 
 export async function listTaskObjectiveIterations(goalId: string): Promise<{ iterations: TaskObjectiveIteration[] }> {
   return request<{ iterations: TaskObjectiveIteration[] }>(`/api/tasks/${goalId}/objective`);
+}
+
+export async function listTaskCollaborators(goalId: string): Promise<{ collaborators: TaskCollaborator[] }> {
+  return request<{ collaborators: TaskCollaborator[] }>(`/api/tasks/${goalId}/collaborators`);
+}
+
+export async function addTaskCollaborator(
+  goalId: string,
+  userId: string,
+  role: 'viewer' | 'editor'
+): Promise<{ taskId: string; userId: string; role: 'viewer' | 'editor'; added: boolean }> {
+  return request(`/api/tasks/${goalId}/collaborators`, {
+    method: 'POST',
+    body: JSON.stringify({ userId, role }),
+  });
+}
+
+export async function removeTaskCollaborator(goalId: string, userId: string): Promise<{ taskId: string; userId: string; removed: boolean }> {
+  return request(`/api/tasks/${goalId}/collaborators/${encodeURIComponent(userId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function getTaskGraph(goalId: string): Promise<{ graph: TaskGraph | null; nodes: TaskGraphNode[] }> {
+  return request(`/api/tasks/${goalId}/graph`);
+}
+
+export async function decomposeTaskGraph(
+  goalId: string,
+  payload: {
+    strategySummary?: string;
+    objective?: Record<string, unknown>;
+    nodes?: TaskGraphNode[];
+  } = {}
+): Promise<{ graph: TaskGraph; nodes: TaskGraphNode[] }> {
+  return request(`/api/tasks/${goalId}/graph/decompose`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function listTaskMemory(
+  goalId: string,
+  options: { agentId?: string; key?: string; limit?: number } = {}
+): Promise<{ entries: TaskMemoryEntry[] }> {
+  const params = new URLSearchParams();
+  if (options.agentId) params.set('agentId', options.agentId);
+  if (options.key) params.set('key', options.key);
+  if (options.limit) params.set('limit', String(options.limit));
+  const query = params.toString() ? `?${params.toString()}` : '';
+  return request(`/api/tasks/${goalId}/memory${query}`);
+}
+
+export async function upsertTaskMemory(
+  goalId: string,
+  payload: {
+    agentId: string;
+    key: string;
+    value: Record<string, unknown>;
+    scope?: 'task' | 'goal' | 'global';
+  }
+): Promise<{ taskId: string; agentId: string; key: string; scope: string; updatedAt: string }> {
+  return request(`/api/tasks/${goalId}/memory`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function listTaskMessages(
+  goalId: string,
+  options: { fromAgentId?: string; toAgentId?: string; status?: string; limit?: number } = {}
+): Promise<{ messages: TaskMessage[] }> {
+  const params = new URLSearchParams();
+  if (options.fromAgentId) params.set('fromAgentId', options.fromAgentId);
+  if (options.toAgentId) params.set('toAgentId', options.toAgentId);
+  if (options.status) params.set('status', options.status);
+  if (options.limit) params.set('limit', String(options.limit));
+  const query = params.toString() ? `?${params.toString()}` : '';
+  return request(`/api/tasks/${goalId}/messages${query}`);
+}
+
+export async function createTaskMessage(
+  goalId: string,
+  payload: {
+    fromAgentId: string;
+    toAgentId: string;
+    type: string;
+    payload?: Record<string, unknown>;
+  }
+): Promise<TaskMessage> {
+  return request(`/api/tasks/${goalId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getTaskCoordinator(goalId: string): Promise<TaskCoordinatorSnapshot> {
+  return request(`/api/tasks/${goalId}/coordinator`);
+}
+
+export async function getTaskCosts(goalId: string): Promise<{ summary: TaskCostSummary; events: TaskCostEvent[] }> {
+  return request(`/api/tasks/${goalId}/costs`);
 }
 
 export async function listGoals(limit = 50): Promise<{ tasks: GoalListItem[] }> {
@@ -289,6 +505,10 @@ export async function getSecretStatus(): Promise<{ secrets: SecretStatusItem[] }
   return request('/api/secrets/status');
 }
 
+export async function getSecretAuditEvents(limit = 30): Promise<{ events: SecretAuditEvent[] }> {
+  return request(`/api/secrets/audit?limit=${Math.min(Math.max(limit, 1), 200)}`);
+}
+
 export async function upsertSecret(provider: SecretProvider, value: string) {
   return request('/api/secrets', {
     method: 'POST',
@@ -387,9 +607,24 @@ interface StreamHandlers {
     missingProviders: string[];
     message?: string;
   }) => void;
+  onCoordinatorStatus?: (data: {
+    status: string;
+    summary: string;
+    eventId?: string;
+    at?: string;
+    [key: string]: unknown;
+  }) => void;
+  onCoordinatorEscalation?: (data: {
+    status: string;
+    reason?: string;
+    recommended?: string;
+    options?: Array<{ id: string; label: string; tradeoff: string }>;
+    [key: string]: unknown;
+  }) => void;
   onComplete?: (data: {
     status: string;
     totalTokens: number;
+    totalCostCents?: number;
     duration: number;
     stepNumber?: number;
     totalSteps?: number;
@@ -531,6 +766,16 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
         message: 'Missing secrets',
       });
       if (remember('secrets_missing', data)) handlers.onSecretsMissing?.(data);
+    });
+
+    eventSource.addEventListener('coordinator_status', (e) => {
+      const data = parseEventData(e.data, { status: 'running', summary: 'Coordinator update' });
+      if (remember('coordinator_status', data)) handlers.onCoordinatorStatus?.(data);
+    });
+
+    eventSource.addEventListener('coordinator_escalation', (e) => {
+      const data = parseEventData(e.data, { status: 'BLOCKED' });
+      if (remember('coordinator_escalation', data)) handlers.onCoordinatorEscalation?.(data);
     });
 
     eventSource.addEventListener('complete', (e) => {

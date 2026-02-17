@@ -53,6 +53,7 @@ interface TaskState {
   artifacts: Artifact[];
   executionLog: LogEntry[];
   tokensUsed: number;
+  costCents: number;
   startedAt: string | null;
   completedAt: string | null;
   errorMessage: string | null;
@@ -113,6 +114,7 @@ export class TaskOrchestrator extends DurableObject {
   private readonly anthropicCircuitFailureThreshold = 5;
   private readonly anthropicCircuitWindowMs = 60_000;
   private readonly anthropicCircuitCooldownMs = 30_000;
+  private readonly estimatedCentsPerToken = 0.0008;
 
   constructor(ctx: DurableObjectState, env: AppEnv) {
     super(ctx, env);
@@ -173,6 +175,7 @@ export class TaskOrchestrator extends DurableObject {
       artifacts: [],
       executionLog: [],
       tokensUsed: 0,
+      costCents: 0,
       startedAt: null,
       completedAt: null,
       errorMessage: null,
@@ -193,7 +196,7 @@ export class TaskOrchestrator extends DurableObject {
       createdAt?: string;
     };
 
-    if (!this.state || body.userId !== this.state.userId) {
+    if (!this.state) {
       return new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 });
     }
 
@@ -204,7 +207,7 @@ export class TaskOrchestrator extends DurableObject {
       commentId: body.commentId,
       message,
       intent: body.intent || defaultIntent,
-      userId: body.userId,
+      userId: body.userId || this.state.userId,
       createdAt: body.createdAt || new Date().toISOString(),
     };
 
@@ -235,6 +238,9 @@ export class TaskOrchestrator extends DurableObject {
       activePhase: this.state.activePhase,
       checkpointState: this.state.checkpointState,
     });
+    await this.emitCoordinatorStatus('running', 'Coordinator initialized and beginning execution loop.', {
+      phase: 'startup',
+    });
 
     try {
       await this.ensureManagedSandbox();
@@ -262,6 +268,10 @@ export class TaskOrchestrator extends DurableObject {
           activePhase: this.state.activePhase,
           checkpointState: this.state.checkpointState,
         });
+        await this.emitCoordinatorStatus('running', `Planning cycle ${cycle}/${maxCycles}.`, {
+          cycle,
+          maxCycles,
+        });
 
         const plan = await this.plan(cycle);
         this.state.plan = plan;
@@ -283,6 +293,10 @@ export class TaskOrchestrator extends DurableObject {
 
         const objectiveStatus = await this.evaluateObjectiveProgress(cycle);
         if (!objectiveStatus.enabled || objectiveStatus.reached) {
+          await this.emitCoordinatorStatus('running', `Objective reached in cycle ${cycle}.`, {
+            cycle,
+            reached: true,
+          });
           break;
         }
 
@@ -311,10 +325,15 @@ export class TaskOrchestrator extends DurableObject {
       this.state.completedAt = new Date().toISOString();
       this.state.checkpointState = 'idle';
       await this.persist();
+      await this.emitCoordinatorStatus('completed', 'Execution completed successfully.', {
+        totalTokens: this.state.tokensUsed,
+        totalCostCents: this.state.costCents,
+      });
       this.broadcast('complete', {
         status: 'completed',
         artifacts: this.state.artifacts,
         totalTokens: this.state.tokensUsed,
+        totalCostCents: this.state.costCents,
         duration: this.duration(),
         stepNumber: this.state.totalSteps,
         totalSteps: this.state.totalSteps,
@@ -324,6 +343,7 @@ export class TaskOrchestrator extends DurableObject {
       this.state.errorMessage = error instanceof Error ? error.message : 'Unknown error';
       this.state.completedAt = new Date().toISOString();
       this.state.checkpointState = 'idle';
+      await this.recordFailureAndEscalation(this.state.errorMessage || 'Unknown execution error');
       await this.persist();
       this.broadcast('error', {
         status: 'failed',
@@ -339,63 +359,299 @@ export class TaskOrchestrator extends DurableObject {
 
     await this.checkpoint('define');
 
-    let index = 0;
-    while (this.state.plan && index < this.state.plan.steps.length) {
+    const remaining = [...this.state.plan.steps].sort((a, b) => a.stepNumber - b.stepNumber);
+    const completed = new Set<number>();
+
+    while (remaining.length > 0) {
       if (this.aborted) throw new Error('Task cancelled');
+      if (!this.state?.plan) throw new Error('Task plan unavailable while executing.');
 
-      const step = this.state.plan.steps[index];
-      const phase = this.phaseForAction(step.action);
-      this.state.activePhase = phase;
-      this.state.checkpointState = 'running';
-      this.state.currentStep = step.stepNumber;
-
-      this.broadcast('step', {
-        stepNumber: step.stepNumber,
-        totalSteps: this.state.totalSteps,
-        action: step.action,
-        status: 'running',
-        description: step.description,
-        activePhase: this.state.activePhase,
-        checkpointState: this.state.checkpointState,
-        cycle,
-      });
-
-      const result = await this.executeStep(step);
-      this.state.executionLog.push({
-        timestamp: new Date().toISOString(),
-        stepNumber: step.stepNumber,
-        action: step.action,
-        status: result.success ? 'completed' : 'failed',
-        message: result.message,
-        tokensUsed: result.tokensUsed,
-      });
-      this.state.tokensUsed += result.tokensUsed;
-
-      this.broadcast('step', {
-        stepNumber: step.stepNumber,
-        totalSteps: this.state.totalSteps,
-        action: step.action,
-        status: result.success ? 'completed' : 'failed',
-        description: step.description,
-        tokensUsed: result.tokensUsed,
-        activePhase: this.state.activePhase,
-        checkpointState: this.state.checkpointState,
-        cycle,
-      });
-
-      if (result.artifact) {
-        this.state.artifacts.push(result.artifact);
-        this.broadcast('artifact', result.artifact);
+      const ready = remaining.filter((step) => step.dependencies.every((dependency) => completed.has(dependency)));
+      if (ready.length === 0) {
+        throw new Error('Execution graph deadlock: no schedulable step (check dependencies).');
       }
-      if (!result.success) throw new Error(result.error || 'Step failed');
+
+      await this.emitCoordinatorStatus(
+        'running',
+        `Scheduling ${ready.length} ready step${ready.length === 1 ? '' : 's'} in parallel.`,
+        {
+          cycle,
+          readyStepNumbers: ready.map((step) => step.stepNumber),
+        }
+      );
+
+      const waveResults = await Promise.all(
+        ready.map(async (step) => {
+          const phase = this.phaseForAction(step.action);
+          this.state!.activePhase = phase;
+          this.state!.checkpointState = 'running';
+          this.state!.currentStep = step.stepNumber;
+
+          this.broadcast('step', {
+            stepNumber: step.stepNumber,
+            totalSteps: this.state!.totalSteps,
+            action: step.action,
+            status: 'running',
+            description: step.description,
+            activePhase: this.state!.activePhase,
+            checkpointState: this.state!.checkpointState,
+            cycle,
+          });
+
+          const result = await this.executeStepWithRetry(step, cycle);
+          return { step, phase, result };
+        })
+      );
+
+      const ordered = [...waveResults].sort((a, b) => a.step.stepNumber - b.step.stepNumber);
+      for (const { step, phase, result } of ordered) {
+        this.state.executionLog.push({
+          timestamp: new Date().toISOString(),
+          stepNumber: step.stepNumber,
+          action: step.action,
+          status: result.success ? 'completed' : 'failed',
+          message: result.message,
+          tokensUsed: result.tokensUsed,
+        });
+
+        this.state.tokensUsed += result.tokensUsed;
+        const stepCostCents = this.estimateCostCents(result.tokensUsed);
+        this.state.costCents += stepCostCents;
+        await this.logStepCost(step, result.tokensUsed, stepCostCents, cycle);
+        await this.syncAgentProgress(step, result.message, result.success);
+
+        this.broadcast('step', {
+          stepNumber: step.stepNumber,
+          totalSteps: this.state.totalSteps,
+          action: step.action,
+          status: result.success ? 'completed' : 'failed',
+          description: step.description,
+          tokensUsed: result.tokensUsed,
+          activePhase: phase,
+          checkpointState: this.state.checkpointState,
+          cycle,
+        });
+
+        if (result.artifact) {
+          this.state.artifacts.push(result.artifact);
+          this.broadcast('artifact', result.artifact);
+        }
+        if (!result.success) throw new Error(result.error || `Step ${step.stepNumber} failed`);
+
+        completed.add(step.stepNumber);
+        this.state.currentStep = Math.max(this.state.currentStep, step.stepNumber);
+      }
+
+      for (const done of ready) {
+        const idx = remaining.findIndex((step) => step.stepNumber === done.stepNumber);
+        if (idx >= 0) remaining.splice(idx, 1);
+      }
 
       await this.persist();
       if (this.state.checkpointMode === 'milestone') {
-        await this.checkpoint(phase);
+        const uniquePhases = Array.from(new Set(ready.map((step) => this.phaseForAction(step.action))));
+        for (const phase of uniquePhases) {
+          await this.checkpoint(phase);
+        }
       }
-
-      index += 1;
     }
+  }
+
+  private estimateCostCents(tokensUsed: number): number {
+    if (!Number.isFinite(tokensUsed) || tokensUsed <= 0) return 0;
+    return Math.max(0, Math.round(tokensUsed * this.estimatedCentsPerToken));
+  }
+
+  private async logStepCost(step: Step, tokenCount: number, costCents: number, cycle: number): Promise<void> {
+    if (!this.state) return;
+    const role = this.agentRoleForAction(step.action);
+    await this.appEnv.DB.prepare(
+      `INSERT INTO task_cost_events (id, task_id, user_id, step_number, action, agent_role, token_count, cost_cents, metadata_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        `tce_${crypto.randomUUID().slice(0, 12)}`,
+        this.state.taskId,
+        this.state.userId,
+        step.stepNumber,
+        step.action,
+        role,
+        tokenCount,
+        costCents,
+        JSON.stringify({ cycle, description: step.description.slice(0, 200) }),
+        new Date().toISOString()
+      )
+      .run()
+      .catch(() => null);
+  }
+
+  private agentRoleForAction(action: string): string {
+    const map: Record<string, string> = {
+      search: 'research',
+      deep_research: 'research',
+      web_scrape: 'research',
+      analyze: 'strategy',
+      generate: 'content',
+      backend_implementation: 'backend',
+      growth_experiment: 'growth',
+      build_presentation: 'presentation',
+      mobile_release: 'mobile',
+      write_file: 'operations',
+      build_frontend: 'design',
+      human_task: 'coordinator',
+    };
+    return map[action] || 'operations';
+  }
+
+  private async syncAgentProgress(step: Step, message: string, success: boolean): Promise<void> {
+    if (!this.state) return;
+    const role = this.agentRoleForAction(step.action);
+    const now = new Date().toISOString();
+    const row = await this.appEnv.DB.prepare(
+      'SELECT id, metadata_json FROM task_agents WHERE task_id = ? AND role = ? ORDER BY created_at ASC LIMIT 1'
+    )
+      .bind(this.state.taskId, role)
+      .first<{ id: string; metadata_json: string }>()
+      .catch(() => null);
+    if (!row) return;
+
+    let metadata = {
+      cycleAssigned: this.state.iterationCycle,
+      actionsCompleted: 0,
+      actionsFailed: 0,
+    } as {
+      cycleAssigned?: number;
+      actionsCompleted?: number;
+      actionsFailed?: number;
+      [key: string]: unknown;
+    };
+    try {
+      const parsed = JSON.parse(row.metadata_json || '{}') as Record<string, unknown>;
+      metadata = { ...metadata, ...(parsed || {}) };
+    } catch {
+      // Keep default metadata shape.
+    }
+    metadata.actionsCompleted = Number(metadata.actionsCompleted || 0) + (success ? 1 : 0);
+    metadata.actionsFailed = Number(metadata.actionsFailed || 0) + (success ? 0 : 1);
+    metadata.lastStepNumber = step.stepNumber;
+
+    await this.appEnv.DB.prepare(
+      `UPDATE task_agents
+       SET status = ?, latest_output = ?, metadata_json = ?, updated_at = ?
+       WHERE id = ?`
+    )
+      .bind(success ? 'active' : 'blocked', message.slice(0, 1000), JSON.stringify(metadata), now, row.id)
+      .run()
+      .catch(() => null);
+
+    await this.appEnv.DB.prepare(
+      `INSERT INTO agent_messages (id, task_id, user_id, from_agent_id, to_agent_id, message_type, payload_json, status, created_at, delivered_at)
+       VALUES (?, ?, ?, ?, 'coordinator', 'progress_update', ?, 'delivered', ?, ?)`
+    )
+      .bind(
+        `msg_${crypto.randomUUID().slice(0, 12)}`,
+        this.state.taskId,
+        this.state.userId,
+        row.id,
+        JSON.stringify({
+          success,
+          stepNumber: step.stepNumber,
+          action: step.action,
+          message: message.slice(0, 400),
+        }),
+        now,
+        now
+      )
+      .run()
+      .catch(() => null);
+  }
+
+  private async emitCoordinatorStatus(
+    status: 'running' | 'completed' | 'escalated',
+    summary: string,
+    payload: Record<string, unknown>
+  ): Promise<void> {
+    if (!this.state) return;
+    const now = new Date().toISOString();
+    const eventId = `coe_${crypto.randomUUID().slice(0, 12)}`;
+    await this.appEnv.DB.prepare(
+      `INSERT INTO coordinator_events (id, task_id, user_id, event_type, severity, summary, payload_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        eventId,
+        this.state.taskId,
+        this.state.userId,
+        status === 'escalated' ? 'escalation' : 'status',
+        status === 'escalated' ? 'warning' : 'info',
+        summary.slice(0, 400),
+        JSON.stringify({ status, ...payload }),
+        now
+      )
+      .run()
+      .catch(() => null);
+
+    const coordinatorState = {
+      status,
+      summary,
+      eventId,
+      at: now,
+      ...payload,
+    };
+    this.state.outputData.coordinator = coordinatorState;
+    this.broadcast('coordinator_status', coordinatorState);
+  }
+
+  private async recordFailureAndEscalation(errorMessage: string): Promise<void> {
+    if (!this.state) return;
+    const history = Array.isArray(this.state.outputData.failureHistory)
+      ? (this.state.outputData.failureHistory as string[])
+      : [];
+    history.push(errorMessage.slice(0, 500));
+    const recent = history.slice(-6);
+    this.state.outputData.failureHistory = recent;
+
+    const lastThree = recent.slice(-3);
+    const repeatedFailure =
+      lastThree.length === 3 &&
+      lastThree.every((entry) => entry.toLowerCase() === lastThree[0].toLowerCase());
+    if (!repeatedFailure) {
+      await this.emitCoordinatorStatus('running', 'Failure captured; awaiting next retry cycle.', {
+        repeatedFailure: false,
+        error: errorMessage.slice(0, 250),
+      });
+      return;
+    }
+
+    const escalation = {
+      taskId: this.state.taskId,
+      status: 'BLOCKED',
+      reason: errorMessage,
+      attempts: 3,
+      options: [
+        {
+          id: 'A',
+          label: 'Increase iteration budget and keep strategy',
+          tradeoff: 'Higher cost/time, lower architectural risk.',
+        },
+        {
+          id: 'B',
+          label: 'Pivot strategy and regenerate DAG',
+          tradeoff: 'Medium risk, possible faster recovery.',
+        },
+        {
+          id: 'C',
+          label: 'Escalate to human and pause',
+          tradeoff: 'Execution pauses until decision.',
+        },
+      ],
+      recommended: 'B',
+      createdAt: new Date().toISOString(),
+    };
+
+    this.state.outputData.coordinatorEscalation = escalation;
+    await this.emitCoordinatorStatus('escalated', `Repeated failure detected: ${errorMessage}`, escalation);
+    this.broadcast('coordinator_escalation', escalation);
   }
 
   private resolveMaxCycles(): number {
@@ -550,10 +806,10 @@ Rules:
     const dbRows = await this.appEnv.DB.prepare(
       `SELECT id, message, intent, created_at
        FROM task_comments
-       WHERE task_id = ? AND user_id = ? AND applied_at_checkpoint IS NULL
+       WHERE task_id = ? AND applied_at_checkpoint IS NULL
        ORDER BY created_at ASC`
     )
-      .bind(this.state.taskId, this.state.userId)
+      .bind(this.state.taskId)
       .all<{
         id: string;
         message: string;
@@ -729,6 +985,30 @@ Rules:
         .run()
         .catch(() => null);
 
+      await this.appEnv.DB.prepare(
+        `INSERT INTO agent_memory_entries (id, task_id, user_id, agent_id, memory_key, value_json, scope, updated_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'task', ?, ?)
+         ON CONFLICT(task_id, agent_id, memory_key) DO UPDATE SET
+           value_json = excluded.value_json,
+           updated_at = excluded.updated_at`
+      )
+        .bind(
+          `mem_${crypto.randomUUID().slice(0, 12)}`,
+          this.state.taskId,
+          this.state.userId,
+          agentId,
+          'role_bootstrap',
+          JSON.stringify({
+            role,
+            assignedGoal,
+            namespace,
+          }),
+          now,
+          now
+        )
+        .run()
+        .catch(() => null);
+
       await this.logMetric('agent_squad_member_created', 1, { role });
       this.broadcast('output', {
         content: `Agent ${agentId} (${role}) assigned sandbox ${namespace} for goal: ${assignedGoal}\n`,
@@ -846,6 +1126,66 @@ Respond ONLY with JSON:
     }
 
     return parsed as NonNullable<TaskState['plan']>;
+  }
+
+  private async executeStepWithRetry(
+    step: Step,
+    cycle: number
+  ): Promise<{ success: boolean; tokensUsed: number; message: string; artifact?: Artifact; error?: string }> {
+    const attempts = 3;
+    let lastFailure: { message: string; error?: string } | null = null;
+    let repeatedFailureCount = 0;
+    let previousError = '';
+
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      const result = await this.executeStep(step);
+      if (result.success) {
+        if (attempt > 1) {
+          await this.emitCoordinatorStatus('running', `Recovered step ${step.stepNumber} on retry ${attempt}.`, {
+            cycle,
+            stepNumber: step.stepNumber,
+            attempts: attempt,
+          });
+        }
+        return result;
+      }
+
+      const errorMessage = result.error || result.message || 'Unknown step execution failure';
+      lastFailure = { message: result.message, error: errorMessage };
+      repeatedFailureCount = previousError.toLowerCase() === errorMessage.toLowerCase() ? repeatedFailureCount + 1 : 1;
+      previousError = errorMessage;
+
+      await this.logMetric('step_retry_attempt', 1, {
+        cycle,
+        stepNumber: step.stepNumber,
+        action: step.action,
+        attempt,
+        error: errorMessage.slice(0, 180),
+      });
+      this.broadcast('output', {
+        content: `Retrying step ${step.stepNumber}/${this.state?.totalSteps || 0} (attempt ${attempt}/${attempts}) after failure: ${errorMessage}\n`,
+      });
+
+      if (attempt < attempts) {
+        await this.sleep(350 * attempt);
+      }
+    }
+
+    if (repeatedFailureCount >= 3) {
+      await this.emitCoordinatorStatus('escalated', `Step ${step.stepNumber} failed 3 repeated attempts.`, {
+        cycle,
+        stepNumber: step.stepNumber,
+        action: step.action,
+        error: lastFailure?.error || 'Unknown step failure',
+      });
+    }
+
+    return {
+      success: false,
+      tokensUsed: 0,
+      message: lastFailure?.message || 'Step failed after retries',
+      error: `Step ${step.stepNumber} failed after ${attempts} attempts: ${lastFailure?.error || 'unknown error'}`,
+    };
   }
 
   private async executeStep(
@@ -1671,9 +2011,9 @@ Respond ONLY with JSON in this exact format:
   private async pendingCommentCount(): Promise<number> {
     if (!this.state) return 0;
     const count = await this.appEnv.DB.prepare(
-      'SELECT COUNT(*) as count FROM task_comments WHERE task_id = ? AND user_id = ? AND applied_at_checkpoint IS NULL'
+      'SELECT COUNT(*) as count FROM task_comments WHERE task_id = ? AND applied_at_checkpoint IS NULL'
     )
-      .bind(this.state.taskId, this.state.userId)
+      .bind(this.state.taskId)
       .first<{ count: number }>();
     return count?.count || 0;
   }
@@ -1768,7 +2108,7 @@ Respond ONLY with JSON in this exact format:
     if (!this.state) return;
 
     await this.appEnv.DB.prepare(
-      `UPDATE tasks SET status=?, plan=?, current_step=?, total_steps=?, output_data=?, artifacts=?, execution_log=?, llm_tokens_used=?, checkpoint_mode=?, requirements_json=?, canonical_prd=?, active_phase=?, checkpoint_state=?, started_at=?, completed_at=?, error_message=?, updated_at=? WHERE id=?`
+      `UPDATE tasks SET status=?, plan=?, current_step=?, total_steps=?, output_data=?, artifacts=?, execution_log=?, llm_tokens_used=?, cost_cents=?, checkpoint_mode=?, requirements_json=?, canonical_prd=?, active_phase=?, checkpoint_state=?, started_at=?, completed_at=?, error_message=?, updated_at=? WHERE id=?`
     )
       .bind(
         this.state.status,
@@ -1779,6 +2119,7 @@ Respond ONLY with JSON in this exact format:
         JSON.stringify(this.state.artifacts),
         JSON.stringify(this.state.executionLog),
         this.state.tokensUsed,
+        this.state.costCents,
         this.state.checkpointMode,
         JSON.stringify(this.state.requirements),
         this.state.canonicalPrd,

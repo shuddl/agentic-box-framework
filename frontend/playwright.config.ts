@@ -25,6 +25,7 @@ export default defineConfig({
     env: {
       NEXT_PUBLIC_API_URL: 'http://localhost:3001',
       NEXT_PUBLIC_DEV_USER_ID: 'owner',
+      NEXT_PUBLIC_ENABLE_CLERK_AUTH: 'false',
     },
   },
 });

@@ -4,7 +4,11 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WRANGLER_FILE="${ROOT_DIR}/backend/wrangler.toml"
+BACKEND_DIR="${ROOT_DIR}/backend"
 REQUIRED_FRONTEND_ORIGIN="${REQUIRED_FRONTEND_ORIGIN:-https://agentbox-app.pages.dev}"
+CHECK_CLOUDFLARE_SECRETS="${CHECK_CLOUDFLARE_SECRETS:-true}"
+CHECK_STAGING_SECRETS="${CHECK_STAGING_SECRETS:-true}"
+REQUIRED_SECRETS=("ANTHROPIC_API_KEY" "SECRETS_ENCRYPTION_KEY" "OPS_TRIGGER_TOKEN" "SLACK_ALERT_WEBHOOK")
 
 if [[ ! -f "${WRANGLER_FILE}" ]]; then
   echo "❌ Missing file: ${WRANGLER_FILE}"
@@ -70,6 +74,38 @@ fi
 if [[ "${DEV_BYPASS_AUTH}" != "false" ]]; then
   echo "❌ DEV_BYPASS_AUTH must be \"false\" in production [vars]."
   ERRORS=$((ERRORS + 1))
+fi
+
+check_secret_set() {
+  local scope="$1"
+  local env_flag="$2"
+  local secrets_json
+
+  if [[ ! -d "${BACKEND_DIR}" ]]; then
+    echo "❌ Missing backend directory: ${BACKEND_DIR}"
+    ERRORS=$((ERRORS + 1))
+    return
+  fi
+
+  if ! secrets_json="$(cd "${BACKEND_DIR}" && npx wrangler secret list ${env_flag} 2>/dev/null)"; then
+    echo "❌ Unable to list Cloudflare secrets for ${scope}."
+    ERRORS=$((ERRORS + 1))
+    return
+  fi
+
+  for secret_name in "${REQUIRED_SECRETS[@]}"; do
+    if ! echo "${secrets_json}" | grep -q "\"name\": \"${secret_name}\""; then
+      echo "❌ Missing Cloudflare secret ${secret_name} in ${scope}."
+      ERRORS=$((ERRORS + 1))
+    fi
+  done
+}
+
+if [[ "${CHECK_CLOUDFLARE_SECRETS}" == "true" ]]; then
+  check_secret_set "production" ""
+  if [[ "${CHECK_STAGING_SECRETS}" == "true" ]]; then
+    check_secret_set "staging" "--env staging"
+  fi
 fi
 
 if [[ "${ERRORS}" -gt 0 ]]; then

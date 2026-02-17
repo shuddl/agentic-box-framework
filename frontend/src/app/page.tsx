@@ -6,23 +6,45 @@ import { useStore } from '@/store';
 import {
   API_BASE,
   USER_ID,
+  addTaskCollaborator,
+  createTaskMessage,
   createGoalComment,
+  decomposeTaskGraph,
+  getSecretAuditEvents,
+  getTaskCoordinator,
+  getTaskCosts,
+  getTaskGraph,
   getSandboxStatus,
   getSecretStatus,
+  listTaskCollaborators,
   listGoalDeliverables,
   listGoalComments,
   listGoals,
   listHumanTasks,
   listTaskAgents,
+  listTaskMemory,
+  listTaskMessages,
   listTaskObjectiveIterations,
+  removeTaskCollaborator,
   replanGoal,
   reconcileSandbox,
   streamGoal,
   teardownSandbox,
   trackAnalytics,
+  upsertTaskMemory,
   upsertSecret,
+  type CoordinatorEvent,
+  type SecretAuditEvent,
   type SecretStatusItem,
+  type TaskCollaborator,
+  type TaskCoordinatorSnapshot,
+  type TaskCostEvent,
+  type TaskCostSummary,
+  type TaskGraph,
+  type TaskGraphNode,
   type TaskAgent,
+  type TaskMemoryEntry,
+  type TaskMessage,
   type TaskObjectiveIteration,
 } from '@/lib/api';
 import type {
@@ -39,12 +61,14 @@ import { GoalInput } from '@/components/GoalInput';
 import { GoalCard } from '@/components/GoalCard';
 import { ActivityFeed } from '@/components/ActivityFeed';
 import { HumanTaskCard } from '@/components/HumanTaskCard';
+import { ClerkTokenBridge } from '@/components/ClerkTokenBridge';
 
 const ACTIVE_STATUSES = new Set(['planning', 'building', 'deploying', 'growing', 'operating']);
 const PROVIDERS: SecretProfileStatus['provider'][] = ['anthropic', 'openai', 'github', 'stripe', 'resend'];
 const PRODUCTIVITY_HEALTHY_STATUSES = new Set(['running', 'active', 'ready', 'completed']);
 const EMPTY_TASK_AGENTS: TaskAgent[] = [];
 const EMPTY_OBJECTIVE_ITERATIONS: TaskObjectiveIteration[] = [];
+const CLERK_AUTH_ENABLED = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
 
 function mapTaskStatusToGoalStatus(status: string): GoalStatus {
   if (status === 'pending') return 'queued';
@@ -115,6 +139,15 @@ function formatMetricValue(value?: number): string {
   return new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(Number(value));
 }
 
+function formatUsd(value?: number): string {
+  if (!Number.isFinite(value)) return '$0.00';
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    maximumFractionDigits: 2,
+  }).format(Number(value));
+}
+
 function objectiveProgressPercent(current?: number, target?: number): number {
   if (!Number.isFinite(current) || !Number.isFinite(target) || Number(target) <= 0) return 0;
   return Math.max(0, Math.min(100, Math.round((Number(current) / Number(target)) * 100)));
@@ -155,6 +188,16 @@ export default function CommandCenter() {
   const [agentsByGoal, setAgentsByGoal] = useState<Record<string, TaskAgent[]>>({});
   const [objectiveIterationsByGoal, setObjectiveIterationsByGoal] = useState<Record<string, TaskObjectiveIteration[]>>({});
   const [productivityLoadingByGoal, setProductivityLoadingByGoal] = useState<Record<string, boolean>>({});
+  const [collaboratorsByGoal, setCollaboratorsByGoal] = useState<Record<string, TaskCollaborator[]>>({});
+  const [collaboratorDraft, setCollaboratorDraft] = useState('');
+  const [collaboratorRoleDraft, setCollaboratorRoleDraft] = useState<'viewer' | 'editor'>('viewer');
+  const [coordinatorByGoal, setCoordinatorByGoal] = useState<Record<string, TaskCoordinatorSnapshot>>({});
+  const [costByGoal, setCostByGoal] = useState<Record<string, { summary: TaskCostSummary; events: TaskCostEvent[] }>>({});
+  const [graphByGoal, setGraphByGoal] = useState<Record<string, { graph: TaskGraph | null; nodes: TaskGraphNode[] }>>({});
+  const [memoryByGoal, setMemoryByGoal] = useState<Record<string, TaskMemoryEntry[]>>({});
+  const [messagesByGoal, setMessagesByGoal] = useState<Record<string, TaskMessage[]>>({});
+  const [secretAuditEvents, setSecretAuditEvents] = useState<SecretAuditEvent[]>([]);
+  const [governanceLoadingByGoal, setGovernanceLoadingByGoal] = useState<Record<string, boolean>>({});
 
   const goals = useStore((s) => s.goals);
   const humanTasks = useStore((s) => s.humanTasks);
@@ -228,6 +271,37 @@ export default function CommandCenter() {
     }
   }, []);
 
+  const refreshGovernance = useCallback(async (goalId: string) => {
+    setGovernanceLoadingByGoal((prev) => ({ ...prev, [goalId]: true }));
+    try {
+      const [
+        collaboratorResponse,
+        coordinatorResponse,
+        costResponse,
+        graphResponse,
+        memoryResponse,
+        messageResponse,
+      ] = await Promise.all([
+        listTaskCollaborators(goalId),
+        getTaskCoordinator(goalId),
+        getTaskCosts(goalId),
+        getTaskGraph(goalId),
+        listTaskMemory(goalId, { limit: 30 }),
+        listTaskMessages(goalId, { limit: 30 }),
+      ]);
+      setCollaboratorsByGoal((prev) => ({ ...prev, [goalId]: collaboratorResponse.collaborators }));
+      setCoordinatorByGoal((prev) => ({ ...prev, [goalId]: coordinatorResponse }));
+      setCostByGoal((prev) => ({ ...prev, [goalId]: costResponse }));
+      setGraphByGoal((prev) => ({ ...prev, [goalId]: graphResponse }));
+      setMemoryByGoal((prev) => ({ ...prev, [goalId]: memoryResponse.entries }));
+      setMessagesByGoal((prev) => ({ ...prev, [goalId]: messageResponse.messages }));
+    } catch {
+      // best effort refresh
+    } finally {
+      setGovernanceLoadingByGoal((prev) => ({ ...prev, [goalId]: false }));
+    }
+  }, []);
+
   const scheduleProductivityRefresh = useCallback(
     (goalId: string, delayMs = 500) => {
       const existing = productivityRefreshTimers.current.get(goalId);
@@ -250,7 +324,32 @@ export default function CommandCenter() {
     () => (selectedGoal ? objectiveIterationsByGoal[selectedGoal.id] || EMPTY_OBJECTIVE_ITERATIONS : EMPTY_OBJECTIVE_ITERATIONS),
     [selectedGoal, objectiveIterationsByGoal]
   );
+  const selectedGoalCollaborators = useMemo(
+    () => (selectedGoal ? collaboratorsByGoal[selectedGoal.id] || [] : []),
+    [selectedGoal, collaboratorsByGoal]
+  );
+  const selectedGoalCoordinator = useMemo(
+    () => (selectedGoal ? coordinatorByGoal[selectedGoal.id] : undefined),
+    [selectedGoal, coordinatorByGoal]
+  );
+  const selectedGoalCosts = useMemo(
+    () => (selectedGoal ? costByGoal[selectedGoal.id] : undefined),
+    [selectedGoal, costByGoal]
+  );
+  const selectedGoalGraph = useMemo(
+    () => (selectedGoal ? graphByGoal[selectedGoal.id] : undefined),
+    [selectedGoal, graphByGoal]
+  );
+  const selectedGoalMemory = useMemo(
+    () => (selectedGoal ? memoryByGoal[selectedGoal.id] || [] : []),
+    [selectedGoal, memoryByGoal]
+  );
+  const selectedGoalMessages = useMemo(
+    () => (selectedGoal ? messagesByGoal[selectedGoal.id] || [] : []),
+    [selectedGoal, messagesByGoal]
+  );
   const productivityLoading = Boolean(selectedGoal?.id && productivityLoadingByGoal[selectedGoal.id]);
+  const governanceLoading = Boolean(selectedGoal?.id && governanceLoadingByGoal[selectedGoal.id]);
 
   const selectedGoalAgentRows = useMemo(() => {
     const cycleCount = selectedGoalIterations.length;
@@ -512,6 +611,56 @@ export default function CommandCenter() {
           });
         },
 
+        onCoordinatorStatus: (data) => {
+          setCoordinatorByGoal((prev) => {
+            const current = prev[goalId] || { status: 'running', coordinator: {}, events: [] };
+            const coordinator = {
+              ...current.coordinator,
+              ...data,
+            };
+            const event: CoordinatorEvent = {
+              id: String(data.eventId || `coord_${Date.now()}`),
+              type: 'status',
+              severity: data.status === 'escalated' ? 'warning' : 'info',
+              summary: String(data.summary || 'Coordinator update'),
+              payload: data,
+              createdAt: String(data.at || new Date().toISOString()),
+            };
+            return {
+              ...prev,
+              [goalId]: {
+                status: String(data.status || current.status),
+                coordinator,
+                events: [event, ...(current.events || [])].slice(0, 40),
+              },
+            };
+          });
+
+          addActivity({
+            id: `act_${Date.now()}_coord`,
+            goalId,
+            goalTitle,
+            type: data.status === 'escalated' ? 'warning' : 'info',
+            milestoneType: 'system',
+            message: `Coordinator: ${String(data.summary || 'update')}`,
+            timestamp: new Date().toISOString(),
+          });
+        },
+
+        onCoordinatorEscalation: (data) => {
+          addActivity({
+            id: `act_${Date.now()}_escalation`,
+            goalId,
+            goalTitle,
+            type: 'warning',
+            milestoneType: 'approval',
+            message: 'Coordinator escalation raised',
+            detail: String(data.reason || data.recommended || 'Manual intervention required'),
+            timestamp: new Date().toISOString(),
+          });
+          void refreshGovernance(goalId);
+        },
+
         onComplete: (data) => {
           updateGoal(goalId, {
             status: 'completed',
@@ -528,10 +677,11 @@ export default function CommandCenter() {
             type: 'success',
             milestoneType: 'deliver',
             message: 'Goal delivered',
-            detail: `${data.totalTokens} tokens | ${data.duration}s`,
+            detail: `${data.totalTokens} tokens | ${formatUsd((Number(data.totalCostCents || 0) || 0) / 100)} | ${data.duration}s`,
             timestamp: new Date().toISOString(),
           });
           void refreshProductivity(goalId);
+          void refreshGovernance(goalId);
           cleanups.current.delete(goalId);
           syncConnectedState();
         },
@@ -558,7 +708,7 @@ export default function CommandCenter() {
       cleanups.current.set(goalId, cleanup);
       syncConnectedState();
     },
-    [updateGoal, addActivity, upsertHumanTask, syncConnectedState, refreshComments, scheduleProductivityRefresh, refreshProductivity]
+    [updateGoal, addActivity, upsertHumanTask, syncConnectedState, refreshComments, scheduleProductivityRefresh, refreshProductivity, refreshGovernance]
   );
 
   useEffect(() => {
@@ -578,10 +728,11 @@ export default function CommandCenter() {
 
     const hydrate = async () => {
       try {
-        const [{ tasks }, humanTaskResponse, secretResponse] = await Promise.all([
+        const [{ tasks }, humanTaskResponse, secretResponse, secretAuditResponse] = await Promise.all([
           listGoals(100),
           listHumanTasks(),
           getSecretStatus(),
+          getSecretAuditEvents(20),
         ]);
         if (cancelled) return;
 
@@ -592,12 +743,14 @@ export default function CommandCenter() {
         const statusMap: Record<string, SecretStatusItem> = {};
         for (const entry of secretResponse.secrets) statusMap[entry.provider] = entry;
         setSecretStatus(statusMap);
+        setSecretAuditEvents(secretAuditResponse.events);
 
         if (mappedGoals[0]) {
           setSelectedGoalId(mappedGoals[0].id);
           refreshComments(mappedGoals[0].id);
           refreshDeliverables(mappedGoals[0].id);
           refreshProductivity(mappedGoals[0].id);
+          refreshGovernance(mappedGoals[0].id);
         }
 
         mappedGoals
@@ -623,15 +776,16 @@ export default function CommandCenter() {
     return () => {
       cancelled = true;
     };
-  }, [setGoals, setHumanTasks, attachStream, addActivity, refreshComments, refreshDeliverables, refreshProductivity]);
+  }, [setGoals, setHumanTasks, attachStream, addActivity, refreshComments, refreshDeliverables, refreshProductivity, refreshGovernance]);
 
   useEffect(() => {
     if (selectedGoal?.id) {
       refreshComments(selectedGoal.id);
       refreshDeliverables(selectedGoal.id, deliverablesFilter);
       refreshProductivity(selectedGoal.id);
+      refreshGovernance(selectedGoal.id);
     }
-  }, [selectedGoal?.id, refreshComments, refreshDeliverables, deliverablesFilter, refreshProductivity]);
+  }, [selectedGoal?.id, refreshComments, refreshDeliverables, deliverablesFilter, refreshProductivity, refreshGovernance]);
 
   useEffect(() => {
     let cancelled = false;
@@ -664,8 +818,9 @@ export default function CommandCenter() {
       refreshComments(goalId);
       refreshDeliverables(goalId, deliverablesFilter);
       refreshProductivity(goalId);
+      refreshGovernance(goalId);
     },
-    [attachStream, refreshComments, refreshDeliverables, deliverablesFilter, refreshProductivity]
+    [attachStream, refreshComments, refreshDeliverables, deliverablesFilter, refreshProductivity, refreshGovernance]
   );
 
   const submitComment = useCallback(async () => {
@@ -698,6 +853,8 @@ export default function CommandCenter() {
     const map: Record<string, SecretStatusItem> = {};
     for (const entry of latest.secrets) map[entry.provider] = entry;
     setSecretStatus(map);
+    const audit = await getSecretAuditEvents(20);
+    setSecretAuditEvents(audit.events);
   }, [secretsByProvider]);
 
   const handleReconcileSandbox = useCallback(async () => {
@@ -723,8 +880,66 @@ export default function CommandCenter() {
     }));
   }, [sandboxState.sandboxId]);
 
+  const handleAddCollaborator = useCallback(async () => {
+    if (!selectedGoal || !collaboratorDraft.trim()) return;
+    const userId = collaboratorDraft.trim().toLowerCase();
+    await addTaskCollaborator(selectedGoal.id, userId, collaboratorRoleDraft);
+    await trackAnalytics([{ name: 'collaborator_added', properties: { goalId: selectedGoal.id, role: collaboratorRoleDraft } }]).catch(() => {});
+    setCollaboratorDraft('');
+    await refreshGovernance(selectedGoal.id);
+  }, [selectedGoal, collaboratorDraft, collaboratorRoleDraft, refreshGovernance]);
+
+  const handleRemoveCollaborator = useCallback(
+    async (userId: string) => {
+      if (!selectedGoal) return;
+      await removeTaskCollaborator(selectedGoal.id, userId);
+      await trackAnalytics([{ name: 'collaborator_removed', properties: { goalId: selectedGoal.id } }]).catch(() => {});
+      await refreshGovernance(selectedGoal.id);
+    },
+    [selectedGoal, refreshGovernance]
+  );
+
+  const handleGenerateGraph = useCallback(async () => {
+    if (!selectedGoal) return;
+    await decomposeTaskGraph(selectedGoal.id, {});
+    await trackAnalytics([{ name: 'task_graph_decomposed', properties: { goalId: selectedGoal.id } }]).catch(() => {});
+    await refreshGovernance(selectedGoal.id);
+  }, [selectedGoal, refreshGovernance]);
+
+  const handleSeedMemory = useCallback(async () => {
+    if (!selectedGoal) return;
+    const agent = selectedGoalAgentRows[0];
+    if (!agent) return;
+    await upsertTaskMemory(selectedGoal.id, {
+      agentId: agent.id,
+      key: 'founder_context',
+      value: {
+        note: 'Founder context synchronized from command center.',
+        at: new Date().toISOString(),
+      },
+      scope: 'task',
+    });
+    await refreshGovernance(selectedGoal.id);
+  }, [selectedGoal, selectedGoalAgentRows, refreshGovernance]);
+
+  const handleSendCoordinatorMessage = useCallback(async () => {
+    if (!selectedGoal || selectedGoalAgentRows.length === 0) return;
+    const sourceAgent = selectedGoalAgentRows[0];
+    await createTaskMessage(selectedGoal.id, {
+      fromAgentId: sourceAgent.id,
+      toAgentId: 'coordinator',
+      type: 'progress_update',
+      payload: {
+        summary: 'Founder requested coordinator sync from UI.',
+        sentAt: new Date().toISOString(),
+      },
+    });
+    await refreshGovernance(selectedGoal.id);
+  }, [selectedGoal, selectedGoalAgentRows, refreshGovernance]);
+
   return (
     <div className="h-screen overflow-hidden p-3 md:p-4">
+      {CLERK_AUTH_ENABLED ? <ClerkTokenBridge /> : null}
       <div className="h-full panel-strong p-3 md:p-4 flex flex-col overflow-hidden">
         <header className="flex flex-col md:flex-row md:items-end md:justify-between gap-3 pb-4 border-b border-[var(--border)]">
           <div>
@@ -986,6 +1201,159 @@ export default function CommandCenter() {
             </div>
 
             <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+              <div className="flex items-center justify-between mb-2">
+                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">
+                  Collaboration Controls
+                </p>
+                <span className="mono-face text-[10px] text-[var(--muted-foreground)]">
+                  {selectedGoalCollaborators.length} collaborators
+                </span>
+              </div>
+              {!selectedGoal ? (
+                <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to manage collaborators.</p>
+              ) : (
+                <>
+                  <div className="flex items-center gap-1.5 mb-1.5">
+                    <input
+                      value={collaboratorDraft}
+                      onChange={(event) => setCollaboratorDraft(event.target.value)}
+                      placeholder="teammate@example.com"
+                      className="flex-1 bg-[var(--background-alt)] border border-[var(--border)] rounded-md px-2 py-1 text-[10px]"
+                    />
+                    <select
+                      value={collaboratorRoleDraft}
+                      onChange={(event) => setCollaboratorRoleDraft(event.target.value === 'editor' ? 'editor' : 'viewer')}
+                      className="bg-[var(--background-alt)] border border-[var(--border)] rounded-md px-1.5 py-1 text-[10px]"
+                    >
+                      <option value="viewer">viewer</option>
+                      <option value="editor">editor</option>
+                    </select>
+                    <button
+                      onClick={handleAddCollaborator}
+                      disabled={!collaboratorDraft.trim()}
+                      className="text-[10px] px-2 py-1 rounded-md border border-[var(--border)] disabled:opacity-40"
+                    >
+                      Add
+                    </button>
+                  </div>
+                  <div className="max-h-[90px] overflow-y-auto space-y-1 pr-1">
+                    {selectedGoalCollaborators.length === 0 ? (
+                      <p className="text-[10px] text-[var(--muted-foreground)]">No collaborators assigned yet.</p>
+                    ) : (
+                      selectedGoalCollaborators.map((collaborator) => (
+                        <div
+                          key={collaborator.id}
+                          className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1"
+                        >
+                          <span className="text-[10px] text-[var(--foreground-soft)] truncate mr-2">{collaborator.userId}</span>
+                          <div className="flex items-center gap-1">
+                            <span className="mono-face text-[9px] uppercase text-[var(--muted-foreground)]">{collaborator.role}</span>
+                            <button
+                              onClick={() => handleRemoveCollaborator(collaborator.userId)}
+                              className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)]"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+              <div className="flex items-center justify-between mb-1">
+                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">
+                  Coordinator + DAG
+                </p>
+                <button
+                  onClick={handleGenerateGraph}
+                  disabled={!selectedGoal}
+                  className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)] disabled:opacity-40"
+                >
+                  Generate Graph
+                </button>
+              </div>
+              {!selectedGoal ? (
+                <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to inspect coordinator state.</p>
+              ) : governanceLoading ? (
+                <p className="text-[10px] text-[var(--muted-foreground)]">Loading coordinator and DAG data...</p>
+              ) : (
+                <>
+                  <p className="text-[10px] text-[var(--foreground-soft)]">
+                    Status: {selectedGoalCoordinator?.status || 'unknown'} · Nodes: {selectedGoalGraph?.nodes.length || 0}
+                  </p>
+                  <p className="text-[10px] text-[var(--foreground)] line-clamp-2 mt-1">
+                    {selectedGoalGraph?.graph?.strategySummary || 'No decomposition graph available yet.'}
+                  </p>
+                  <div className="flex items-center gap-1 mt-1.5">
+                    <button
+                      onClick={handleSeedMemory}
+                      disabled={!selectedGoal || selectedGoalAgentRows.length === 0}
+                      className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)] disabled:opacity-40"
+                    >
+                      Seed Memory
+                    </button>
+                    <button
+                      onClick={handleSendCoordinatorMessage}
+                      disabled={!selectedGoal || selectedGoalAgentRows.length === 0}
+                      className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)] disabled:opacity-40"
+                    >
+                      Ping Coordinator
+                    </button>
+                  </div>
+                  <div className="max-h-[90px] overflow-y-auto space-y-1 pr-1 mt-1.5">
+                    {(selectedGoalCoordinator?.events || []).slice(0, 5).map((event) => (
+                      <div key={event.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                        <div className="flex items-center justify-between">
+                          <p className="mono-face text-[9px] uppercase text-[var(--muted-foreground)]">{event.type}</p>
+                          <p className="mono-face text-[9px] text-[var(--muted-foreground)]">{event.severity}</p>
+                        </div>
+                        <p className="text-[10px] text-[var(--foreground-soft)]">{event.summary}</p>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+              <div className="flex items-center justify-between mb-1">
+                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">
+                  Cost Center
+                </p>
+                <span className="mono-face text-[10px] text-[var(--muted-foreground)]">
+                  {selectedGoalCosts?.events.length || 0} events
+                </span>
+              </div>
+              {!selectedGoal ? (
+                <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to inspect cost telemetry.</p>
+              ) : (
+                <>
+                  <p className="text-[10px] text-[var(--foreground-soft)]">
+                    {selectedGoalCosts?.summary.totalTokens || 0} tokens ·{' '}
+                    {formatUsd(selectedGoalCosts?.summary.totalCostUsd || 0)}
+                  </p>
+                  <div className="max-h-[90px] overflow-y-auto space-y-1 pr-1 mt-1">
+                    {(selectedGoalCosts?.events || []).slice(0, 5).map((event) => (
+                      <div key={event.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                        <div className="flex items-center justify-between">
+                          <p className="mono-face text-[9px] text-[var(--muted-foreground)]">
+                            Step {event.stepNumber || 0} · {event.agentRole || 'unknown'}
+                          </p>
+                          <p className="mono-face text-[9px] text-[var(--muted-foreground)]">{formatUsd((event.costCents || 0) / 100)}</p>
+                        </div>
+                        <p className="text-[10px] text-[var(--foreground-soft)]">{event.action || 'action'}</p>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
               <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-1">Build comments</p>
               <textarea
                 value={commentDraft}
@@ -1047,6 +1415,59 @@ export default function CommandCenter() {
                     </div>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+              <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-1">Memory + message bus</p>
+              {!selectedGoal ? (
+                <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to inspect agent memory and messages.</p>
+              ) : (
+                <>
+                  <p className="text-[10px] text-[var(--foreground-soft)]">
+                    {selectedGoalMemory.length} memory entries · {selectedGoalMessages.length} messages
+                  </p>
+                  <div className="max-h-[90px] overflow-y-auto space-y-1 pr-1 mt-1">
+                    {selectedGoalMemory.slice(0, 3).map((entry) => (
+                      <div key={entry.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                        <p className="mono-face text-[9px] text-[var(--muted-foreground)]">
+                          {toRoleLabel(entry.agentId)} · {entry.key}
+                        </p>
+                        <p className="text-[10px] text-[var(--foreground-soft)] line-clamp-2">{JSON.stringify(entry.value)}</p>
+                      </div>
+                    ))}
+                    {selectedGoalMessages.slice(0, 2).map((message) => (
+                      <div key={message.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                        <p className="mono-face text-[9px] text-[var(--muted-foreground)]">
+                          {message.fromAgentId} → {message.toAgentId}
+                        </p>
+                        <p className="text-[10px] text-[var(--foreground-soft)] line-clamp-2">{JSON.stringify(message.payload)}</p>
+                      </div>
+                    ))}
+                    {selectedGoalMemory.length === 0 && selectedGoalMessages.length === 0 ? (
+                      <p className="text-[10px] text-[var(--muted-foreground)]">No memory/messages recorded yet.</p>
+                    ) : null}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+              <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-1">Secrets audit log</p>
+              <div className="max-h-[90px] overflow-y-auto space-y-1 pr-1">
+                {secretAuditEvents.length === 0 ? (
+                  <p className="text-[10px] text-[var(--muted-foreground)]">No secret audit events yet.</p>
+                ) : (
+                  secretAuditEvents.slice(0, 6).map((event) => (
+                    <div key={event.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                      <div className="flex items-center justify-between">
+                        <p className="mono-face text-[9px] uppercase text-[var(--muted-foreground)]">{event.provider}</p>
+                        <p className="mono-face text-[9px] text-[var(--muted-foreground)]">{event.action}</p>
+                      </div>
+                      <p className="text-[10px] text-[var(--foreground-soft)]">{new Date(event.createdAt).toLocaleString()}</p>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
 

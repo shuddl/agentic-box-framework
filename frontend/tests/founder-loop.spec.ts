@@ -113,6 +113,14 @@ test.beforeEach(async ({ page }) => {
     });
   });
 
+  await page.route('**/api/secrets/audit**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ events: [] }),
+    });
+  });
+
   await page.route('**/api/sandboxes/owner/status', async (route) => {
     await route.fulfill({
       status: 200,
@@ -173,6 +181,145 @@ test.beforeEach(async ({ page }) => {
           },
         ],
       }),
+    });
+  });
+
+  await page.route('**/api/tasks/*/collaborators', async (route) => {
+    if (route.request().method() === 'POST') {
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({ taskId: 'task_demo', userId: 'ally@example.com', role: 'editor', added: true }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ collaborators: [] }),
+    });
+  });
+
+  await page.route('**/api/tasks/*/coordinator', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        status: 'running',
+        coordinator: { status: 'running', summary: 'Coordinator initialized' },
+        events: [],
+      }),
+    });
+  });
+
+  await page.route('**/api/tasks/*/costs', async (route) => {
+    const taskId = route.request().url().split('/')[5];
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        summary: {
+          taskId,
+          status: 'executing',
+          totalTokens: 0,
+          totalCostCents: 0,
+          totalCostUsd: 0,
+          byAgentRole: {},
+        },
+        events: [],
+      }),
+    });
+  });
+
+  await page.route('**/api/tasks/*/graph', async (route, request) => {
+    if (request.method() === 'POST') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          graph: {
+            id: 'grf_demo',
+            taskId: 'task_demo',
+            userId: 'owner',
+            version: 1,
+            objective: {},
+            strategySummary: 'Default decomposition.',
+            status: 'ready',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+          nodes: [],
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ graph: null, nodes: [] }),
+    });
+  });
+
+  await page.route('**/api/tasks/*/graph/decompose', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        graph: {
+          id: 'grf_demo',
+          taskId: 'task_demo',
+          userId: 'owner',
+          version: 1,
+          objective: {},
+          strategySummary: 'Decomposed into nodes.',
+          status: 'ready',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        nodes: [],
+      }),
+    });
+  });
+
+  await page.route('**/api/tasks/*/memory**', async (route, request) => {
+    if (request.method() === 'POST') {
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({ taskId: 'task_demo', agentId: 'agt_task_demo_1', key: 'founder_context', scope: 'task', updatedAt: new Date().toISOString() }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ entries: [] }),
+    });
+  });
+
+  await page.route('**/api/tasks/*/messages**', async (route, request) => {
+    if (request.method() === 'POST') {
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: 'msg_1',
+          taskId: 'task_demo',
+          userId: 'owner',
+          fromAgentId: 'agt_task_demo_1',
+          toAgentId: 'coordinator',
+          type: 'progress_update',
+          payload: {},
+          status: 'queued',
+          createdAt: new Date().toISOString(),
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ messages: [] }),
     });
   });
 

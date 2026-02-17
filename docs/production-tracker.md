@@ -32,7 +32,12 @@ Status legend:
 | Alert path validation | blocked | Staging synthetic alert endpoint validated; production request blocked by Access JWT requirement | Trigger production synthetic alert with authenticated Access JWT + Slack webhook proof | Ops |
 | Release governance | done | Release/rollback owners assigned (`spencer@prettygood.work`) and release notes artifact added | Keep release notes updated per deployment | Product/Ops |
 | Product analytics | in_progress | Analytics event ingestion endpoint + frontend event publishing baseline added | Build funnel dashboards and retention/error cohorts from captured events | Product |
-| Multi-user collaboration model | in_progress | Task collaborator schema + collaborator APIs + role-aware read access baseline added | Expand role enforcement across all write paths and UI collaboration controls | Product/BE |
+| Multi-user collaboration model | in_progress | Task collaborator schema + collaborator APIs + role-aware write access extended to command center plus preview mutation controls | Add invite/accept lifecycle and role-audit test matrix for remaining workspace file mutation paths | Product/BE/FE |
+| Task graph decomposition + DAG scheduling | in_progress | Goal decomposition API + graph persistence + dependency-aware execution waves in orchestrator baseline shipped | Validate DAG behavior against non-mocked staging workloads and harden deadlock recovery policy | BE/QA |
+| Agent memory + message bus | in_progress | Agent memory/message tables + APIs + orchestrator bootstrap/progress writes shipped | Add retention/replay controls and delivery acknowledgement policies | BE/Ops |
+| Coordinator escalation loop | in_progress | Coordinator status + escalation events persisted and streamed via SSE | Tune escalation policy and wire intervention queue SLA handling | BE/Product |
+| Cost center telemetry | in_progress | Per-step cost event capture + summary API + command center cost panel shipped | Calibrate estimated token-cost model against provider billing exports | BE/Product |
+| Secret audit trail | in_progress | Secret upsert/delete audit events + API + command center audit panel shipped | Add compliance export and retention controls | Sec/BE/FE |
 
 ## Minimum Go/No-Go for Pilot Production
 
@@ -48,4 +53,5 @@ Status legend:
 1. Complete production authenticated smoke with valid Cloudflare Access JWT assertion.
 2. Configure `SLACK_ALERT_WEBHOOK` in staging/production and capture synthetic alert delivery evidence.
 3. Replace placeholder production Access vars (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUDIENCE`) with real values.
-4. Wire operational metrics into dashboards with alert thresholds.
+4. Execute `scripts/smoke-prod-authenticated.sh` with `CF_ACCESS_JWT` and store evidence under `docs/release-evidence/<date>/production`.
+5. Wire operational metrics into dashboards with alert thresholds.

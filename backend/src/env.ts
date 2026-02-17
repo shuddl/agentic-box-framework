@@ -9,10 +9,14 @@ export interface AppEnv {
   ENVIRONMENT: string;
   ALLOWED_ORIGINS?: string;
   REQUIRE_CLOUDFLARE_ACCESS?: string;
+  ENABLE_CLERK_AUTH?: string;
   DEV_BYPASS_AUTH?: string;
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUDIENCE?: string;
   ACCESS_ISSUER?: string;
+  CLERK_ISSUER?: string;
+  CLERK_AUDIENCE?: string;
+  CLERK_JWKS_URL?: string;
   OPS_TRIGGER_TOKEN?: string;
   SLACK_ALERT_WEBHOOK?: string;
   RELEASE_OWNER?: string;

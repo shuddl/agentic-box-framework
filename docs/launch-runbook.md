@@ -15,6 +15,7 @@
    - `docs/release-evidence/<date>/production`
 7. Run authenticated production smoke script:
    - `ACCESS_CLIENT_ID=<id> ACCESS_CLIENT_SECRET=<secret> OPS_TRIGGER_TOKEN=<token> ./scripts/smoke-prod-auth.sh`
+   - or JWT path: `CF_ACCESS_JWT=<jwt> OPS_TRIGGER_TOKEN=<token> API_BASE=<worker-url> ./scripts/smoke-prod-authenticated.sh`
 8. Run synthetic alert validation:
    - `POST /api/ops/synthetic-failure` with `x-ops-token` header
    - validate Cloudflare-side failure signal
@@ -40,3 +41,4 @@
   - synthetic alert validation evidence exists
   - release notes populated (`docs/release-notes-template.md`)
   - Cloudflare Access blocks unauthenticated API calls
+  - `task graph / memory / message bus / coordinator / cost` API checks succeed for authenticated task

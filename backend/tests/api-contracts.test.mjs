@@ -7,6 +7,7 @@ const orchestratorSource = readFileSync(new URL('../src/orchestrator/TaskOrchest
 const migration005 = readFileSync(new URL('../migrations/005_interactive_loop.sql', import.meta.url), 'utf8');
 const migration006 = readFileSync(new URL('../migrations/006_launch_hardening.sql', import.meta.url), 'utf8');
 const migration007 = readFileSync(new URL('../migrations/007_agent_force.sql', import.meta.url), 'utf8');
+const migration008 = readFileSync(new URL('../migrations/008_agent_os_runtime.sql', import.meta.url), 'utf8');
 
 test('deliverables and sandbox APIs are wired', () => {
   assert.ok(indexSource.includes('handleListTaskDeliverables('));
@@ -22,6 +23,13 @@ test('task collaboration and interactive loop routes are present', () => {
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/agents$/)'));
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/objective$/)'));
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/collaborators$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/collaborators\\/[^/]+$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/graph$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/graph\\/decompose$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/memory$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/messages$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/coordinator$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/costs$/)'));
   assert.ok(indexSource.includes('/api/human-tasks'));
 });
 
@@ -50,12 +58,24 @@ test('agent force schema exists', () => {
   assert.match(migration007, /CREATE TABLE IF NOT EXISTS task_objective_iterations/);
 });
 
+test('agent os runtime schema exists', () => {
+  assert.match(migration008, /CREATE TABLE IF NOT EXISTS task_graphs/);
+  assert.match(migration008, /CREATE TABLE IF NOT EXISTS task_graph_nodes/);
+  assert.match(migration008, /CREATE TABLE IF NOT EXISTS agent_memory_entries/);
+  assert.match(migration008, /CREATE TABLE IF NOT EXISTS agent_messages/);
+  assert.match(migration008, /CREATE TABLE IF NOT EXISTS coordinator_events/);
+  assert.match(migration008, /CREATE TABLE IF NOT EXISTS task_cost_events/);
+  assert.match(migration008, /CREATE TABLE IF NOT EXISTS secret_audit_events/);
+});
+
 test('orchestrator emits required runtime events', () => {
   assert.match(orchestratorSource, /checkpoint_reached/);
   assert.match(orchestratorSource, /comment_queued/);
   assert.match(orchestratorSource, /replan_applied/);
   assert.match(orchestratorSource, /secrets_missing/);
   assert.match(orchestratorSource, /demo_stage_ready/);
+  assert.match(orchestratorSource, /coordinator_status/);
+  assert.match(orchestratorSource, /coordinator_escalation/);
 });
 
 test('orchestrator supports expanded action palette', () => {
@@ -83,6 +103,14 @@ test('access auth guardrails are enforced in source', () => {
   assert.match(indexSource, /ACCESS_AUDIENCE/);
 });
 
+test('clerk auth guardrails are enforced in source', () => {
+  assert.match(indexSource, /ENABLE_CLERK_AUTH/);
+  assert.match(indexSource, /verifyClerkJwt/);
+  assert.match(indexSource, /CLERK_JWKS_URL/);
+  assert.match(indexSource, /Missing Authorization bearer token/);
+  assert.match(indexSource, /Invalid Clerk bearer token/);
+});
+
 test('CORS and required response headers are configured', () => {
   assert.match(indexSource, /Access-Control-Allow-Origin/);
   assert.match(indexSource, /Access-Control-Allow-Methods/);
@@ -94,5 +122,12 @@ test('secret requirement validation exists for provider list', () => {
   assert.match(indexSource, /Unsupported provider in requirements/);
   assert.match(indexSource, /SECRET_PROVIDERS/);
   assert.match(indexSource, /\/api\/secrets\/status/);
+  assert.match(indexSource, /\/api\/secrets\/audit/);
   assert.match(indexSource, /\/api\/secrets/);
+});
+
+test('task role hierarchy enforcement helpers are present', () => {
+  assert.match(indexSource, /TASK_ROLE_RANK/);
+  assert.match(indexSource, /requireTaskAccessRole/);
+  assert.match(indexSource, /hasTaskRole/);
 });
