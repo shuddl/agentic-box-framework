@@ -36,6 +36,7 @@ export const metadata: Metadata = {
   title: 'AgentBox Landing Studio',
   description: 'Chat-first landing flow with blueprint preview before development.',
 };
+export const runtime = 'edge';
 
 export default function LandingPage() {
   return (

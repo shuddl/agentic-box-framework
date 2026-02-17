@@ -69,6 +69,7 @@ const PRODUCTIVITY_HEALTHY_STATUSES = new Set(['running', 'active', 'ready', 'co
 const EMPTY_TASK_AGENTS: TaskAgent[] = [];
 const EMPTY_OBJECTIVE_ITERATIONS: TaskObjectiveIteration[] = [];
 const CLERK_AUTH_ENABLED = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
+export const runtime = 'edge';
 
 function mapTaskStatusToGoalStatus(status: string): GoalStatus {
   if (status === 'pending') return 'queued';

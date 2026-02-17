@@ -19,6 +19,7 @@ export const metadata: Metadata = {
   title: 'AgentBox',
   description: 'Ship outcomes, not prompts.',
 };
+export const runtime = 'edge';
 
 export default function RootLayout({
   children,
