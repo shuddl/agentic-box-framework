@@ -42,6 +42,8 @@ AgentBox is an autonomous execution layer for founder-operators: you define a go
 - Human approval loop (`/api/human-tasks`, complete via PATCH).
 - Account-level encrypted provider secret profiles (`/api/secrets/*`) with build-start secret gating.
 - Managed Cloudflare sandbox metadata per user/environment with stage-ready events.
+- Objective-driven autonomous iteration loops (multi-cycle execution toward measurable targets).
+- Agent force orchestration with per-task specialist agents, each assigned a sandbox namespace and role goal.
 - Sandbox lifecycle APIs (`/api/sandboxes/:userId/status`, `/api/sandboxes/:userId/reconcile`, `/api/sandboxes/:id/teardown`).
 - Synthetic alert validation endpoint (`/api/ops/synthetic-failure`, internal token-protected).
 - Access-gated internal deployment model (Cloudflare Access JWT verification path).

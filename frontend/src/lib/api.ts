@@ -5,6 +5,24 @@ type GoalType = 'build' | 'grow' | 'operate' | 'custom';
 type CheckpointMode = 'phase' | 'milestone';
 type SecretProvider = 'anthropic' | 'openai' | 'github' | 'stripe' | 'resend';
 
+export interface GoalObjectiveInput {
+  metric: string;
+  targetValue: number;
+  unit?: string;
+  deadlineDays?: number;
+  successCriteria?: string;
+}
+
+export interface AgentSquadInput {
+  enabled: boolean;
+  desiredAgents: number;
+}
+
+export interface AutonomousIterationInput {
+  enabled: boolean;
+  maxCycles: number;
+}
+
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -60,6 +78,9 @@ export interface CreateGoalResponse {
   requirements: {
     providerKeysRequired: string[];
     deployTarget: 'cloudflare_managed';
+    objective?: GoalObjectiveInput;
+    agentSquad?: AgentSquadInput;
+    autonomousIteration?: AutonomousIterationInput;
   };
   message: string;
 }
@@ -69,7 +90,13 @@ export async function createGoal(
   title?: string,
   goalType: GoalType = 'custom',
   checkpointMode: CheckpointMode = 'phase',
-  requirements: { providerKeysRequired: SecretProvider[]; deployTarget?: 'cloudflare_managed' } = {
+  requirements: {
+    providerKeysRequired: SecretProvider[];
+    deployTarget?: 'cloudflare_managed';
+    objective?: GoalObjectiveInput;
+    agentSquad?: AgentSquadInput;
+    autonomousIteration?: AutonomousIterationInput;
+  } = {
     providerKeysRequired: [],
     deployTarget: 'cloudflare_managed',
   }
@@ -105,6 +132,39 @@ export interface GoalListItem {
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
+}
+
+export interface TaskAgent {
+  id: string;
+  taskId: string;
+  userId: string;
+  role: string;
+  assignedGoal: string;
+  status: string;
+  sandboxNamespace: string;
+  latestOutput?: string | null;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskObjectiveIteration {
+  id: string;
+  taskId: string;
+  cycleNumber: number;
+  targetValue?: number;
+  currentValue?: number;
+  reached: boolean;
+  summary?: string;
+  createdAt: string;
+}
+
+export async function listTaskAgents(goalId: string): Promise<{ agents: TaskAgent[] }> {
+  return request<{ agents: TaskAgent[] }>(`/api/tasks/${goalId}/agents`);
+}
+
+export async function listTaskObjectiveIterations(goalId: string): Promise<{ iterations: TaskObjectiveIteration[] }> {
+  return request<{ iterations: TaskObjectiveIteration[] }>(`/api/tasks/${goalId}/objective`);
 }
 
 export async function listGoals(limit = 50): Promise<{ tasks: GoalListItem[] }> {

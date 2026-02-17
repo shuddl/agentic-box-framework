@@ -8,9 +8,30 @@ type Phase = 'define' | 'execute' | 'decide' | 'deliver';
 type CommentIntent = 'note' | 'change_request';
 type DeployTarget = 'cloudflare_managed';
 
+interface GoalObjective {
+  metric: string;
+  targetValue: number;
+  unit?: string;
+  deadlineDays?: number;
+  successCriteria?: string;
+}
+
+interface AgentSquadConfig {
+  enabled: boolean;
+  desiredAgents: number;
+}
+
+interface AutonomousIterationConfig {
+  enabled: boolean;
+  maxCycles: number;
+}
+
 interface TaskRequirements {
   providerKeysRequired: string[];
   deployTarget: DeployTarget;
+  objective?: GoalObjective;
+  agentSquad?: AgentSquadConfig;
+  autonomousIteration?: AutonomousIterationConfig;
 }
 
 interface TaskState {
@@ -35,6 +56,7 @@ interface TaskState {
   startedAt: string | null;
   completedAt: string | null;
   errorMessage: string | null;
+  iterationCycle: number;
 }
 
 interface Step {
@@ -84,6 +106,13 @@ export class TaskOrchestrator extends DurableObject {
   private appEnv: AppEnv;
   private queuedComments: QueuedComment[] = [];
   private cachedSecrets = new Map<string, string | null>();
+  private anthropicCircuitState: 'closed' | 'open' | 'half_open' = 'closed';
+  private anthropicCircuitFailures = 0;
+  private anthropicCircuitWindowStartedAt: number | null = null;
+  private anthropicCircuitOpenedAt: number | null = null;
+  private readonly anthropicCircuitFailureThreshold = 5;
+  private readonly anthropicCircuitWindowMs = 60_000;
+  private readonly anthropicCircuitCooldownMs = 30_000;
 
   constructor(ctx: DurableObjectState, env: AppEnv) {
     super(ctx, env);
@@ -126,7 +155,13 @@ export class TaskOrchestrator extends DurableObject {
       instruction: body.instruction,
       inputs: body.inputs || {},
       checkpointMode: body.checkpointMode || 'phase',
-      requirements: body.requirements || { providerKeysRequired: [], deployTarget: 'cloudflare_managed' },
+      requirements: body.requirements || {
+        providerKeysRequired: [],
+        deployTarget: 'cloudflare_managed',
+        objective: undefined,
+        agentSquad: { enabled: false, desiredAgents: 1 },
+        autonomousIteration: { enabled: false, maxCycles: 1 },
+      },
       canonicalPrd: body.canonicalPrd || body.instruction,
       activePhase: 'define',
       checkpointState: 'idle',
@@ -141,6 +176,7 @@ export class TaskOrchestrator extends DurableObject {
       startedAt: null,
       completedAt: null,
       errorMessage: null,
+      iterationCycle: 0,
     };
 
     this.ctx.waitUntil(this.execute());
@@ -202,76 +238,73 @@ export class TaskOrchestrator extends DurableObject {
 
     try {
       await this.ensureManagedSandbox();
+      await this.ensureAgentSquad();
       await this.ensureRequiredSecrets();
 
-      const plan = await this.plan();
-      this.state.plan = plan;
-      this.state.totalSteps = plan.steps.length;
-      this.state.status = 'executing';
-      this.broadcast('plan', { plan, totalSteps: this.state.totalSteps });
-      await this.persist();
+      const maxCycles = this.resolveMaxCycles();
 
-      await this.checkpoint('define');
-
-      let index = 0;
-      while (this.state.plan && index < this.state.plan.steps.length) {
+      while (this.state.iterationCycle < maxCycles) {
         if (this.aborted) throw new Error('Task cancelled');
 
-        const step = this.state.plan.steps[index];
-        const phase = this.phaseForAction(step.action);
-        this.state.activePhase = phase;
+        this.state.iterationCycle += 1;
+        const cycle = this.state.iterationCycle;
+        this.state.status = 'planning';
+        this.state.activePhase = 'define';
         this.state.checkpointState = 'running';
+        this.state.currentStep = 0;
+        this.state.totalSteps = 0;
 
-        this.state.currentStep = step.stepNumber;
-        this.broadcast('step', {
-          stepNumber: step.stepNumber,
+        this.broadcast('status', {
+          status: 'planning',
+          message: `Planning cycle ${cycle}/${maxCycles}...`,
+          stepNumber: this.state.currentStep,
           totalSteps: this.state.totalSteps,
-          action: step.action,
-          status: 'running',
-          description: step.description,
           activePhase: this.state.activePhase,
           checkpointState: this.state.checkpointState,
         });
 
-        const result = await this.executeStep(step);
-        this.state.executionLog.push({
-          timestamp: new Date().toISOString(),
-          stepNumber: step.stepNumber,
-          action: step.action,
-          status: result.success ? 'completed' : 'failed',
-          message: result.message,
-          tokensUsed: result.tokensUsed,
-        });
-        this.state.tokensUsed += result.tokensUsed;
-
-        this.broadcast('step', {
-          stepNumber: step.stepNumber,
+        const plan = await this.plan(cycle);
+        this.state.plan = plan;
+        this.state.totalSteps = plan.steps.length;
+        this.state.status = 'executing';
+        this.broadcast('plan', {
+          plan,
           totalSteps: this.state.totalSteps,
-          action: step.action,
-          status: result.success ? 'completed' : 'failed',
-          description: step.description,
-          tokensUsed: result.tokensUsed,
-          activePhase: this.state.activePhase,
-          checkpointState: this.state.checkpointState,
+          cycle,
+          maxCycles,
         });
-
-        if (result.artifact) {
-          this.state.artifacts.push(result.artifact);
-          this.broadcast('artifact', result.artifact);
-        }
-        if (!result.success) throw new Error(result.error || 'Step failed');
-
         await this.persist();
 
-        if (this.state.checkpointMode === 'milestone') {
-          await this.checkpoint(phase);
+        await this.runExecutionCycle(cycle);
+
+        if (this.state.checkpointMode === 'phase') {
+          await this.checkpoint('deliver');
         }
 
-        index += 1;
-      }
+        const objectiveStatus = await this.evaluateObjectiveProgress(cycle);
+        if (!objectiveStatus.enabled || objectiveStatus.reached) {
+          break;
+        }
 
-      if (this.state.checkpointMode === 'phase') {
-        await this.checkpoint('deliver');
+        if (cycle >= maxCycles) {
+          throw new Error(`Objective not reached after ${cycle} iteration cycles.`);
+        }
+
+        this.broadcast('status', {
+          status: 'executing',
+          message: `Objective not reached yet (${objectiveStatus.summary}). Starting another cycle.`,
+          stepNumber: this.state.currentStep,
+          totalSteps: this.state.totalSteps,
+          activePhase: this.state.activePhase,
+          checkpointState: this.state.checkpointState,
+        });
+
+        this.state.plan = null;
+        this.state.currentStep = 0;
+        this.state.totalSteps = 0;
+        this.state.activePhase = 'define';
+        this.state.checkpointState = 'running';
+        await this.persist();
       }
 
       this.state.status = 'completed';
@@ -298,6 +331,167 @@ export class TaskOrchestrator extends DurableObject {
         stepNumber: this.state.currentStep,
         totalSteps: this.state.totalSteps,
       });
+    }
+  }
+
+  private async runExecutionCycle(cycle: number): Promise<void> {
+    if (!this.state || !this.state.plan) return;
+
+    await this.checkpoint('define');
+
+    let index = 0;
+    while (this.state.plan && index < this.state.plan.steps.length) {
+      if (this.aborted) throw new Error('Task cancelled');
+
+      const step = this.state.plan.steps[index];
+      const phase = this.phaseForAction(step.action);
+      this.state.activePhase = phase;
+      this.state.checkpointState = 'running';
+      this.state.currentStep = step.stepNumber;
+
+      this.broadcast('step', {
+        stepNumber: step.stepNumber,
+        totalSteps: this.state.totalSteps,
+        action: step.action,
+        status: 'running',
+        description: step.description,
+        activePhase: this.state.activePhase,
+        checkpointState: this.state.checkpointState,
+        cycle,
+      });
+
+      const result = await this.executeStep(step);
+      this.state.executionLog.push({
+        timestamp: new Date().toISOString(),
+        stepNumber: step.stepNumber,
+        action: step.action,
+        status: result.success ? 'completed' : 'failed',
+        message: result.message,
+        tokensUsed: result.tokensUsed,
+      });
+      this.state.tokensUsed += result.tokensUsed;
+
+      this.broadcast('step', {
+        stepNumber: step.stepNumber,
+        totalSteps: this.state.totalSteps,
+        action: step.action,
+        status: result.success ? 'completed' : 'failed',
+        description: step.description,
+        tokensUsed: result.tokensUsed,
+        activePhase: this.state.activePhase,
+        checkpointState: this.state.checkpointState,
+        cycle,
+      });
+
+      if (result.artifact) {
+        this.state.artifacts.push(result.artifact);
+        this.broadcast('artifact', result.artifact);
+      }
+      if (!result.success) throw new Error(result.error || 'Step failed');
+
+      await this.persist();
+      if (this.state.checkpointMode === 'milestone') {
+        await this.checkpoint(phase);
+      }
+
+      index += 1;
+    }
+  }
+
+  private resolveMaxCycles(): number {
+    if (!this.state) return 1;
+    const objective = this.state.requirements.objective;
+    const config = this.state.requirements.autonomousIteration;
+    if (!objective) return 1;
+    if (!config?.enabled) return 1;
+    return Math.min(Math.max(config.maxCycles || 1, 1), 12);
+  }
+
+  private async evaluateObjectiveProgress(
+    cycle: number
+  ): Promise<{ enabled: boolean; reached: boolean; currentValue?: number; summary: string }> {
+    if (!this.state?.requirements.objective) {
+      return { enabled: false, reached: true, summary: 'No objective configured.' };
+    }
+
+    const objective = this.state.requirements.objective;
+    const unit = objective.unit ? ` ${objective.unit}` : '';
+    const prompt = `Evaluate objective progress from current task outputs.
+
+Objective metric: ${objective.metric}
+Target: ${objective.targetValue}${unit}
+Success criteria: ${objective.successCriteria || 'reach or exceed target'}
+Current cycle: ${cycle}
+
+Execution context:
+${this.context()}
+
+Return JSON only:
+{"currentValue":123,"reached":false,"summary":"...","nextFocus":"..."}
+Rules:
+- currentValue must be numeric
+- reached is true only if target is credibly reached
+- summary should be one sentence`;
+
+    try {
+      const result = await this.claude(prompt, 1400);
+      const parsed = this.parseJsonObject(result.text, 'objective progress evaluation') as {
+        currentValue?: number;
+        reached?: boolean;
+        summary?: string;
+        nextFocus?: string;
+      };
+
+      const currentValue = Number(parsed.currentValue);
+      const reachedByValue =
+        Number.isFinite(currentValue) && currentValue >= Number(objective.targetValue || Number.MAX_SAFE_INTEGER);
+      const reached = Boolean(parsed.reached) || reachedByValue;
+      const summary = (parsed.summary || 'Progress evaluated.').slice(0, 500);
+
+      this.state.outputData.objectiveProgress = {
+        cycle,
+        metric: objective.metric,
+        targetValue: objective.targetValue,
+        currentValue: Number.isFinite(currentValue) ? currentValue : null,
+        reached,
+        summary,
+        nextFocus: parsed.nextFocus || null,
+      };
+
+      if (parsed.nextFocus && !reached) {
+        this.state.canonicalPrd = `${this.state.canonicalPrd}\n\n[Cycle ${cycle} focus]\n${parsed.nextFocus}`;
+      }
+
+      await this.logObjectiveIteration({
+        cycle,
+        targetValue: objective.targetValue,
+        currentValue: Number.isFinite(currentValue) ? currentValue : null,
+        reached,
+        summary,
+      });
+
+      this.broadcast('output', {
+        content: `Objective progress cycle ${cycle}: ${summary} (${Number.isFinite(currentValue) ? currentValue : 'n/a'} / ${
+          objective.targetValue
+        }${unit})\n`,
+      });
+      await this.logMetric('objective_cycle_evaluated', 1, {
+        cycle,
+        reached: reached ? 1 : 0,
+        metric: objective.metric,
+      });
+
+      return {
+        enabled: true,
+        reached,
+        currentValue: Number.isFinite(currentValue) ? currentValue : undefined,
+        summary,
+      };
+    } catch (error) {
+      const summary = `Objective evaluation failed: ${error instanceof Error ? error.message : 'Unknown error'}`;
+      await this.logMetric('objective_cycle_eval_failed', 1, { cycle });
+      this.broadcast('output', { content: `${summary}\n` });
+      return { enabled: true, reached: false, summary };
     }
   }
 
@@ -425,7 +619,7 @@ Return JSON only:
 
 Rules:
 - Produce 1-6 concrete future steps.
-- Keep action choices within: search, analyze, generate, write_file, build_frontend, human_task.
+- Keep action choices within: search, deep_research, web_scrape, analyze, generate, backend_implementation, growth_experiment, build_presentation, mobile_release, write_file, build_frontend, human_task.
 - Step numbers must start at ${nextStepNumber} and be sequential.`;
 
     const response = await this.claude(prompt, 2600);
@@ -496,6 +690,79 @@ Rules:
     });
   }
 
+  private async ensureAgentSquad(): Promise<void> {
+    if (!this.state?.requirements.agentSquad?.enabled) return;
+
+    const desiredAgents = Math.min(Math.max(this.state.requirements.agentSquad.desiredAgents || 1, 1), 8);
+    const environment = this.appEnv.ENVIRONMENT || 'production';
+    const rows = await this.appEnv.DB.prepare('SELECT id FROM task_agents WHERE task_id = ?')
+      .bind(this.state.taskId)
+      .all<{ id: string }>()
+      .catch(() => ({ results: [] as Array<{ id: string }> }));
+
+    const existingCount = rows.results.length;
+    if (existingCount >= desiredAgents) return;
+
+    for (let i = existingCount; i < desiredAgents; i += 1) {
+      const role = this.agentRoleForIndex(i);
+      const agentId = `agt_${crypto.randomUUID().slice(0, 12)}`;
+      const namespace = `${environment}_${this.state.userId.replace(/[^a-z0-9_-]/gi, '_').slice(0, 16)}_${agentId.slice(-4)}`;
+      const assignedGoal = this.agentGoalForRole(role);
+      const now = new Date().toISOString();
+
+      await this.appEnv.DB.prepare(
+        `INSERT INTO task_agents (id, task_id, user_id, role, assigned_goal, status, sandbox_namespace, latest_output, metadata_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`
+      )
+        .bind(
+          agentId,
+          this.state.taskId,
+          this.state.userId,
+          role,
+          assignedGoal,
+          'ready',
+          namespace,
+          JSON.stringify({ cycleAssigned: this.state.iterationCycle || 0 }),
+          now,
+          now
+        )
+        .run()
+        .catch(() => null);
+
+      await this.logMetric('agent_squad_member_created', 1, { role });
+      this.broadcast('output', {
+        content: `Agent ${agentId} (${role}) assigned sandbox ${namespace} for goal: ${assignedGoal}\n`,
+      });
+      this.broadcast('demo_stage_ready', {
+        stage: 'agent_sandbox_ready',
+        status: 'ready',
+        sandboxId: agentId,
+        namespace,
+      });
+    }
+  }
+
+  private agentRoleForIndex(index: number): string {
+    const roles = ['research', 'growth', 'backend', 'design', 'operations', 'distribution', 'mobile', 'presentation'];
+    return roles[index % roles.length];
+  }
+
+  private agentGoalForRole(role: string): string {
+    if (!this.state) return 'Execute assigned objective';
+    const objective = this.state.requirements.objective?.metric || 'outcome progress';
+    const roleGoals: Record<string, string> = {
+      research: `Run deep + wide research and evidence synthesis to improve ${objective}.`,
+      growth: `Design, launch, and iterate growth experiments toward ${objective}.`,
+      backend: `Build backend systems/integrations needed to accelerate ${objective}.`,
+      design: `Deliver high-quality UX/UI upgrades to increase conversion and trust for ${objective}.`,
+      operations: `Automate execution loops and remove blockers for ${objective}.`,
+      distribution: `Expand acquisition channels and partnerships contributing to ${objective}.`,
+      mobile: `Prepare mobile shipping path and app-store release workstream for ${objective}.`,
+      presentation: `Build investor/client presentations and narrative assets that improve ${objective}.`,
+    };
+    return roleGoals[role] || `Advance ${objective} with specialized execution.`;
+  }
+
   private async ensureRequiredSecrets(): Promise<void> {
     if (!this.state) return;
     const required = this.state.requirements.providerKeysRequired || [];
@@ -521,21 +788,52 @@ Rules:
     }
   }
 
-  private async plan(): Promise<NonNullable<TaskState['plan']>> {
-    const prompt = `You are a task planning agent. Create an execution plan for this goal.
+  private async plan(cycle: number): Promise<NonNullable<TaskState['plan']>> {
+    const objective = this.state?.requirements.objective;
+    const objectiveContext = objective
+      ? `OBJECTIVE:
+- metric: ${objective.metric}
+- target: ${objective.targetValue}${objective.unit ? ` ${objective.unit}` : ''}
+- success criteria: ${objective.successCriteria || 'reach target'}
+- deadlineDays: ${objective.deadlineDays ?? 'not set'}`
+      : 'OBJECTIVE: not explicitly configured';
+    const autonomousContext = this.state?.requirements.autonomousIteration?.enabled
+      ? `AUTONOMOUS ITERATION ENABLED (cycle ${cycle}/${this.resolveMaxCycles()})`
+      : 'AUTONOMOUS ITERATION DISABLED';
+    const squadContext = this.state?.requirements.agentSquad?.enabled
+      ? `AGENT SQUAD ENABLED (desired agents: ${this.state.requirements.agentSquad.desiredAgents})`
+      : 'AGENT SQUAD DISABLED';
+
+    const prompt = `You are a senior autonomous execution planner. Create an execution plan for this goal.
 
 GOAL TYPE: ${this.state!.goalType}
 GOAL: ${this.state!.instruction}
 CANONICAL PRD: ${this.state!.canonicalPrd}
 INPUTS: ${JSON.stringify(this.state!.inputs)}
+${objectiveContext}
+${autonomousContext}
+${squadContext}
 
-Create a plan with 4-8 concrete steps using these actions:
+Create a plan with 5-12 concrete steps using these actions:
 - search: Search web for information
+- deep_research: Conduct broad and deep research synthesis with competing viewpoints
+- web_scrape: Scrape and normalize content from specific URLs and datasets
 - analyze: Synthesize/analyze gathered data
 - generate: Generate text content
+- backend_implementation: Specify backend architecture/code paths/integration tasks
+- growth_experiment: Design and run measurable growth experiments
+- build_presentation: Build narrative presentation assets for stakeholders
+- mobile_release: Prepare app-store publication plans and release assets
 - write_file: Create output file (spreadsheet or document)
 - build_frontend: Generate a complete frontend application (HTML/CSS/JS) with a live preview
 - human_task: Create a human task when manual input or approval is needed
+
+Rules:
+- Plans must be outcome-driven and tied to measurable objective progress.
+- Include at least one validation step that checks movement toward the objective.
+- Favor high-quality deliverables over speed.
+- If mobile distribution or app stores are relevant, include mobile_release.
+- If evidence quality matters, include deep_research and web_scrape.
 
 Respond ONLY with JSON:
 {"objective":"goal","approach":"strategy","steps":[{"stepNumber":1,"action":"search","description":"what to do","dependencies":[],"estimatedTokens":1500}],"requiredTools":["search","write_file"]}`;
@@ -568,6 +866,72 @@ Respond ONLY with JSON:
         };
       }
 
+      if (step.action === 'deep_research') {
+        const r = await this.claudeWithSearch(
+          `Execute deep and wide research for the objective.
+
+Task objective: ${this.state!.requirements.objective?.metric || 'outcome improvement'}
+Request: ${step.description}
+Context: ${this.context()}
+
+Produce: major findings, conflicting viewpoints, evidence confidence, and recommended next actions.`
+        );
+        const text = this.extractText(r);
+        this.state!.outputData[`step_${step.stepNumber}`] = { action: 'deep_research', findings: text, raw: r };
+        this.broadcast('output', { content: `Deep research:\n${text.slice(0, 900)}...\n\n` });
+        return {
+          success: true,
+          tokensUsed: this.resolveTokens(r, Math.max(step.estimatedTokens, 2200)),
+          message: 'Deep research completed',
+        };
+      }
+
+      if (step.action === 'web_scrape') {
+        const urls = this.extractUrls(step.description);
+        const scraped: Array<{ url: string; status: number; excerpt: string }> = [];
+        for (const url of urls.slice(0, 6)) {
+          try {
+            const res = await fetch(url, { method: 'GET' });
+            const body = await res.text();
+            scraped.push({
+              url,
+              status: res.status,
+              excerpt: this.stripHtml(body).slice(0, 2000),
+            });
+          } catch (error) {
+            scraped.push({
+              url,
+              status: 0,
+              excerpt: `Fetch failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+            });
+          }
+        }
+
+        const synthesis = await this.claude(
+          `Synthesize these scraped sources into an evidence brief.
+
+Task: ${step.description}
+Sources: ${JSON.stringify(scraped)}
+
+Return a concise factual synthesis, risks, and recommended follow-up scraping targets.`,
+          2800
+        );
+
+        this.state!.outputData[`step_${step.stepNumber}`] = {
+          action: 'web_scrape',
+          sources: scraped,
+          synthesis: synthesis.text,
+        };
+        this.broadcast('output', {
+          content: `Scraped ${scraped.length} sources.\n${synthesis.text.slice(0, 700)}...\n\n`,
+        });
+        return {
+          success: true,
+          tokensUsed: this.resolveTokens(synthesis.raw, Math.max(step.estimatedTokens, 1800)),
+          message: `Web scrape completed (${scraped.length} source${scraped.length === 1 ? '' : 's'})`,
+        };
+      }
+
       if (step.action === 'analyze') {
         const r = await this.claude(
           `Analyze this data:\n\nOBJECTIVE: ${this.state!.plan?.objective}\nDATA: ${JSON.stringify(this.state!.outputData)}\nTASK: ${step.description}\n\nProvide comprehensive analysis.`,
@@ -592,6 +956,176 @@ Respond ONLY with JSON:
           success: true,
           tokensUsed: this.resolveTokens(r.raw, step.estimatedTokens),
           message: 'Content generated',
+        };
+      }
+
+      if (step.action === 'backend_implementation') {
+        const r = await this.claude(
+          `Design backend implementation work for this objective.
+
+Task: ${this.state!.canonicalPrd}
+Step request: ${step.description}
+Current context: ${this.context()}
+
+Return:
+1) architecture decisions
+2) endpoint/data-model changes
+3) rollout/validation checklist
+4) risk mitigations`,
+          5000
+        );
+        this.state!.outputData[`step_${step.stepNumber}`] = { action: 'backend_implementation', plan: r.text };
+        this.broadcast('output', { content: `Backend implementation plan:\n${r.text.slice(0, 800)}...\n\n` });
+        return {
+          success: true,
+          tokensUsed: this.resolveTokens(r.raw, Math.max(step.estimatedTokens, 1800)),
+          message: 'Backend implementation plan generated',
+        };
+      }
+
+      if (step.action === 'growth_experiment') {
+        const metric = this.state!.requirements.objective?.metric || 'growth metric';
+        const r = await this.claude(
+          `Design and prioritize growth experiments.
+
+Objective metric: ${metric}
+Target: ${this.state!.requirements.objective?.targetValue ?? 'unspecified'}
+Request: ${step.description}
+Context: ${this.context()}
+
+Return an experiment matrix with hypothesis, channel, expected impact, effort, and decision rule.`,
+          5000
+        );
+        this.state!.outputData[`step_${step.stepNumber}`] = { action: 'growth_experiment', experiments: r.text };
+        this.broadcast('output', { content: `Growth experiments:\n${r.text.slice(0, 800)}...\n\n` });
+        return {
+          success: true,
+          tokensUsed: this.resolveTokens(r.raw, Math.max(step.estimatedTokens, 1700)),
+          message: 'Growth experiments generated',
+        };
+      }
+
+      if (step.action === 'build_presentation') {
+        const slides = await this.claude(
+          `Create a high-quality presentation narrative as JSON.
+
+Task: ${this.state!.canonicalPrd}
+Objective: ${this.state!.requirements.objective?.metric || 'outcome'}
+Context: ${this.context()}
+Specific ask: ${step.description}
+
+Return JSON only:
+{"title":"...","subtitle":"...","slides":[{"title":"...","bullets":["..."],"speakerNotes":"..."}]}
+`,
+          6000
+        );
+
+        const parsed = this.parseJsonObject(slides.text, 'presentation build response') as {
+          title?: string;
+          subtitle?: string;
+          slides?: Array<{ title?: string; bullets?: string[]; speakerNotes?: string }>;
+        };
+        const deckTitle = (parsed.title || 'Executive Presentation').slice(0, 120);
+        const deckSlides = Array.isArray(parsed.slides) ? parsed.slides.slice(0, 18) : [];
+        if (deckSlides.length === 0) {
+          throw new Error('Presentation build did not return slides');
+        }
+
+        const html = this.renderPresentationHtml(deckTitle, parsed.subtitle || '', deckSlides);
+        const previewId = `prev_${crypto.randomUUID().slice(0, 12)}`;
+        const r2Prefix = `previews/${this.state!.userId}/${previewId}`;
+        await this.appEnv.WORKSPACES.put(`${r2Prefix}/index.html`, html, {
+          httpMetadata: { contentType: 'text/html' },
+        });
+
+        const previewUrl = `/preview/${previewId}/`;
+        const now = new Date().toISOString();
+        await this.appEnv.DB.prepare(
+          `INSERT INTO previews (id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'live', ?, 'index.html', ?, ?, '[]', ?, ?, ?)`
+        )
+          .bind(
+            previewId,
+            this.state!.taskId,
+            this.state!.userId,
+            deckTitle,
+            'presentation_html',
+            r2Prefix,
+            previewUrl,
+            JSON.stringify(['index.html']),
+            now,
+            now
+          )
+          .run();
+
+        this.broadcast('preview', { previewId, previewUrl, status: 'live', files: ['index.html'] });
+        this.broadcast('output', { content: `Presentation ready: ${deckTitle}\n` });
+        this.state!.outputData[`step_${step.stepNumber}`] = {
+          action: 'build_presentation',
+          title: deckTitle,
+          slideCount: deckSlides.length,
+          previewUrl,
+        };
+
+        const artifact: Artifact = {
+          id: previewId,
+          filename: 'presentation.html',
+          mimeType: 'text/html',
+          size: new TextEncoder().encode(html).length,
+          r2Key: `${r2Prefix}/index.html`,
+          createdAt: now,
+        };
+        return {
+          success: true,
+          tokensUsed: this.resolveTokens(slides.raw, Math.max(step.estimatedTokens, 2200)),
+          message: `Presentation published at ${previewUrl}`,
+          artifact,
+        };
+      }
+
+      if (step.action === 'mobile_release') {
+        const plan = await this.claude(
+          `Prepare a mobile app store release strategy.
+
+Task: ${this.state!.canonicalPrd}
+Step request: ${step.description}
+Context: ${this.context()}
+
+Return:
+1) App Store + Play Store submission checklist
+2) metadata/assets requirements
+3) technical prerequisites
+4) rollout and post-launch monitoring plan`,
+          5000
+        );
+
+        const artifactId = `art_${crypto.randomUUID().slice(0, 12)}`;
+        const filename = `mobile-release-plan-${Date.now()}.md`;
+        const r2Key = `workspaces/${this.state!.userId}/${this.state!.taskId}/${artifactId}/${filename}`;
+        await this.appEnv.WORKSPACES.put(r2Key, plan.text, { httpMetadata: { contentType: 'text/markdown' } });
+
+        const reviewTask = await this.createHumanTask(
+          'Review app-store legal/compliance requirements and provide account credentials for submission.'
+        );
+        this.broadcast('human_task', reviewTask);
+
+        this.state!.outputData[`step_${step.stepNumber}`] = {
+          action: 'mobile_release',
+          plan: plan.text,
+          requiresHumanApproval: true,
+        };
+        return {
+          success: true,
+          tokensUsed: this.resolveTokens(plan.raw, Math.max(step.estimatedTokens, 1800)),
+          message: 'Mobile release plan generated and review task created',
+          artifact: {
+            id: artifactId,
+            filename,
+            mimeType: 'text/markdown',
+            size: new TextEncoder().encode(plan.text).length,
+            r2Key,
+            createdAt: new Date().toISOString(),
+          },
         };
       }
 
@@ -802,17 +1336,19 @@ Respond ONLY with JSON in this exact format:
   }
 
   private async callAnthropic(payload: Record<string, unknown>): Promise<ClaudeResponse> {
+    await this.ensureAnthropicCircuitReady();
+
+    const userSecret = await this.getProviderSecret('anthropic');
+    const apiKey = userSecret || this.appEnv.ANTHROPIC_API_KEY;
+    if (!apiKey) {
+      throw new Error('Anthropic API key not configured. Set account secret or worker secret.');
+    }
+
     const attempts = 3;
     let lastError: Error | null = null;
 
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       try {
-        const userSecret = await this.getProviderSecret('anthropic');
-        const apiKey = userSecret || this.appEnv.ANTHROPIC_API_KEY;
-        if (!apiKey) {
-          throw new Error('Anthropic API key not configured. Set account secret or worker secret.');
-        }
-
         const r = await fetch('https://api.anthropic.com/v1/messages', {
           method: 'POST',
           headers: {
@@ -833,7 +1369,9 @@ Respond ONLY with JSON in this exact format:
           throw new Error(`Claude API error (${r.status}): ${message}`);
         }
 
-        return (await r.json()) as ClaudeResponse;
+        const data = (await r.json()) as ClaudeResponse;
+        await this.recordAnthropicCircuitSuccess();
+        return data;
       } catch (error) {
         lastError = error instanceof Error ? error : new Error('Unknown Anthropic error');
         if (attempt < attempts) {
@@ -843,7 +1381,97 @@ Respond ONLY with JSON in this exact format:
       }
     }
 
-    throw lastError || new Error('Anthropic request failed');
+    const finalError = lastError || new Error('Anthropic request failed');
+    await this.recordAnthropicCircuitFailure(finalError.message);
+    throw finalError;
+  }
+
+  private async ensureAnthropicCircuitReady(): Promise<void> {
+    if (this.anthropicCircuitState !== 'open') return;
+
+    const now = Date.now();
+    const openedAt = this.anthropicCircuitOpenedAt || now;
+    const elapsed = now - openedAt;
+    if (elapsed >= this.anthropicCircuitCooldownMs) {
+      this.anthropicCircuitState = 'half_open';
+      await this.logMetric('anthropic_circuit_half_open', 1, { elapsedMs: elapsed });
+      this.broadcast('output', {
+        content: 'Anthropic circuit breaker moved to half-open. Probing provider recovery.\n',
+      });
+      return;
+    }
+
+    const remainingMs = this.anthropicCircuitCooldownMs - elapsed;
+    await this.logMetric('anthropic_circuit_rejected', 1, { remainingMs });
+    throw new Error(`Anthropic circuit breaker is open. Retry after ${Math.ceil(remainingMs / 1000)}s.`);
+  }
+
+  private async recordAnthropicCircuitSuccess(): Promise<void> {
+    const previousState = this.anthropicCircuitState;
+    this.anthropicCircuitState = 'closed';
+    this.anthropicCircuitFailures = 0;
+    this.anthropicCircuitWindowStartedAt = null;
+    this.anthropicCircuitOpenedAt = null;
+
+    if (previousState !== 'closed') {
+      await this.logMetric('anthropic_circuit_closed', 1, { previousState });
+      this.broadcast('output', {
+        content: 'Anthropic circuit breaker closed after successful provider response.\n',
+      });
+    }
+  }
+
+  private async recordAnthropicCircuitFailure(reason: string): Promise<void> {
+    const now = Date.now();
+
+    if (this.anthropicCircuitState === 'half_open') {
+      await this.openAnthropicCircuit(now, reason, 'half_open_failure');
+      return;
+    }
+    if (this.anthropicCircuitState === 'open') {
+      return;
+    }
+
+    if (
+      this.anthropicCircuitWindowStartedAt === null ||
+      now - this.anthropicCircuitWindowStartedAt > this.anthropicCircuitWindowMs
+    ) {
+      this.anthropicCircuitWindowStartedAt = now;
+      this.anthropicCircuitFailures = 1;
+    } else {
+      this.anthropicCircuitFailures += 1;
+    }
+
+    await this.logMetric('anthropic_request_failure', 1, {
+      windowFailures: this.anthropicCircuitFailures,
+      reason: reason.slice(0, 200),
+    });
+
+    if (this.anthropicCircuitFailures >= this.anthropicCircuitFailureThreshold) {
+      await this.openAnthropicCircuit(now, reason, 'failure_threshold');
+    }
+  }
+
+  private async openAnthropicCircuit(
+    now: number,
+    reason: string,
+    trigger: 'failure_threshold' | 'half_open_failure'
+  ): Promise<void> {
+    this.anthropicCircuitState = 'open';
+    this.anthropicCircuitOpenedAt = now;
+    this.anthropicCircuitWindowStartedAt = now;
+    this.anthropicCircuitFailures = this.anthropicCircuitFailureThreshold;
+
+    await this.logMetric('anthropic_circuit_open', 1, {
+      trigger,
+      reason: reason.slice(0, 200),
+    });
+
+    this.broadcast('output', {
+      content: `Anthropic circuit breaker opened (${trigger}); pausing requests for ${Math.round(
+        this.anthropicCircuitCooldownMs / 1000
+      )}s.\n`,
+    });
   }
 
   private async getProviderSecret(provider: string): Promise<string | null> {
@@ -920,6 +1548,82 @@ Respond ONLY with JSON in this exact format:
     return total > 0 ? total : fallback || 0;
   }
 
+  private extractUrls(text: string): string[] {
+    const matches = text.match(/https?:\/\/[^\s)]+/gi) || [];
+    const deduped = new Set<string>();
+    for (const match of matches) deduped.add(match.replace(/[.,;]+$/, ''));
+    return [...deduped];
+  }
+
+  private stripHtml(raw: string): string {
+    return raw
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  private renderPresentationHtml(
+    title: string,
+    subtitle: string,
+    slides: Array<{ title?: string; bullets?: string[]; speakerNotes?: string }>
+  ): string {
+    const escapeHtml = (input: string) =>
+      input
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    const slideMarkup = slides
+      .map((slide, index) => {
+        const bullets = (slide.bullets || []).map((b) => `<li>${escapeHtml(String(b))}</li>`).join('');
+        const notes = slide.speakerNotes ? `<p class="notes">${escapeHtml(slide.speakerNotes)}</p>` : '';
+        return `<section class="slide">
+  <div class="slide-index">${index + 1}</div>
+  <h2>${escapeHtml(slide.title || `Slide ${index + 1}`)}</h2>
+  <ul>${bullets}</ul>
+  ${notes}
+</section>`;
+      })
+      .join('\n');
+
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(title)}</title>
+  <style>
+    :root { --bg:#0f172a; --panel:#111827; --ink:#f8fafc; --muted:#94a3b8; --accent:#22d3ee; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: 'Avenir Next', 'Segoe UI', sans-serif; background: radial-gradient(circle at top, #1e293b 0, #020617 60%); color:var(--ink); }
+    header { padding: 48px 40px 18px; border-bottom: 1px solid #1f2937; }
+    h1 { margin:0; font-size: 42px; letter-spacing: -0.02em; }
+    header p { margin: 8px 0 0; color: var(--muted); font-size: 18px; }
+    main { padding: 24px 40px 60px; display: grid; gap: 20px; }
+    .slide { background: linear-gradient(160deg, #0b1220, #111827); border: 1px solid #1f2937; border-radius: 20px; padding: 28px; position: relative; min-height: 260px; }
+    .slide-index { position: absolute; top: 18px; right: 18px; color: var(--accent); font-size: 12px; text-transform: uppercase; letter-spacing: .12em; }
+    h2 { margin: 0 0 16px; font-size: 28px; }
+    ul { margin: 0; padding-left: 20px; display: grid; gap: 10px; }
+    li { line-height: 1.45; color: #e2e8f0; font-size: 18px; }
+    .notes { margin-top: 20px; color: var(--muted); font-size: 13px; border-top: 1px solid #1f2937; padding-top: 10px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>${escapeHtml(title)}</h1>
+    <p>${escapeHtml(subtitle)}</p>
+  </header>
+  <main>
+    ${slideMarkup}
+  </main>
+</body>
+</html>`;
+  }
+
   private parseJsonObject(text: string, source: string): Record<string, unknown> {
     const normalized = text.trim();
     const candidates: string[] = [];
@@ -960,7 +1664,7 @@ Respond ONLY with JSON in this exact format:
 
   private phaseForAction(action: string): Phase {
     if (action === 'human_task') return 'decide';
-    if (action === 'build_frontend' || action === 'write_file') return 'deliver';
+    if (['build_frontend', 'write_file', 'build_presentation', 'mobile_release'].includes(action)) return 'deliver';
     return 'execute';
   }
 
@@ -980,6 +1684,32 @@ Respond ONLY with JSON in this exact format:
     await this.appEnv.DB.prepare('UPDATE tasks SET pending_comment_count = ?, updated_at = ? WHERE id = ?')
       .bind(pending, new Date().toISOString(), this.state.taskId)
       .run();
+  }
+
+  private async logObjectiveIteration(input: {
+    cycle: number;
+    targetValue: number;
+    currentValue: number | null;
+    reached: boolean;
+    summary: string;
+  }): Promise<void> {
+    if (!this.state) return;
+    await this.appEnv.DB.prepare(
+      `INSERT INTO task_objective_iterations (id, task_id, cycle_number, target_value, current_value, reached, summary, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        `toi_${crypto.randomUUID().slice(0, 12)}`,
+        this.state.taskId,
+        input.cycle,
+        input.targetValue,
+        input.currentValue,
+        input.reached ? 1 : 0,
+        input.summary.slice(0, 1200),
+        new Date().toISOString()
+      )
+      .run()
+      .catch(() => null);
   }
 
   private stream(request: Request): Response {

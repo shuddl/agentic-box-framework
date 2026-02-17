@@ -129,6 +129,53 @@ test.beforeEach(async ({ page }) => {
     });
   });
 
+  await page.route('**/api/tasks/*/agents', async (route) => {
+    const taskId = route.request().url().split('/')[5];
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        agents: [
+          {
+            id: `agt_${taskId}_1`,
+            taskId,
+            userId: 'owner',
+            role: 'research',
+            assignedGoal: 'Run deep + wide research for launch conversion improvements.',
+            status: 'ready',
+            sandboxNamespace: `production_owner_${taskId}_r`,
+            latestOutput: 'Research baseline established and opportunities prioritized.',
+            metadata: { cycleAssigned: 1, actionsCompleted: 2 },
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.route('**/api/tasks/*/objective', async (route) => {
+    const taskId = route.request().url().split('/')[5];
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        iterations: [
+          {
+            id: `iter_${taskId}_1`,
+            taskId,
+            cycleNumber: 1,
+            targetValue: 2000,
+            currentValue: 350,
+            reached: false,
+            summary: 'Initial baseline cycle completed.',
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      }),
+    });
+  });
+
   await page.route('**/api/tasks', async (route, request) => {
     if (request.method() !== 'POST') {
       await route.fallback();
@@ -155,15 +202,29 @@ test('founder loop: define -> execute -> decide -> deliver', async ({ page }) =>
   await goalInput.fill(
     'Build a launch page and deliver a live preview for investor outreach.'
   );
-  const launchButton = page.getByRole('button', { name: 'Launch Goal' });
+  const previewButton = page.getByRole('button', { name: 'Show Build Blueprint' });
+  await expect(previewButton).toBeEnabled();
+  await previewButton.click();
+
+  const launchButton = page.getByRole('button', { name: 'Begin Development' });
   await expect(launchButton).toBeEnabled();
   await launchButton.click();
 
   await expect(page.getByText('Live preview available')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Approval needed' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open Preview' })).toBeVisible();
+  await expect(page.getByText('Agent Force Productivity')).toBeVisible();
+  await expect(page.getByText('Objective Progress')).toBeVisible();
 
   await page.getByRole('button', { name: 'Complete Approval' }).click({ force: true });
 
   await expect(page.getByText('Goal delivered')).toBeVisible();
+});
+
+test('shows empty-state guidance before first goal is launched', async ({ page }) => {
+  await page.goto('/');
+
+  await expect(page.getByText('Nothing shipping yet')).toBeVisible();
+  await expect(page.getByText('Chat your first goal, preview the blueprint, then begin development.')).toBeVisible();
+  await expect(page.getByText('No blockers')).toBeVisible();
 });

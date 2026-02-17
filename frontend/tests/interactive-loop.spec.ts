@@ -31,7 +31,7 @@ test.beforeEach(async ({ page }) => {
         );
         setTimeout(
           () => this.emit('replan_applied', { checkpointId: 'cp_1', phase: 'execute', appliedChangeCount: 1, summary: 'Applied founder delta', newTotalSteps: 5 }),
-          180
+          520
         );
         setTimeout(
           () =>
@@ -100,10 +100,36 @@ test.beforeEach(async ({ page }) => {
   });
 
   await page.route('**/api/human-tasks**', async (route) => {
+    if (route.request().method() === 'PATCH') {
+      const taskId = route.request().url().split('/').pop() || 'unknown';
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ id: taskId, status: 'completed' }),
+      });
+      return;
+    }
+
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ humanTasks: [] }),
+      body: JSON.stringify({
+        humanTasks: [
+          {
+            id: 'htask_live',
+            goalId: 'task_live',
+            goalTitle: 'Launch product page',
+            task: 'Approve launch checklist',
+            reason: 'Manual release confirmation needed',
+            context: '',
+            afterCompletion: 'Rollout can continue',
+            priority: 'high',
+            timeSensitive: true,
+            status: 'pending',
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      }),
     });
   });
 
@@ -114,6 +140,15 @@ test.beforeEach(async ({ page }) => {
       body: JSON.stringify({
         secrets: [{ provider: 'anthropic', configured: true, updatedAt: new Date().toISOString(), version: 1 }],
       }),
+    });
+  });
+
+  await page.route('**/api/secrets', async (route, request) => {
+    const payload = request.postDataJSON() as { provider: string; value: string };
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ provider: payload.provider, updatedAt: new Date().toISOString(), version: 2 }),
     });
   });
 
@@ -197,6 +232,74 @@ test.beforeEach(async ({ page }) => {
     });
   });
 
+  await page.route('**/api/tasks/task_live/agents', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        agents: [
+          {
+            id: 'agt_live_1',
+            taskId: 'task_live',
+            userId: 'owner',
+            role: 'growth',
+            assignedGoal: 'Run and iterate experiments to increase qualified signups.',
+            status: 'ready',
+            sandboxNamespace: 'production_owner_grow',
+            latestOutput: 'First experiment plan drafted and instrumentation enabled.',
+            metadata: { cycleAssigned: 1, actionsCompleted: 3 },
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+          {
+            id: 'agt_live_2',
+            taskId: 'task_live',
+            userId: 'owner',
+            role: 'backend',
+            assignedGoal: 'Build backend event ingestion and lifecycle automation.',
+            status: 'ready',
+            sandboxNamespace: 'production_owner_back',
+            latestOutput: null,
+            metadata: { cycleAssigned: 1, actionsCompleted: 1 },
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.route('**/api/tasks/task_live/objective', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        iterations: [
+          {
+            id: 'iter_live_2',
+            taskId: 'task_live',
+            cycleNumber: 2,
+            targetValue: 2000,
+            currentValue: 980,
+            reached: false,
+            summary: 'Cycle 2 improved activation from baseline.',
+            createdAt: new Date().toISOString(),
+          },
+          {
+            id: 'iter_live_1',
+            taskId: 'task_live',
+            cycleNumber: 1,
+            targetValue: 2000,
+            currentValue: 620,
+            reached: false,
+            summary: 'Cycle 1 baseline.',
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      }),
+    });
+  });
+
   await page.route('**/api/sandboxes/owner/status', async (route) => {
     await route.fulfill({
       status: 200,
@@ -260,8 +363,27 @@ test('interactive loop supports comment queue, replan, missing-secrets state, de
   await expect(page.getByText(/Deliverables history/i)).toBeVisible();
   await expect(page.getByText('Launch preview')).toBeVisible();
   await expect(page.getByText('handoff.md')).toBeVisible();
+  await expect(page.getByText('Agent Force Productivity')).toBeVisible();
+  await expect(page.getByText('Objective Progress')).toBeVisible();
+  await expect(page.getByText('Latest cycle #2')).toBeVisible();
+  await expect(page.getByText('Growth')).toBeVisible();
 
   await page.getByRole('button', { name: 'Reconcile' }).click();
   await page.getByRole('button', { name: 'Teardown' }).click();
   await expect(page.getByText(/teardown_requested/i)).toBeVisible();
+});
+
+test('checkpoint state transitions from awaiting input to resumed', async ({ page }) => {
+  await page.goto('/');
+
+  await expect(page.getByText('Awaiting Founder Input')).toBeVisible();
+  await expect(page.getByText('Resumed', { exact: true })).toBeVisible();
+});
+
+test('renders pending approval details for decision workflow', async ({ page }) => {
+  await page.goto('/');
+
+  await expect(page.getByRole('heading', { name: 'Approval needed' })).toBeVisible();
+  await expect(page.getByText('Manual release confirmation needed')).toBeVisible();
+  await expect(page.getByText('Rollout can continue')).toBeVisible();
 });

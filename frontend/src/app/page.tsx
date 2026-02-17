@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useStore } from '@/store';
 import {
   API_BASE,
@@ -12,6 +13,8 @@ import {
   listGoalComments,
   listGoals,
   listHumanTasks,
+  listTaskAgents,
+  listTaskObjectiveIterations,
   replanGoal,
   reconcileSandbox,
   streamGoal,
@@ -19,6 +22,8 @@ import {
   trackAnalytics,
   upsertSecret,
   type SecretStatusItem,
+  type TaskAgent,
+  type TaskObjectiveIteration,
 } from '@/lib/api';
 import type {
   BuildComment,
@@ -37,6 +42,9 @@ import { HumanTaskCard } from '@/components/HumanTaskCard';
 
 const ACTIVE_STATUSES = new Set(['planning', 'building', 'deploying', 'growing', 'operating']);
 const PROVIDERS: SecretProfileStatus['provider'][] = ['anthropic', 'openai', 'github', 'stripe', 'resend'];
+const PRODUCTIVITY_HEALTHY_STATUSES = new Set(['running', 'active', 'ready', 'completed']);
+const EMPTY_TASK_AGENTS: TaskAgent[] = [];
+const EMPTY_OBJECTIVE_ITERATIONS: TaskObjectiveIteration[] = [];
 
 function mapTaskStatusToGoalStatus(status: string): GoalStatus {
   if (status === 'pending') return 'queued';
@@ -90,6 +98,48 @@ function checkpointLabel(state?: Goal['checkpointState']): string {
   return 'Running';
 }
 
+function toFiniteNumber(value: unknown): number | null {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function toRoleLabel(role: string): string {
+  return role
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .trim();
+}
+
+function formatMetricValue(value?: number): string {
+  if (!Number.isFinite(value)) return 'n/a';
+  return new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(Number(value));
+}
+
+function objectiveProgressPercent(current?: number, target?: number): number {
+  if (!Number.isFinite(current) || !Number.isFinite(target) || Number(target) <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round((Number(current) / Number(target)) * 100)));
+}
+
+function resolveAgentProductivityScore(agent: TaskAgent, objectiveCycles: number): number {
+  const metadata = agent.metadata || {};
+  const explicitScore =
+    toFiniteNumber(metadata.productivityScore) ?? toFiniteNumber(metadata.throughputScore) ?? toFiniteNumber(metadata.score);
+  if (explicitScore !== null) {
+    return Math.max(0, Math.min(100, Math.round(explicitScore)));
+  }
+
+  const normalizedStatus = String(agent.status || '').toLowerCase();
+  const statusBase = PRODUCTIVITY_HEALTHY_STATUSES.has(normalizedStatus)
+    ? 62
+    : normalizedStatus === 'failed' || normalizedStatus === 'blocked'
+      ? 28
+      : 45;
+  const outputBoost = agent.latestOutput ? Math.min(22, Math.round(agent.latestOutput.length / 36)) : 0;
+  const cycleBoost = Math.min(16, Math.max(0, objectiveCycles) * 4);
+  const assignmentBoost = Math.min(10, Math.max(0, toFiniteNumber(metadata.cycleAssigned) || 0) * 2);
+  return Math.max(0, Math.min(100, statusBase + outputBoost + cycleBoost + assignmentBoost));
+}
+
 export default function CommandCenter() {
   const [isHydrating, setIsHydrating] = useState(true);
   const [selectedGoalId, setSelectedGoalId] = useState<string>('');
@@ -102,6 +152,9 @@ export default function CommandCenter() {
   const [deliverablesFilter, setDeliverablesFilter] = useState<'all' | 'preview' | 'artifact'>('all');
   const [deliverablesLoading, setDeliverablesLoading] = useState(false);
   const [sandboxState, setSandboxState] = useState<SandboxLifecycleState>({ orphanPreviewCount: 0 });
+  const [agentsByGoal, setAgentsByGoal] = useState<Record<string, TaskAgent[]>>({});
+  const [objectiveIterationsByGoal, setObjectiveIterationsByGoal] = useState<Record<string, TaskObjectiveIteration[]>>({});
+  const [productivityLoadingByGoal, setProductivityLoadingByGoal] = useState<Record<string, boolean>>({});
 
   const goals = useStore((s) => s.goals);
   const humanTasks = useStore((s) => s.humanTasks);
@@ -114,6 +167,7 @@ export default function CommandCenter() {
 
   const pendingTasks = humanTasks.filter((t) => t.status === 'pending');
   const cleanups = useRef<Map<string, () => void>>(new Map());
+  const productivityRefreshTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   const selectedGoal = useMemo(
     () => goals.find((goal) => goal.id === selectedGoalId) || goals[0],
@@ -156,6 +210,82 @@ export default function CommandCenter() {
       }
     },
     [deliverablesFilter]
+  );
+
+  const refreshProductivity = useCallback(async (goalId: string) => {
+    setProductivityLoadingByGoal((prev) => ({ ...prev, [goalId]: true }));
+    try {
+      const [agentResponse, objectiveResponse] = await Promise.all([
+        listTaskAgents(goalId),
+        listTaskObjectiveIterations(goalId),
+      ]);
+      setAgentsByGoal((prev) => ({ ...prev, [goalId]: agentResponse.agents }));
+      setObjectiveIterationsByGoal((prev) => ({ ...prev, [goalId]: objectiveResponse.iterations }));
+    } catch {
+      // best effort refresh
+    } finally {
+      setProductivityLoadingByGoal((prev) => ({ ...prev, [goalId]: false }));
+    }
+  }, []);
+
+  const scheduleProductivityRefresh = useCallback(
+    (goalId: string, delayMs = 500) => {
+      const existing = productivityRefreshTimers.current.get(goalId);
+      if (existing) clearTimeout(existing);
+
+      const timer = setTimeout(() => {
+        productivityRefreshTimers.current.delete(goalId);
+        void refreshProductivity(goalId);
+      }, delayMs);
+      productivityRefreshTimers.current.set(goalId, timer);
+    },
+    [refreshProductivity]
+  );
+
+  const selectedGoalAgents = useMemo(
+    () => (selectedGoal ? agentsByGoal[selectedGoal.id] || EMPTY_TASK_AGENTS : EMPTY_TASK_AGENTS),
+    [selectedGoal, agentsByGoal]
+  );
+  const selectedGoalIterations = useMemo(
+    () => (selectedGoal ? objectiveIterationsByGoal[selectedGoal.id] || EMPTY_OBJECTIVE_ITERATIONS : EMPTY_OBJECTIVE_ITERATIONS),
+    [selectedGoal, objectiveIterationsByGoal]
+  );
+  const productivityLoading = Boolean(selectedGoal?.id && productivityLoadingByGoal[selectedGoal.id]);
+
+  const selectedGoalAgentRows = useMemo(() => {
+    const cycleCount = selectedGoalIterations.length;
+    return selectedGoalAgents.map((agent) => {
+      const metadata = agent.metadata || {};
+      const completedActions =
+        toFiniteNumber(metadata.stepsCompleted) ??
+        toFiniteNumber(metadata.actionsCompleted) ??
+        toFiniteNumber(metadata.executions) ??
+        0;
+
+      return {
+        ...agent,
+        productivityScore: resolveAgentProductivityScore(agent, cycleCount),
+        completedActions: Math.max(0, Math.round(completedActions)),
+      };
+    });
+  }, [selectedGoalAgents, selectedGoalIterations.length]);
+
+  const averageAgentProductivity = useMemo(() => {
+    if (selectedGoalAgentRows.length === 0) return 0;
+    const total = selectedGoalAgentRows.reduce((sum, agent) => sum + agent.productivityScore, 0);
+    return Math.round(total / selectedGoalAgentRows.length);
+  }, [selectedGoalAgentRows]);
+
+  const productiveAgentCount = useMemo(
+    () =>
+      selectedGoalAgentRows.filter((agent) => PRODUCTIVITY_HEALTHY_STATUSES.has(String(agent.status || '').toLowerCase())).length,
+    [selectedGoalAgentRows]
+  );
+
+  const latestObjectiveIteration = selectedGoalIterations[0];
+  const latestObjectivePercent = objectiveProgressPercent(
+    latestObjectiveIteration?.currentValue,
+    latestObjectiveIteration?.targetValue
   );
 
   const attachStream = useCallback(
@@ -207,6 +337,7 @@ export default function CommandCenter() {
             detail: steps.map((s, i) => `${i + 1}. ${s.description}`).join(' | '),
             timestamp: new Date().toISOString(),
           });
+          scheduleProductivityRefresh(goalId, 300);
         },
 
         onStep: (data) => {
@@ -234,6 +365,7 @@ export default function CommandCenter() {
             detail: `${data.action} - ${data.status}`,
             timestamp: new Date().toISOString(),
           });
+          scheduleProductivityRefresh(goalId, 750);
         },
 
         onArtifact: (data) => {
@@ -399,6 +531,7 @@ export default function CommandCenter() {
             detail: `${data.totalTokens} tokens | ${data.duration}s`,
             timestamp: new Date().toISOString(),
           });
+          void refreshProductivity(goalId);
           cleanups.current.delete(goalId);
           syncConnectedState();
         },
@@ -425,14 +558,17 @@ export default function CommandCenter() {
       cleanups.current.set(goalId, cleanup);
       syncConnectedState();
     },
-    [updateGoal, addActivity, upsertHumanTask, syncConnectedState, refreshComments]
+    [updateGoal, addActivity, upsertHumanTask, syncConnectedState, refreshComments, scheduleProductivityRefresh, refreshProductivity]
   );
 
   useEffect(() => {
     const map = cleanups.current;
+    const timers = productivityRefreshTimers.current;
     return () => {
       map.forEach((cleanup) => cleanup());
       map.clear();
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
       setConnected(false);
     };
   }, [setConnected]);
@@ -461,6 +597,7 @@ export default function CommandCenter() {
           setSelectedGoalId(mappedGoals[0].id);
           refreshComments(mappedGoals[0].id);
           refreshDeliverables(mappedGoals[0].id);
+          refreshProductivity(mappedGoals[0].id);
         }
 
         mappedGoals
@@ -486,14 +623,15 @@ export default function CommandCenter() {
     return () => {
       cancelled = true;
     };
-  }, [setGoals, setHumanTasks, attachStream, addActivity, refreshComments, refreshDeliverables]);
+  }, [setGoals, setHumanTasks, attachStream, addActivity, refreshComments, refreshDeliverables, refreshProductivity]);
 
   useEffect(() => {
     if (selectedGoal?.id) {
       refreshComments(selectedGoal.id);
       refreshDeliverables(selectedGoal.id, deliverablesFilter);
+      refreshProductivity(selectedGoal.id);
     }
-  }, [selectedGoal?.id, refreshComments, refreshDeliverables, deliverablesFilter]);
+  }, [selectedGoal?.id, refreshComments, refreshDeliverables, deliverablesFilter, refreshProductivity]);
 
   useEffect(() => {
     let cancelled = false;
@@ -524,8 +662,10 @@ export default function CommandCenter() {
       setSelectedGoalId(goalId);
       attachStream(goalId);
       refreshComments(goalId);
+      refreshDeliverables(goalId, deliverablesFilter);
+      refreshProductivity(goalId);
     },
-    [attachStream, refreshComments]
+    [attachStream, refreshComments, refreshDeliverables, deliverablesFilter, refreshProductivity]
   );
 
   const submitComment = useCallback(async () => {
@@ -591,8 +731,16 @@ export default function CommandCenter() {
             <p className="mono-face text-[10px] tracking-[0.2em] text-[var(--muted-foreground)] uppercase">AgentBox</p>
             <h1 className="display-face text-3xl md:text-4xl leading-none">Ship outcomes, not prompts.</h1>
             <p className="text-xs md:text-sm text-[var(--foreground-soft)] mt-1">
-              Founder Product Loop: Define / Execute / Decide / Deliver
+              Founder Product Loop: Preview / Execute / Decide / Deliver
             </p>
+            <div className="mt-2">
+              <Link
+                href="/landing"
+                className="inline-flex items-center rounded-full border border-[var(--border)] px-2.5 py-1 text-[10px] text-[var(--foreground-soft)] transition-colors hover:text-[var(--foreground)]"
+              >
+                Open public landing flow
+              </Link>
+            </div>
           </div>
 
           <div className="grid grid-cols-3 gap-2 w-full md:w-[420px]">
@@ -628,7 +776,9 @@ export default function CommandCenter() {
                   <div className="h-36 flex items-center justify-center text-center">
                     <div>
                       <p className="display-face text-lg">Nothing shipping yet</p>
-                      <p className="text-xs text-[var(--muted-foreground)]">Define your first goal and launch execution.</p>
+                      <p className="text-xs text-[var(--muted-foreground)]">
+                        Chat your first goal, preview the blueprint, then begin development.
+                      </p>
                     </div>
                   </div>
                 ) : (
@@ -692,6 +842,147 @@ export default function CommandCenter() {
             <div className="flex items-center justify-between mb-2">
               <h2 className="display-face text-lg">Decide</h2>
               <span className="mono-face text-[10px] text-[var(--muted-foreground)]">Founder approvals</span>
+            </div>
+
+            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+              <div className="flex items-center justify-between mb-2">
+                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">
+                  Agent Force Productivity
+                </p>
+                <span className="mono-face text-[10px] text-[var(--muted-foreground)]">
+                  {selectedGoalAgentRows.length} agents
+                </span>
+              </div>
+
+              {!selectedGoal ? (
+                <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to load squad productivity.</p>
+              ) : productivityLoading && selectedGoalAgentRows.length === 0 ? (
+                <p className="text-[10px] text-[var(--muted-foreground)]">Loading agent productivity...</p>
+              ) : selectedGoalAgentRows.length === 0 ? (
+                <p className="text-[10px] text-[var(--muted-foreground)]">
+                  No agent squad metrics yet. Enable agent squad in goal requirements.
+                </p>
+              ) : (
+                <>
+                  <div className="grid grid-cols-3 gap-1.5 mb-2">
+                    <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
+                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Avg score</p>
+                      <p className="display-face text-base leading-none">{averageAgentProductivity}%</p>
+                    </div>
+                    <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
+                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Healthy</p>
+                      <p className="display-face text-base leading-none">{productiveAgentCount}</p>
+                    </div>
+                    <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
+                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Cycles</p>
+                      <p className="display-face text-base leading-none">{selectedGoalIterations.length}</p>
+                    </div>
+                  </div>
+
+                  <div className="max-h-[180px] overflow-y-auto space-y-1 pr-1">
+                    {selectedGoalAgentRows.map((agent) => {
+                      const statusTone = PRODUCTIVITY_HEALTHY_STATUSES.has(String(agent.status || '').toLowerCase())
+                        ? 'text-[var(--ok)]'
+                        : 'text-[var(--warning)]';
+                      return (
+                        <div key={agent.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[10px] text-[var(--foreground)]">{toRoleLabel(agent.role)}</p>
+                            <span className={`mono-face text-[9px] uppercase ${statusTone}`}>{agent.status}</span>
+                          </div>
+                          <p className="mono-face text-[9px] text-[var(--muted-foreground)] truncate">{agent.sandboxNamespace}</p>
+                          <p className="text-[10px] text-[var(--foreground-soft)] line-clamp-2">{agent.assignedGoal}</p>
+                          <div className="mt-1">
+                            <div className="h-1 rounded-full bg-[var(--surface)] overflow-hidden">
+                              <div
+                                className="h-full bg-[linear-gradient(90deg,#91c9ac_0%,#d9d1be_100%)]"
+                                style={{ width: `${agent.productivityScore}%` }}
+                              />
+                            </div>
+                            <div className="flex items-center justify-between mono-face text-[9px] text-[var(--muted-foreground)] mt-0.5">
+                              <span>{agent.completedActions} actions</span>
+                              <span>{agent.productivityScore}%</span>
+                            </div>
+                          </div>
+                          {agent.latestOutput ? (
+                            <p className="text-[10px] text-[var(--muted-foreground)] mt-1 line-clamp-2">{agent.latestOutput}</p>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+              <div className="flex items-center justify-between mb-1">
+                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">
+                  Objective Progress
+                </p>
+                <span className="mono-face text-[10px] text-[var(--muted-foreground)]">
+                  {selectedGoalIterations.length} cycles
+                </span>
+              </div>
+
+              {!selectedGoal ? (
+                <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to inspect objective cycles.</p>
+              ) : productivityLoading && selectedGoalIterations.length === 0 ? (
+                <p className="text-[10px] text-[var(--muted-foreground)]">Loading objective progress...</p>
+              ) : selectedGoalIterations.length === 0 ? (
+                <p className="text-[10px] text-[var(--muted-foreground)]">
+                  Objective iterations will appear after autonomous cycles run.
+                </p>
+              ) : (
+                <>
+                  <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5 mb-1.5">
+                    <div className="flex items-center justify-between">
+                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">
+                        Latest cycle #{latestObjectiveIteration?.cycleNumber ?? 'n/a'}
+                      </p>
+                      <span
+                        className={`mono-face text-[9px] uppercase ${
+                          latestObjectiveIteration?.reached ? 'text-[var(--ok)]' : 'text-[var(--warning)]'
+                        }`}
+                      >
+                        {latestObjectiveIteration?.reached ? 'Reached' : 'In progress'}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-[var(--foreground)]">
+                      {formatMetricValue(latestObjectiveIteration?.currentValue)} /{' '}
+                      {formatMetricValue(latestObjectiveIteration?.targetValue)}
+                    </p>
+                    <div className="h-1 rounded-full bg-[var(--surface)] overflow-hidden mt-1">
+                      <div
+                        className="h-full bg-[linear-gradient(90deg,#d9d1be_0%,#91c9ac_100%)]"
+                        style={{ width: `${latestObjectivePercent}%` }}
+                      />
+                    </div>
+                    {latestObjectiveIteration?.summary ? (
+                      <p className="text-[10px] text-[var(--muted-foreground)] mt-1 line-clamp-2">
+                        {latestObjectiveIteration.summary}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <div className="max-h-[120px] overflow-y-auto space-y-1 pr-1">
+                    {selectedGoalIterations.slice(0, 8).map((iteration) => {
+                      const progress = objectiveProgressPercent(iteration.currentValue, iteration.targetValue);
+                      return (
+                        <div key={iteration.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                          <div className="flex items-center justify-between">
+                            <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Cycle {iteration.cycleNumber}</p>
+                            <p className="mono-face text-[9px] text-[var(--muted-foreground)]">{progress}%</p>
+                          </div>
+                          <p className="text-[10px] text-[var(--foreground-soft)]">
+                            {formatMetricValue(iteration.currentValue)} / {formatMetricValue(iteration.targetValue)}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">

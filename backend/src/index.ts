@@ -80,6 +80,12 @@ export default {
       if (path.match(/^\/api\/tasks\/[\w-]+\/deliverables$/) && request.method === 'GET') {
         return handleListTaskDeliverables(request, path.split('/')[3], env, requestContext);
       }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/agents$/) && request.method === 'GET') {
+        return handleListTaskAgents(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/objective$/) && request.method === 'GET') {
+        return handleListTaskObjectiveIterations(request, path.split('/')[3], env, requestContext);
+      }
       if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators$/) && request.method === 'GET') {
         return handleListTaskCollaborators(request, path.split('/')[3], env, requestContext);
       }
@@ -186,6 +192,15 @@ async function handleCreateTask(
     requirements?: {
       providerKeysRequired?: string[];
       deployTarget?: 'cloudflare_managed';
+      objective?: {
+        metric?: string;
+        targetValue?: number;
+        unit?: string;
+        deadlineDays?: number;
+        successCriteria?: string;
+      };
+      agentSquad?: { enabled?: boolean; desiredAgents?: number };
+      autonomousIteration?: { enabled?: boolean; maxCycles?: number };
     };
   }>(request);
 
@@ -219,9 +234,50 @@ async function handleCreateTask(
       400
     );
   }
+  const objectiveInput = body.requirements?.objective;
+  const hasObjective = Boolean(
+    objectiveInput &&
+      typeof objectiveInput.metric === 'string' &&
+      objectiveInput.metric.trim() &&
+      Number.isFinite(Number(objectiveInput.targetValue))
+  );
+  if (objectiveInput && !hasObjective) {
+    return json(request, env, { error: 'Objective requires metric and numeric targetValue' }, 400);
+  }
+
+  const objective = hasObjective
+    ? {
+        metric: objectiveInput!.metric!.trim().slice(0, 120),
+        targetValue: Number(objectiveInput!.targetValue),
+        unit: (objectiveInput!.unit || '').trim().slice(0, 32) || undefined,
+        deadlineDays: Number.isFinite(Number(objectiveInput!.deadlineDays))
+          ? Math.min(Math.max(Math.round(Number(objectiveInput!.deadlineDays)), 1), 365)
+          : undefined,
+        successCriteria: (objectiveInput!.successCriteria || '').trim().slice(0, 400) || undefined,
+      }
+    : undefined;
+  if (objective && objective.targetValue <= 0) {
+    return json(request, env, { error: 'Objective targetValue must be greater than 0' }, 400);
+  }
+
+  const agentSquad = {
+    enabled: body.requirements?.agentSquad?.enabled === true,
+    desiredAgents: Math.min(Math.max(Math.round(Number(body.requirements?.agentSquad?.desiredAgents || 1)), 1), 8),
+  };
+  const autonomousIterationInput = body.requirements?.autonomousIteration;
+  const autonomousIteration = {
+    enabled:
+      objective !== undefined &&
+      (autonomousIterationInput?.enabled === true || (autonomousIterationInput?.enabled !== false && Boolean(objective))),
+    maxCycles: Math.min(Math.max(Math.round(Number(autonomousIterationInput?.maxCycles || 3)), 1), 12),
+  };
+
   const requirements = {
     providerKeysRequired,
     deployTarget: body.requirements?.deployTarget || 'cloudflare_managed',
+    objective,
+    agentSquad,
+    autonomousIteration,
   };
 
   const minuteWindow = new Date(Date.now() - 60_000).toISOString();
@@ -1210,6 +1266,76 @@ async function handleAnalyticsEvents(
   }
 
   return json(request, env, { accepted: events.length });
+}
+
+async function handleListTaskAgents(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const rows = await env.DB.prepare(
+    `SELECT id, task_id, user_id, role, assigned_goal, status, sandbox_namespace, latest_output, metadata_json, created_at, updated_at
+     FROM task_agents
+     WHERE task_id = ?
+     ORDER BY created_at ASC`
+  )
+    .bind(taskId)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  return json(request, env, {
+    agents: rows.results.map((row) => ({
+      id: row.id,
+      taskId: row.task_id,
+      userId: row.user_id,
+      role: row.role,
+      assignedGoal: row.assigned_goal,
+      status: row.status,
+      sandboxNamespace: row.sandbox_namespace,
+      latestOutput: row.latest_output,
+      metadata: parseJson((row.metadata_json as string) || '{}', {}),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    })),
+  });
+}
+
+async function handleListTaskObjectiveIterations(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const rows = await env.DB.prepare(
+    `SELECT id, task_id, cycle_number, target_value, current_value, reached, summary, created_at
+     FROM task_objective_iterations
+     WHERE task_id = ?
+     ORDER BY cycle_number DESC
+     LIMIT 50`
+  )
+    .bind(taskId)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  return json(request, env, {
+    iterations: rows.results.map((row) => ({
+      id: row.id,
+      taskId: row.task_id,
+      cycleNumber: row.cycle_number,
+      targetValue: row.target_value,
+      currentValue: row.current_value,
+      reached: Boolean(row.reached),
+      summary: row.summary,
+      createdAt: row.created_at,
+    })),
+  });
 }
 
 async function handleListTaskCollaborators(
