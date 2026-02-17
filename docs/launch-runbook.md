@@ -13,13 +13,17 @@
 6. Capture evidence under:
    - `docs/release-evidence/<date>/staging`
    - `docs/release-evidence/<date>/production`
-7. Run authenticated production smoke script:
-   - `ACCESS_CLIENT_ID=<id> ACCESS_CLIENT_SECRET=<secret> OPS_TRIGGER_TOKEN=<token> ./scripts/smoke-prod-auth.sh`
-   - or JWT path: `CF_ACCESS_JWT=<jwt> OPS_TRIGGER_TOKEN=<token> API_BASE=<worker-url> ./scripts/smoke-prod-authenticated.sh`
-8. Run synthetic alert validation:
+7. Run authenticated production smoke script with run ID + manifest:
+   - `RUN_ID=smoke_<timestamp> CLERK_BEARER_TOKEN=<token> OPS_TRIGGER_TOKEN=<token> ./scripts/smoke-prod-auth.sh`
+   - access/JWT path remains supported when needed:
+     - `RUN_ID=smoke_<timestamp> CF_ACCESS_JWT=<jwt> OPS_TRIGGER_TOKEN=<token> ./scripts/smoke-prod-auth.sh`
+8. Run synthetic alert validation (or use smoke script with `OPS_TRIGGER_TOKEN`):
    - `POST /api/ops/synthetic-failure` with `x-ops-token` header
    - validate Cloudflare-side failure signal
    - validate Slack notification receipt
+9. Validate runtime parity evidence:
+   - `runtime_parity_mismatch_count` remains zero for smoke run window
+   - no `runtime_parity_checks.parity_state = mismatch` rows for smoke run task IDs
 
 ## Rollback
 
@@ -40,5 +44,24 @@
   - human task lifecycle works
   - synthetic alert validation evidence exists
   - release notes populated (`docs/release-notes-template.md`)
-  - Cloudflare Access blocks unauthenticated API calls
+  - authenticated entry path used for smoke run is documented in release evidence
+  - runtime parity checks are clean for validated smoke run IDs
   - `task graph / memory / message bus / coordinator / cost` API checks succeed for authenticated task
+
+## Required Evidence Artifacts
+
+- `manifest.json` (contains `runId`, `taskId`, `capturedAt`)
+- `smoke.log`
+- `health.json`
+- `create-task.json`
+- `sse-events.txt`
+- `comment.json`
+- `replan.json`
+- `secrets-status.json`
+- `human-tasks-pending.json` (+ `human-task-complete.json` when present)
+- `synthetic-failure.json` (if `OPS_TRIGGER_TOKEN` configured)
+
+## Related Pilot Ops Docs
+
+- `docs/pilot-ops-runbook.md`
+- `docs/pilot-workflow-ledger-template.md`

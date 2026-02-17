@@ -1,0 +1,186 @@
+[production] run_ts=20260217T211933Z
+[production] migrate 009_runtime_v2.sql
+
+ ⛅️ wrangler 3.114.17 (update available 4.66.0)
+-----------------------------------------------
+
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mThe version of Wrangler you are using is now out-of-date.[0m
+
+  Please update to the latest version to prevent critical errors.
+  Run `npm install --save-dev wrangler@4` to update to the latest version.
+  After installation, run Wrangler with `npx wrangler`.
+
+
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1m⚠️ This process may take some time, during which your D1 database will be unavailable to serve queries.[0m
+
+
+🌀 Executing on remote database agentbox-core (a6996478-36e2-4863-b3d8-93c1617a87a6):
+🌀 To execute on your local development database, remove the --remote flag from your wrangler command.
+Note: if the execution fails to complete, your DB will return to its original state and you can safely retry.
+├ Checking if file needs uploading
+│
+├ 🌀 Uploading a6996478-36e2-4863-b3d8-93c1617a87a6.efcbef859dcc0b45.sql
+│ 🌀 Uploading complete.
+│
+🌀 Starting import...
+🌀 Processed 6 queries.
+🚣 Executed 6 queries in 3.39ms (9 rows read, 12 rows written)
+   Database is currently at bookmark 00000004-00000006-00005015-ae4a7318e36fb6d9f854a46794ce27be.
+[
+  {
+    "results": [
+      {
+        "Total queries executed": 6,
+        "Rows read": 9,
+        "Rows written": 12,
+        "Database size (MB)": "0.42"
+      }
+    ],
+    "success": true,
+    "finalBookmark": "00000004-00000006-00005015-ae4a7318e36fb6d9f854a46794ce27be",
+    "meta": {
+      "served_by": "v3-prod",
+      "served_by_region": "ENAM",
+      "served_by_colo": "EWR",
+      "served_by_primary": true,
+      "timings": {
+        "sql_duration_ms": 3.3894
+      },
+      "duration": 3.3894,
+      "changes": 1,
+      "last_row_id": 0,
+      "changed_db": true,
+      "size_after": 417792,
+      "rows_read": 9,
+      "rows_written": 12,
+      "num_tables": 27,
+      "total_attempts": 1
+    }
+  }
+]
+[production] deploy worker
+
+ ⛅️ wrangler 3.114.17 (update available 4.66.0)
+-----------------------------------------------
+
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mThe version of Wrangler you are using is now out-of-date.[0m
+
+  Please update to the latest version to prevent critical errors.
+  Run `npm install --save-dev wrangler@4` to update to the latest version.
+  After installation, run Wrangler with `npx wrangler`.
+
+
+Total Upload: 212.67 KiB / gzip: 45.66 KiB
+Your worker has access to the following bindings:
+- Durable Objects:
+  - TASK_ORCHESTRATOR: TaskOrchestrator
+- D1 Databases:
+  - DB: agentbox-core (a6996478-36e2-4863-b3d8-93c1617a87a6)
+- R2 Buckets:
+  - WORKSPACES: agentbox-workspaces
+- Vars:
+  - ENVIRONMENT: "production"
+  - ALLOWED_ORIGINS: "https://agentbox-app.pages.dev,https:..."
+  - REQUIRE_CLOUDFLARE_ACCESS: "false"
+  - ENABLE_CLERK_AUTH: "true"
+  - DEV_BYPASS_AUTH: "false"
+  - RUNTIME_V2_DUAL_WRITE: "true"
+  - RUNTIME_V2_READ_MODE: "shadow"
+  - ACCESS_TEAM_DOMAIN: "prettygood.cloudflareaccess.com"
+  - ACCESS_AUDIENCE: "replace-with-access-aud"
+  - CLERK_ISSUER: "https://epic-lamb-25.clerk.accounts.dev"
+  - CLERK_AUDIENCE: "agentbox-engine"
+  - CLERK_JWKS_URL: "https://epic-lamb-25.clerk.accounts.d..."
+  - RELEASE_OWNER: "spencer@prettygood.work"
+  - ROLLBACK_OWNER: "spencer@prettygood.work"
+Uploaded agentbox-engine (3.78 sec)
+Deployed agentbox-engine triggers (0.32 sec)
+  https://agentbox-engine.spencer-1d4.workers.dev
+Current Version ID: b7f63feb-51fd-4ede-98f8-23f5f88df551
+[production] health check
+{"status":"ok","timestamp":"2026-02-17T21:19:42.210Z","version":"1.1.0"}
+[production] parity mismatch count
+
+ ⛅️ wrangler 3.114.17 (update available 4.66.0)
+-----------------------------------------------
+
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mThe version of Wrangler you are using is now out-of-date.[0m
+
+  Please update to the latest version to prevent critical errors.
+  Run `npm install --save-dev wrangler@4` to update to the latest version.
+  After installation, run Wrangler with `npx wrangler`.
+
+
+🌀 Executing on remote database agentbox-core (a6996478-36e2-4863-b3d8-93c1617a87a6):
+🌀 To execute on your local development database, remove the --remote flag from your wrangler command.
+🚣 Executed 1 command in 0.28ms
+[
+  {
+    "results": [
+      {
+        "mismatches": 0
+      }
+    ],
+    "success": true,
+    "meta": {
+      "served_by": "v3-prod",
+      "served_by_region": "ENAM",
+      "served_by_colo": "EWR",
+      "served_by_primary": true,
+      "timings": {
+        "sql_duration_ms": 0.2847
+      },
+      "duration": 0.2847,
+      "changes": 0,
+      "last_row_id": 0,
+      "changed_db": false,
+      "size_after": 417792,
+      "rows_read": 0,
+      "rows_written": 0,
+      "total_attempts": 1
+    }
+  }
+]
+[production] runtime v2 table row counts
+
+ ⛅️ wrangler 3.114.17 (update available 4.66.0)
+-----------------------------------------------
+
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mThe version of Wrangler you are using is now out-of-date.[0m
+
+  Please update to the latest version to prevent critical errors.
+  Run `npm install --save-dev wrangler@4` to update to the latest version.
+  After installation, run Wrangler with `npx wrangler`.
+
+
+🌀 Executing on remote database agentbox-core (a6996478-36e2-4863-b3d8-93c1617a87a6):
+🌀 To execute on your local development database, remove the --remote flag from your wrangler command.
+🚣 Executed 1 command in 0.35ms
+[
+  {
+    "results": [
+      {
+        "state_rows": 0,
+        "event_rows": 0
+      }
+    ],
+    "success": true,
+    "meta": {
+      "served_by": "v3-prod",
+      "served_by_region": "ENAM",
+      "served_by_colo": "EWR",
+      "served_by_primary": true,
+      "timings": {
+        "sql_duration_ms": 0.3486
+      },
+      "duration": 0.3486,
+      "changes": 0,
+      "last_row_id": 0,
+      "changed_db": false,
+      "size_after": 417792,
+      "rows_read": 0,
+      "rows_written": 0,
+      "total_attempts": 1
+    }
+  }
+]

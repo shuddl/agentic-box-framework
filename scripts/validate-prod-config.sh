@@ -50,6 +50,8 @@ ALLOWED_ORIGINS="$(get_var ALLOWED_ORIGINS)"
 REQUIRE_ACCESS="$(get_var REQUIRE_CLOUDFLARE_ACCESS)"
 ENABLE_CLERK_AUTH="$(get_var ENABLE_CLERK_AUTH)"
 DEV_BYPASS_AUTH="$(get_var DEV_BYPASS_AUTH)"
+RUNTIME_V2_DUAL_WRITE="$(get_var RUNTIME_V2_DUAL_WRITE)"
+RUNTIME_V2_READ_MODE="$(get_var RUNTIME_V2_READ_MODE)"
 
 if [[ "${REQUIRE_ACCESS}" == "true" ]]; then
   if [[ -z "${ACCESS_TEAM_DOMAIN}" || "${ACCESS_TEAM_DOMAIN}" == "your-team.cloudflareaccess.com" ]]; then
@@ -85,6 +87,25 @@ fi
 
 if [[ "${REQUIRE_ACCESS}" != "true" && "${ENABLE_CLERK_AUTH}" != "true" ]]; then
   echo "❌ At least one auth mode must be enabled in production (REQUIRE_CLOUDFLARE_ACCESS=true or ENABLE_CLERK_AUTH=true)."
+  ERRORS=$((ERRORS + 1))
+fi
+
+if [[ "${RUNTIME_V2_DUAL_WRITE}" != "true" && "${RUNTIME_V2_DUAL_WRITE}" != "false" ]]; then
+  echo "❌ RUNTIME_V2_DUAL_WRITE must be set to \"true\" or \"false\"."
+  ERRORS=$((ERRORS + 1))
+fi
+
+case "${RUNTIME_V2_READ_MODE}" in
+  off|shadow|canary|full)
+    ;;
+  *)
+    echo "❌ RUNTIME_V2_READ_MODE must be one of: off, shadow, canary, full."
+    ERRORS=$((ERRORS + 1))
+    ;;
+esac
+
+if [[ "${RUNTIME_V2_DUAL_WRITE}" == "false" && "${RUNTIME_V2_READ_MODE}" != "off" ]]; then
+  echo "❌ RUNTIME_V2_READ_MODE must be \"off\" when RUNTIME_V2_DUAL_WRITE is false."
   ERRORS=$((ERRORS + 1))
 fi
 

@@ -28,8 +28,9 @@ Status legend:
 | Deliverables browser surface | done | Dedicated artifact/preview history panel and API implemented | Add pagination UX + keyboard accessibility pass | FE |
 | Checkpoint + secrets QA expansion | in_progress | E2E scenarios added for runtime comment queue, replan apply, and missing-secret signal | Validate against non-mocked backend in staging | QA/FE/BE |
 | Staging smoke run | done | Staging env/resources provisioned, remote migrations + smoke evidence captured in release evidence docs | Add Access-enabled staging pass if moving staging auth to strict mode | Release/Ops |
-| Production smoke run | blocked | Production migrations + health check complete; unauthenticated requests correctly blocked by Access | Run full authenticated smoke (goal/SSE/comment/replan/secrets/human-task) with valid Access JWT and capture evidence | Release/Ops |
-| Alert path validation | blocked | Staging synthetic alert endpoint validated; production request blocked by Access JWT requirement | Trigger production synthetic alert with authenticated Access JWT + Slack webhook proof | Ops |
+| Production smoke run | in_progress | Runtime v2 production deployment complete; authenticated smoke script supports run IDs + manifest output | Capture fresh production run evidence using `scripts/smoke-prod-auth.sh` and link manifest in release notes | Release/Ops |
+| Alert path validation | in_progress | Synthetic alert endpoint is wired and evidence capture flow is standardized | Capture production synthetic alert proof with `OPS_TRIGGER_TOKEN` and attach Slack evidence URL | Ops |
+| Runtime v2 dual-write foundation | in_progress | Runtime v2 migration (`009`) deployed in staging + production, read mode remains `shadow`, parity mismatch baseline is zero | Progress read path from shadow -> canary -> full after authenticated pilot run evidence stays clean | BE/Ops |
 | Release governance | done | Release/rollback owners assigned (`spencer@prettygood.work`) and release notes artifact added | Keep release notes updated per deployment | Product/Ops |
 | Product analytics | in_progress | Analytics event ingestion endpoint + frontend event publishing baseline added | Build funnel dashboards and retention/error cohorts from captured events | Product |
 | Multi-user collaboration model | in_progress | Task collaborator schema + collaborator APIs + role-aware write access extended to command center plus preview mutation controls | Add invite/accept lifecycle and role-audit test matrix for remaining workspace file mutation paths | Product/BE/FE |
@@ -41,17 +42,26 @@ Status legend:
 
 ## Minimum Go/No-Go for Pilot Production
 
-- [x] Access JWT verification implemented
+- [x] One authenticated API mode configured for pilot runbook execution
 - [x] One green E2E founder-loop test in CI
 - [x] Interactive checkpoint/comment/replan + encrypted secret APIs implemented
-- [ ] Smoke-test runbook executed in staging and production (production authenticated flow still pending)
-- [ ] Error-alert path validated (synthetic failure, Cloudflare + Slack evidence linked)
+- [ ] Smoke-test runbook executed in staging and production with manifest + run ID
+- [ ] Error-alert path validated (synthetic failure + Slack evidence linked)
+- [ ] Runtime v2 parity mismatch metric remains zero during shadow reads for pilot smoke runs
 - [x] Release notes and rollback owner assigned in release evidence folder
+
+## Paid Pilot Release Gates (Evidence IDs Required)
+
+1. `GATE-SMOKE-PROD`: Production authenticated smoke run manifest ID (`manifest.json`) captured.
+2. `GATE-ALERT-PROD`: Synthetic alert run proof captured (`synthetic-failure.json` + Slack reference URL).
+3. `GATE-RUNTIME-PARITY`: `runtime_parity_mismatch_count=0` for pilot validation runs.
+4. `GATE-WORKFLOW-PASSES`: Ten successful pilot workflows logged with run IDs and no Sev-1.
+5. `GATE-CUSTOMER-COUNT`: Five paying pilot customers onboarded with at least one successful run each.
 
 ## Suggested Next Sprint (Highest ROI)
 
-1. Complete production authenticated smoke with valid Cloudflare Access JWT assertion.
-2. Configure `SLACK_ALERT_WEBHOOK` in staging/production and capture synthetic alert delivery evidence.
-3. Replace placeholder production Access vars (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUDIENCE`) with real values.
-4. Execute `scripts/smoke-prod-authenticated.sh` with `CF_ACCESS_JWT` and store evidence under `docs/release-evidence/<date>/production`.
-5. Wire operational metrics into dashboards with alert thresholds.
+1. Execute `scripts/smoke-prod-auth.sh` and capture a fresh production evidence manifest.
+2. Capture synthetic alert evidence with `OPS_TRIGGER_TOKEN` and attach Slack proof link.
+3. Run authenticated smoke with run IDs, then verify runtime v2 parity remains clean in the smoke window.
+4. Add backend integration coverage for non-mocked runtime paths.
+5. Add pilot run ledger entries (run ID, customer, outcome, incident severity) for V1 exit tracking.

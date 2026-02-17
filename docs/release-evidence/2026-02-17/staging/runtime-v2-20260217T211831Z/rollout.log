@@ -1,0 +1,232 @@
+[staging] run_ts=20260217T211831Z
+[staging] migrate 009_runtime_v2.sql
+
+ ⛅️ wrangler 3.114.17 (update available 4.66.0)
+-----------------------------------------------
+
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mThe version of Wrangler you are using is now out-of-date.[0m
+
+  Please update to the latest version to prevent critical errors.
+  Run `npm install --save-dev wrangler@4` to update to the latest version.
+  After installation, run Wrangler with `npx wrangler`.
+
+
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1m⚠️ This process may take some time, during which your D1 database will be unavailable to serve queries.[0m
+
+
+🌀 Executing on remote database agentbox-core-staging (ce87ae6d-5801-47d6-abe8-31ccca377a65):
+🌀 To execute on your local development database, remove the --remote flag from your wrangler command.
+Note: if the execution fails to complete, your DB will return to its original state and you can safely retry.
+├ Checking if file needs uploading
+│
+├ 🌀 Uploading ce87ae6d-5801-47d6-abe8-31ccca377a65.d18c00abf4cda84d.sql
+│ 🌀 Uploading complete.
+│
+🌀 Starting import...
+🌀 Processed 6 queries.
+🚣 Executed 6 queries in 2.90ms (9 rows read, 12 rows written)
+   Database is currently at bookmark 00000004-00000006-00005015-c93cadb6e90b1cd9d237594e99e689d6.
+[
+  {
+    "results": [
+      {
+        "Total queries executed": 6,
+        "Rows read": 9,
+        "Rows written": 12,
+        "Database size (MB)": "0.39"
+      }
+    ],
+    "success": true,
+    "finalBookmark": "00000004-00000006-00005015-c93cadb6e90b1cd9d237594e99e689d6",
+    "meta": {
+      "served_by": "v3-prod",
+      "served_by_region": "WNAM",
+      "served_by_colo": "LAX",
+      "served_by_primary": true,
+      "timings": {
+        "sql_duration_ms": 2.9028
+      },
+      "duration": 2.9028,
+      "changes": 1,
+      "last_row_id": 0,
+      "changed_db": true,
+      "size_after": 385024,
+      "rows_read": 9,
+      "rows_written": 12,
+      "num_tables": 24,
+      "total_attempts": 1
+    }
+  }
+]
+[staging] deploy worker
+
+ ⛅️ wrangler 3.114.17 (update available 4.66.0)
+-----------------------------------------------
+
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mThe version of Wrangler you are using is now out-of-date.[0m
+
+  Please update to the latest version to prevent critical errors.
+  Run `npm install --save-dev wrangler@4` to update to the latest version.
+  After installation, run Wrangler with `npx wrangler`.
+
+
+Total Upload: 212.67 KiB / gzip: 45.66 KiB
+Your worker has access to the following bindings:
+- Durable Objects:
+  - TASK_ORCHESTRATOR: TaskOrchestrator
+- D1 Databases:
+  - DB: agentbox-core-staging (ce87ae6d-5801-47d6-abe8-31ccca377a65)
+- R2 Buckets:
+  - WORKSPACES: agentbox-workspaces-staging
+- Vars:
+  - ENVIRONMENT: "staging"
+  - ALLOWED_ORIGINS: "http://localhost:3000,https://agentbo..."
+  - REQUIRE_CLOUDFLARE_ACCESS: "false"
+  - ENABLE_CLERK_AUTH: "true"
+  - DEV_BYPASS_AUTH: "false"
+  - RUNTIME_V2_DUAL_WRITE: "true"
+  - RUNTIME_V2_READ_MODE: "shadow"
+  - ACCESS_TEAM_DOMAIN: "prettygood.cloudflareaccess.com"
+  - ACCESS_AUDIENCE: "replace-with-access-aud"
+  - CLERK_ISSUER: "https://epic-lamb-25.clerk.accounts.dev"
+  - CLERK_AUDIENCE: "agentbox-engine"
+  - CLERK_JWKS_URL: "https://epic-lamb-25.clerk.accounts.d..."
+  - RELEASE_OWNER: "spencer@prettygood.work"
+  - ROLLBACK_OWNER: "spencer@prettygood.work"
+Uploaded agentbox-engine-staging (5.15 sec)
+Deployed agentbox-engine-staging triggers (0.30 sec)
+  https://agentbox-engine-staging.spencer-1d4.workers.dev
+Current Version ID: caac1bed-a67f-4014-b422-61f3a8cc95f8
+[staging] health check
+{"status":"ok","timestamp":"2026-02-17T21:18:41.814Z","version":"1.1.0"}
+[staging] parity mismatch count
+
+ ⛅️ wrangler 3.114.17 (update available 4.66.0)
+-----------------------------------------------
+
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mThe version of Wrangler you are using is now out-of-date.[0m
+
+  Please update to the latest version to prevent critical errors.
+  Run `npm install --save-dev wrangler@4` to update to the latest version.
+  After installation, run Wrangler with `npx wrangler`.
+
+
+🌀 Executing on remote database agentbox-core-staging (ce87ae6d-5801-47d6-abe8-31ccca377a65):
+🌀 To execute on your local development database, remove the --remote flag from your wrangler command.
+
+[31m✘ [41;31m[[41;97mERROR[41;31m][0m [1mA request to the Cloudflare API (/accounts/1d40ee303e35970bbd47a10f8ad7d466/d1/database/ce87ae6d-5801-47d6-abe8-31ccca377a65/query) failed.[0m
+
+  no such column: mismatch at offset 78: SQLITE_ERROR [code: 7500]
+  
+  If you think this is a bug, please open an issue at: [4mhttps://github.com/cloudflare/workers-sdk/issues/new/choose[0m
+
+
+🪵  Logs were written to "/Users/spencerpro/Library/Preferences/.wrangler/logs/wrangler-2026-02-17_21-18-42_265.log"
+[staging] parity mismatch count (rerun)
+
+ ⛅️ wrangler 3.114.17 (update available 4.66.0)
+-----------------------------------------------
+
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mThe version of Wrangler you are using is now out-of-date.[0m
+
+  Please update to the latest version to prevent critical errors.
+  Run `npm install --save-dev wrangler@4` to update to the latest version.
+  After installation, run Wrangler with `npx wrangler`.
+
+
+🌀 Executing on remote database agentbox-core-staging (ce87ae6d-5801-47d6-abe8-31ccca377a65):
+🌀 To execute on your local development database, remove the --remote flag from your wrangler command.
+
+[31m✘ [41;31m[[41;97mERROR[41;31m][0m [1mA request to the Cloudflare API (/accounts/1d40ee303e35970bbd47a10f8ad7d466/d1/database/ce87ae6d-5801-47d6-abe8-31ccca377a65/query) failed.[0m
+
+  no such column: mismatch at offset 78: SQLITE_ERROR [code: 7500]
+  
+  If you think this is a bug, please open an issue at: [4mhttps://github.com/cloudflare/workers-sdk/issues/new/choose[0m
+
+
+🪵  Logs were written to "/Users/spencerpro/Library/Preferences/.wrangler/logs/wrangler-2026-02-17_21-18-54_438.log"
+[staging] parity mismatch count (char-literal query)
+
+ ⛅️ wrangler 3.114.17 (update available 4.66.0)
+-----------------------------------------------
+
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mThe version of Wrangler you are using is now out-of-date.[0m
+
+  Please update to the latest version to prevent critical errors.
+  Run `npm install --save-dev wrangler@4` to update to the latest version.
+  After installation, run Wrangler with `npx wrangler`.
+
+
+🌀 Executing on remote database agentbox-core-staging (ce87ae6d-5801-47d6-abe8-31ccca377a65):
+🌀 To execute on your local development database, remove the --remote flag from your wrangler command.
+🚣 Executed 1 command in 0.35ms
+[
+  {
+    "results": [
+      {
+        "mismatches": 0
+      }
+    ],
+    "success": true,
+    "meta": {
+      "served_by": "v3-prod",
+      "served_by_region": "WNAM",
+      "served_by_colo": "LAX",
+      "served_by_primary": true,
+      "timings": {
+        "sql_duration_ms": 0.3508
+      },
+      "duration": 0.3508,
+      "changes": 0,
+      "last_row_id": 0,
+      "changed_db": false,
+      "size_after": 385024,
+      "rows_read": 0,
+      "rows_written": 0,
+      "total_attempts": 1
+    }
+  }
+]
+[staging] runtime v2 table row counts
+
+ ⛅️ wrangler 3.114.17 (update available 4.66.0)
+-----------------------------------------------
+
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mThe version of Wrangler you are using is now out-of-date.[0m
+
+  Please update to the latest version to prevent critical errors.
+  Run `npm install --save-dev wrangler@4` to update to the latest version.
+  After installation, run Wrangler with `npx wrangler`.
+
+
+🌀 Executing on remote database agentbox-core-staging (ce87ae6d-5801-47d6-abe8-31ccca377a65):
+🌀 To execute on your local development database, remove the --remote flag from your wrangler command.
+🚣 Executed 1 command in 0.26ms
+[
+  {
+    "results": [
+      {
+        "state_rows": 0,
+        "event_rows": 0
+      }
+    ],
+    "success": true,
+    "meta": {
+      "served_by": "v3-prod",
+      "served_by_region": "WNAM",
+      "served_by_colo": "LAX",
+      "served_by_primary": true,
+      "timings": {
+        "sql_duration_ms": 0.2648
+      },
+      "duration": 0.2648,
+      "changes": 0,
+      "last_row_id": 0,
+      "changed_db": false,
+      "size_after": 385024,
+      "rows_read": 0,
+      "rows_written": 0,
+      "total_attempts": 1
+    }
+  }
+]

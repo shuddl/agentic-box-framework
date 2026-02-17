@@ -171,6 +171,8 @@ npm run build
 - `REQUIRE_CLOUDFLARE_ACCESS`
 - `ENABLE_CLERK_AUTH`
 - `DEV_BYPASS_AUTH`
+- `RUNTIME_V2_DUAL_WRITE`
+- `RUNTIME_V2_READ_MODE` (`off` | `shadow` | `canary` | `full`)
 - `SECRETS_ENCRYPTION_KEY`
 - `CLERK_ISSUER`
 - `CLERK_AUDIENCE`
@@ -216,6 +218,8 @@ Roadmap to raise grade:
 
 - Deployment: [`docs/agentbox-deployment.md`](docs/agentbox-deployment.md)
 - Runbook: [`docs/launch-runbook.md`](docs/launch-runbook.md)
+- Pilot ops: [`docs/pilot-ops-runbook.md`](docs/pilot-ops-runbook.md)
+- Pilot ledger template: [`docs/pilot-workflow-ledger-template.md`](docs/pilot-workflow-ledger-template.md)
 - Observability: [`docs/observability.md`](docs/observability.md)
 - Production tracker: [`docs/production-tracker.md`](docs/production-tracker.md)
 

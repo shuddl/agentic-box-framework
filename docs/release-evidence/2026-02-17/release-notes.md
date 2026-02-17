@@ -9,27 +9,33 @@
 
 ## Scope
 
-- Added Agent OS runtime migration (`008_agent_os_runtime.sql`) with:
-  - task graphs (`task_graphs`, `task_graph_nodes`)
-  - agent memory (`agent_memory_entries`)
-  - agent message bus (`agent_messages`)
-  - coordinator events (`coordinator_events`)
-  - cost telemetry (`task_cost_events`)
-  - secret audit trail (`secret_audit_events`)
-- Added backend APIs for graph decomposition/retrieval, memory, messaging, coordinator status, cost center, and secret audit.
-- Extended collaborator controls with role-aware governance UI actions and preview read/mutation enforcement.
-- Upgraded orchestrator with dependency-aware scheduling waves, retry-based stuck-loop detection, coordinator status/escalation events, and cost-event logging.
-- Added authenticated smoke automation script: `scripts/smoke-prod-authenticated.sh`.
-- Expanded test coverage for new API routes, migration, and UI surfaces.
-- Added additive roadmap tracker: `docs/agent-os-additive-roadmap.md`.
-- Added missing execution skills:
-  - `skills/email-automation/SKILL.md`
-  - `skills/seo-optimization/SKILL.md`
-  - `skills/social-media/SKILL.md`
-  - `skills/payment-processing/SKILL.md`
-  - `skills/testing-automation/SKILL.md`
-  - `skills/deployment/SKILL.md`
-  - `skills/data-pipeline/SKILL.md`
+- Added runtime v2 persistence primitives:
+  - `runtime_task_state_v2`
+  - `runtime_task_events_v2`
+  - `runtime_parity_checks`
+- Added runtime dual-write adapter and parity instrumentation in orchestrator/API paths.
+- Added runtime feature flags in worker config:
+  - `RUNTIME_V2_DUAL_WRITE`
+  - `RUNTIME_V2_READ_MODE`
+- Added rollout evidence structure and runbook updates for paid pilot gates.
+
+## Deploy Evidence (This Release)
+
+- Staging migration/deploy log:
+  - `docs/release-evidence/2026-02-17/staging/runtime-v2-20260217T211831Z/rollout.log`
+- Production migration/deploy log:
+  - `docs/release-evidence/2026-02-17/production/runtime-v2-20260217T211933Z/rollout.log`
+- Deployment history:
+  - `docs/release-evidence/2026-02-17/deployments-list.txt`
+
+## Runtime Rollout Outcome
+
+- Staging worker version: `caac1bed-a67f-4014-b422-61f3a8cc95f8`
+- Production worker version: `b7f63feb-51fd-4ede-98f8-23f5f88df551`
+- Staging parity mismatch baseline: `0`
+- Production parity mismatch baseline: `0`
+- Read mode: `shadow` (both envs)
+- Dual-write: `true` (both envs)
 
 ## Verification
 
@@ -38,17 +44,23 @@
 - [x] Frontend lint passes
 - [x] Frontend build passes
 - [x] Frontend Playwright E2E suite passes
-- [ ] Staging authenticated smoke captured in evidence
-- [ ] Production authenticated smoke captured in evidence
+- [x] Runtime v2 migration applied in staging
+- [x] Runtime v2 migration applied in production
+- [x] Staging and production health checks pass post-deploy
+- [x] Staging and production parity mismatch baseline is zero
+- [ ] Staging authenticated smoke captured with `scripts/smoke-prod-auth.sh`
+- [ ] Production authenticated smoke captured with `scripts/smoke-prod-auth.sh`
 - [ ] Production synthetic alert path validated with Slack evidence
 
-## Known Risks
+## Known Open Gates
 
-1. Production smoke and alert evidence remain blocked by Access JWT + ops token provisioning.
-2. Cost model uses estimated token-to-cost conversion and requires calibration against provider billing exports.
+1. `GATE-SMOKE-PROD`: pending auth token-backed smoke run manifest.
+2. `GATE-ALERT-PROD`: pending ops token + Slack proof capture.
+3. `GATE-WORKFLOW-PASSES`: pilot workflow ledger accumulation in progress.
 
 ## Rollback Plan
 
-1. Roll back worker deployment to last known good version.
-2. If migration rollback required, restore D1 from prior backup and replay validated migrations.
-3. Re-run smoke scripts and confirm no regressions in founder loop.
+1. Use `wrangler deployments list` to identify previous stable version.
+2. Execute `wrangler rollback <deployment-id>` for impacted environment.
+3. Re-run health + parity baseline checks.
+4. Re-run authenticated smoke once auth track is resumed.

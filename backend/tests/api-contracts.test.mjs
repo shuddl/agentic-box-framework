@@ -8,6 +8,7 @@ const migration005 = readFileSync(new URL('../migrations/005_interactive_loop.sq
 const migration006 = readFileSync(new URL('../migrations/006_launch_hardening.sql', import.meta.url), 'utf8');
 const migration007 = readFileSync(new URL('../migrations/007_agent_force.sql', import.meta.url), 'utf8');
 const migration008 = readFileSync(new URL('../migrations/008_agent_os_runtime.sql', import.meta.url), 'utf8');
+const migration009 = readFileSync(new URL('../migrations/009_runtime_v2.sql', import.meta.url), 'utf8');
 
 test('deliverables and sandbox APIs are wired', () => {
   assert.ok(indexSource.includes('handleListTaskDeliverables('));
@@ -66,6 +67,12 @@ test('agent os runtime schema exists', () => {
   assert.match(migration008, /CREATE TABLE IF NOT EXISTS coordinator_events/);
   assert.match(migration008, /CREATE TABLE IF NOT EXISTS task_cost_events/);
   assert.match(migration008, /CREATE TABLE IF NOT EXISTS secret_audit_events/);
+});
+
+test('runtime v2 dual-write schema exists', () => {
+  assert.match(migration009, /CREATE TABLE IF NOT EXISTS runtime_task_state_v2/);
+  assert.match(migration009, /CREATE TABLE IF NOT EXISTS runtime_task_events_v2/);
+  assert.match(migration009, /CREATE TABLE IF NOT EXISTS runtime_parity_checks/);
 });
 
 test('orchestrator emits required runtime events', () => {
@@ -130,4 +137,11 @@ test('task role hierarchy enforcement helpers are present', () => {
   assert.match(indexSource, /TASK_ROLE_RANK/);
   assert.match(indexSource, /requireTaskAccessRole/);
   assert.match(indexSource, /hasTaskRole/);
+});
+
+test('runtime v2 read-mode hooks are present', () => {
+  assert.match(indexSource, /resolveRuntimeV2ReadMode/);
+  assert.match(indexSource, /shouldUseRuntimeV2Canary/);
+  assert.match(indexSource, /runtime_parity_shadow_mismatch_count/);
+  assert.match(indexSource, /runtimeVersion/);
 });

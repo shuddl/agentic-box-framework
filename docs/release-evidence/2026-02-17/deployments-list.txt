@@ -1,0 +1,180 @@
+[production deployments]
+Created:     2026-02-17T16:23:51.673Z
+Author:      spencer@prettygood.work
+Source:      Secret Change
+Message:     -
+Version(s):  (100%) ee4affd0-0138-4b7f-af7f-7719f7713bdd
+                 Created:  2026-02-17T16:23:51.673Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T19:10:10.748Z
+Author:      spencer@prettygood.work
+Source:      Secret Change
+Message:     -
+Version(s):  (100%) b17f58a3-295d-4aef-ab4b-e5a2228806ad
+                 Created:  2026-02-17T19:10:10.748Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T19:14:52.472Z
+Author:      spencer@prettygood.work
+Source:      Secret Change
+Message:     -
+Version(s):  (100%) eb54a882-fbd4-42cd-8b35-710d24277cad
+                 Created:  2026-02-17T19:14:52.472Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T19:16:54.913Z
+Author:      spencer@prettygood.work
+Source:      Secret Change
+Message:     -
+Version(s):  (100%) 2636226c-8024-436d-b0db-a85465188aa2
+                 Created:  2026-02-17T19:16:54.913Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T19:32:09.588Z
+Author:      spencer@prettygood.work
+Source:      Secret Change
+Message:     -
+Version(s):  (100%) 3a6b07c8-c7bb-4190-a185-dbf276b5c0bc
+                 Created:  2026-02-17T19:32:09.588Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T19:32:39.372Z
+Author:      spencer@prettygood.work
+Source:      Unknown (deployment)
+Message:     -
+Version(s):  (100%) 220ad3b8-54bd-41e1-9c7f-6a4b3872b0a9
+                 Created:  2026-02-17T19:32:38.220Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T19:44:29.375Z
+Author:      spencer@prettygood.work
+Source:      Unknown (deployment)
+Message:     -
+Version(s):  (100%) e53e2966-8b2c-40b7-ae2b-47b747a08f85
+                 Created:  2026-02-17T19:44:27.980Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T19:50:18.457Z
+Author:      spencer@prettygood.work
+Source:      Unknown (deployment)
+Message:     -
+Version(s):  (100%) 9ca945fb-6985-482c-b7af-1b746f6008e4
+                 Created:  2026-02-17T19:50:17.443Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T20:01:31.717Z
+Author:      spencer@prettygood.work
+Source:      Unknown (deployment)
+Message:     -
+Version(s):  (100%) 05790473-458d-4cf1-aad3-94aaf9acf60e
+                 Created:  2026-02-17T20:01:30.472Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T21:19:39.994Z
+Author:      spencer@prettygood.work
+Source:      Unknown (deployment)
+Message:     -
+Version(s):  (100%) b7f63feb-51fd-4ede-98f8-23f5f88df551
+                 Created:  2026-02-17T21:19:38.716Z
+                     Tag:  -
+                 Message:  -
+[staging deployments]
+Created:     2026-02-17T00:35:09.887Z
+Author:      spencer@prettygood.work
+Source:      Unknown (deployment)
+Message:     -
+Version(s):  (100%) cf378b7e-cc9e-4107-8400-3c6bf0ea242a
+                 Created:  2026-02-17T00:35:08.557Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T19:10:11.140Z
+Author:      spencer@prettygood.work
+Source:      Secret Change
+Message:     -
+Version(s):  (100%) 0671ab9a-99d7-4571-92af-5d2b38c31f05
+                 Created:  2026-02-17T19:10:11.140Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T19:17:12.940Z
+Author:      spencer@prettygood.work
+Source:      Secret Change
+Message:     -
+Version(s):  (100%) 6c58cb64-1836-4695-bcd9-65fe2dc3b35b
+                 Created:  2026-02-17T19:17:12.940Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T19:32:09.752Z
+Author:      spencer@prettygood.work
+Source:      Secret Change
+Message:     -
+Version(s):  (100%) c4741222-cf4e-4f60-98e8-784850d57b68
+                 Created:  2026-02-17T19:32:09.752Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T19:32:23.915Z
+Author:      spencer@prettygood.work
+Source:      Secret Change
+Message:     -
+Version(s):  (100%) 3bfb6dde-b8c5-4ea6-921e-a42622799f50
+                 Created:  2026-02-17T19:32:23.915Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T19:32:29.368Z
+Author:      spencer@prettygood.work
+Source:      Unknown (deployment)
+Message:     -
+Version(s):  (100%) 5389076f-da34-494a-a0e2-4fba9e1c0b90
+                 Created:  2026-02-17T19:32:27.953Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T19:44:29.164Z
+Author:      spencer@prettygood.work
+Source:      Unknown (deployment)
+Message:     -
+Version(s):  (100%) 2b87ca1d-c046-4a51-9ffc-70cd0a5a6c8d
+                 Created:  2026-02-17T19:44:28.270Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T19:50:19.651Z
+Author:      spencer@prettygood.work
+Source:      Unknown (deployment)
+Message:     -
+Version(s):  (100%) bf8c3d29-eb61-4b39-a5dd-fc4066d8c753
+                 Created:  2026-02-17T19:50:17.897Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T20:01:31.712Z
+Author:      spencer@prettygood.work
+Source:      Unknown (deployment)
+Message:     -
+Version(s):  (100%) b72b1ad1-3222-4ad9-9601-7c34ddac8662
+                 Created:  2026-02-17T20:01:30.451Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-02-17T21:18:39.391Z
+Author:      spencer@prettygood.work
+Source:      Unknown (deployment)
+Message:     -
+Version(s):  (100%) caac1bed-a67f-4014-b422-61f3a8cc95f8
+                 Created:  2026-02-17T21:18:37.357Z
+                     Tag:  -
+                 Message:  -

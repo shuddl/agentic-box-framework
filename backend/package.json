@@ -7,15 +7,16 @@
     "deploy": "wrangler deploy",
     "tail": "wrangler tail",
     "typecheck": "tsc --noEmit",
-    "test:integration": "node --test tests/*.test.mjs",
+    "test:integration": "node --test tests/*.test.mjs && node --import tsx --test tests/runtime-dual-write.test.ts",
     "db:execute": "wrangler d1 execute agentbox-core",
-    "db:migrate": "wrangler d1 execute agentbox-core --file=./migrations/001_tasks.sql && wrangler d1 execute agentbox-core --file=./migrations/002_templates.sql && wrangler d1 execute agentbox-core --file=./migrations/003_previews.sql && wrangler d1 execute agentbox-core --file=./migrations/004_goals_and_human_tasks.sql && wrangler d1 execute agentbox-core --file=./migrations/005_interactive_loop.sql && wrangler d1 execute agentbox-core --file=./migrations/006_launch_hardening.sql && wrangler d1 execute agentbox-core --file=./migrations/007_agent_force.sql && wrangler d1 execute agentbox-core --file=./migrations/008_agent_os_runtime.sql"
+    "db:migrate": "wrangler d1 execute agentbox-core --file=./migrations/001_tasks.sql && wrangler d1 execute agentbox-core --file=./migrations/002_templates.sql && wrangler d1 execute agentbox-core --file=./migrations/003_previews.sql && wrangler d1 execute agentbox-core --file=./migrations/004_goals_and_human_tasks.sql && wrangler d1 execute agentbox-core --file=./migrations/005_interactive_loop.sql && wrangler d1 execute agentbox-core --file=./migrations/006_launch_hardening.sql && wrangler d1 execute agentbox-core --file=./migrations/007_agent_force.sql && wrangler d1 execute agentbox-core --file=./migrations/008_agent_os_runtime.sql && wrangler d1 execute agentbox-core --file=./migrations/009_runtime_v2.sql"
   },
   "dependencies": {
     "jose": "^6.1.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20240117.0",
+    "tsx": "^4.21.0",
     "typescript": "^5.3.3",
     "wrangler": "^3.22.4"
   }

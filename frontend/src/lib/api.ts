@@ -630,6 +630,11 @@ interface StreamHandlers {
     totalSteps?: number;
   }) => void;
   onError?: (data: { error: string }) => void;
+  onConnectionState?: (state: {
+    state: 'connecting' | 'open' | 'reconnecting' | 'closed';
+    attempt: number;
+    nextRetryMs?: number;
+  }) => void;
 }
 
 export function streamGoal(goalId: string, handlers: StreamHandlers): () => void {
@@ -657,12 +662,18 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
       eventSource.close();
       eventSource = null;
     }
+    handlers.onConnectionState?.({ state: 'closed', attempt: reconnectAttempt });
   };
 
   const connect = () => {
     if (closed) return;
 
+    handlers.onConnectionState?.({ state: 'connecting', attempt: reconnectAttempt });
     eventSource = new EventSource(`${API_BASE}/api/tasks/${goalId}/stream`);
+    eventSource.onopen = () => {
+      reconnectAttempt = 0;
+      handlers.onConnectionState?.({ state: 'open', attempt: 0 });
+    };
 
     eventSource.addEventListener('status', (e) => {
       const data = parseEventData(e.data, { status: 'pending' });
@@ -798,10 +809,14 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
       reconnectAttempt += 1;
       const baseDelay = Math.min(5000, 300 * 2 ** reconnectAttempt);
       const jitter = Math.floor(Math.random() * 250);
-      reconnectTimer = setTimeout(connect, baseDelay + jitter);
+      const nextRetryMs = baseDelay + jitter;
+      handlers.onConnectionState?.({
+        state: 'reconnecting',
+        attempt: reconnectAttempt,
+        nextRetryMs,
+      });
+      reconnectTimer = setTimeout(connect, nextRetryMs);
     });
-
-    reconnectAttempt = 0;
   };
 
   connect();

@@ -11,6 +11,8 @@ export interface AppEnv {
   REQUIRE_CLOUDFLARE_ACCESS?: string;
   ENABLE_CLERK_AUTH?: string;
   DEV_BYPASS_AUTH?: string;
+  RUNTIME_V2_DUAL_WRITE?: string;
+  RUNTIME_V2_READ_MODE?: string;
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUDIENCE?: string;
   ACCESS_ISSUER?: string;

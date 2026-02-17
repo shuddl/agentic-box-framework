@@ -1,19 +1,25 @@
 # Release Evidence - 2026-02-17
 
-Scope: Agent OS runtime primitives (graph decomposition, memory bus, coordinator events, cost center telemetry, collaboration controls, secret audit) and authenticated smoke automation.
+Scope: paid pilot runtime v2 rollout (dual-write + shadow-read baseline), migration/deploy evidence, and pending authenticated smoke closure.
 
 ## Required
 
 - `staging/`:
-  - migration transcript (`008_agent_os_runtime.sql`)
-  - authenticated smoke output
-  - dashboard and alert validation snippets
+  - migration/deploy transcript (`009_runtime_v2.sql`)
+  - runtime parity baseline query output
+  - authenticated smoke + alert evidence (pending)
 - `production/`:
-  - migration transcript (`008_agent_os_runtime.sql`)
-  - authenticated smoke output (`scripts/smoke-prod-authenticated.sh`)
-  - synthetic alert output (with Slack proof)
+  - migration/deploy transcript (`009_runtime_v2.sql`)
+  - runtime parity baseline query output
+  - authenticated smoke + alert evidence (pending)
+
+## Captured
+
+- `staging/runtime-v2-20260217T211831Z/rollout.log`
+- `production/runtime-v2-20260217T211933Z/rollout.log`
+- `deployments-list.txt`
 
 ## Notes
 
-- This folder is intentionally created before production auth evidence is captured.
-- Fill `production/migrations-and-smoke.md` after running with valid Access JWT + ops token.
+- Runtime rollout is complete in both environments.
+- Authenticated smoke and synthetic alert proof remain open and are intentionally sequenced to the final auth track.

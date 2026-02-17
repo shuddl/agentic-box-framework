@@ -211,6 +211,8 @@ export default function CommandCenter() {
 
   const pendingTasks = humanTasks.filter((t) => t.status === 'pending');
   const cleanups = useRef<Map<string, () => void>>(new Map());
+  const openStreamGoalIds = useRef<Set<string>>(new Set());
+  const reconnectNoticeByGoal = useRef<Map<string, number>>(new Map());
   const productivityRefreshTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   const selectedGoal = useMemo(
@@ -226,7 +228,7 @@ export default function CommandCenter() {
   );
 
   const syncConnectedState = useCallback(() => {
-    setConnected(cleanups.current.size > 0);
+    setConnected(openStreamGoalIds.current.size > 0);
   }, [setConnected]);
 
   const refreshComments = useCallback(async (goalId: string) => {
@@ -684,6 +686,7 @@ export default function CommandCenter() {
           void refreshProductivity(goalId);
           void refreshGovernance(goalId);
           cleanups.current.delete(goalId);
+          openStreamGoalIds.current.delete(goalId);
           syncConnectedState();
         },
 
@@ -704,20 +707,53 @@ export default function CommandCenter() {
             timestamp: new Date().toISOString(),
           });
         },
+
+        onConnectionState: (connection) => {
+          if (connection.state === 'open') {
+            openStreamGoalIds.current.add(goalId);
+            reconnectNoticeByGoal.current.delete(goalId);
+            syncConnectedState();
+            return;
+          }
+
+          openStreamGoalIds.current.delete(goalId);
+          syncConnectedState();
+
+          if (connection.state === 'reconnecting') {
+            const now = Date.now();
+            const previous = reconnectNoticeByGoal.current.get(goalId) || 0;
+            if (now - previous > 5000) {
+              reconnectNoticeByGoal.current.set(goalId, now);
+              addActivity({
+                id: `act_${Date.now()}_reconnect`,
+                goalId,
+                goalTitle,
+                type: 'warning',
+                milestoneType: 'system',
+                message: `Stream reconnecting (attempt ${connection.attempt})`,
+                detail: `Retry in ${Math.max(1, Math.round((connection.nextRetryMs || 0) / 1000))}s`,
+                timestamp: new Date().toISOString(),
+              });
+            }
+          }
+        },
       });
 
       cleanups.current.set(goalId, cleanup);
-      syncConnectedState();
     },
     [updateGoal, addActivity, upsertHumanTask, syncConnectedState, refreshComments, scheduleProductivityRefresh, refreshProductivity, refreshGovernance]
   );
 
   useEffect(() => {
     const map = cleanups.current;
+    const openStreams = openStreamGoalIds.current;
+    const reconnectMap = reconnectNoticeByGoal.current;
     const timers = productivityRefreshTimers.current;
     return () => {
       map.forEach((cleanup) => cleanup());
       map.clear();
+      openStreams.clear();
+      reconnectMap.clear();
       timers.forEach((timer) => clearTimeout(timer));
       timers.clear();
       setConnected(false);

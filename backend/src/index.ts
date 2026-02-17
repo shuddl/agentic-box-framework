@@ -411,6 +411,9 @@ async function handleListTasks(request: Request, env: Env, requestContext: Reque
     activePhase: r.active_phase || 'define',
     checkpointState: r.checkpoint_state || 'idle',
     pendingCommentCount: r.pending_comment_count || 0,
+    runtimeVersion: 'v1',
+    source: 'legacy',
+    eventSequence: null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     completedAt: r.completed_at,
@@ -433,16 +436,70 @@ async function handleGetTask(
     .first();
   if (!r) return json(request, env, { error: 'Task not found' }, 404);
 
+  let runtimeVersion: 'v1' | 'v2' = 'v1';
+  let source: 'legacy' | 'runtime_v2' = 'legacy';
+  let eventSequence: number | null = null;
+  let status = String(r.status || 'pending');
+  let currentStep = Number(r.current_step || 0);
+  let totalSteps = Number(r.total_steps || 0);
+  let checkpointState = String(r.checkpoint_state || 'idle');
+
+  const readMode = resolveRuntimeV2ReadMode(env.RUNTIME_V2_READ_MODE);
+  if (readMode !== 'off') {
+    const runtimeRow = await env.DB
+      .prepare(
+        'SELECT sequence, status, checkpoint_state, current_step, total_steps FROM runtime_task_state_v2 WHERE task_id = ?'
+      )
+      .bind(taskId)
+      .first<{
+        sequence: number;
+        status: string;
+        checkpoint_state: string;
+        current_step: number;
+        total_steps: number;
+      }>()
+      .catch(() => null);
+
+    if (runtimeRow) {
+      const shouldUseV2 =
+        readMode === 'full' || (readMode === 'canary' && shouldUseRuntimeV2Canary(taskId));
+
+      if (shouldUseV2) {
+        runtimeVersion = 'v2';
+        source = 'runtime_v2';
+        eventSequence = Number(runtimeRow.sequence) || 0;
+        status = String(runtimeRow.status || status);
+        currentStep = Number(runtimeRow.current_step ?? currentStep);
+        totalSteps = Number(runtimeRow.total_steps ?? totalSteps);
+        checkpointState = String(runtimeRow.checkpoint_state || checkpointState);
+      } else if (readMode === 'shadow') {
+        const mismatch =
+          String(runtimeRow.status || '') !== status ||
+          Number(runtimeRow.current_step) !== currentStep ||
+          Number(runtimeRow.total_steps) !== totalSteps ||
+          String(runtimeRow.checkpoint_state || '') !== checkpointState;
+        if (mismatch) {
+          await logMetric(env, 'runtime_parity_shadow_mismatch_count', 1, {
+            taskId,
+            runtimeStatus: runtimeRow.status,
+            legacyStatus: status,
+            runtimeSequence: runtimeRow.sequence,
+          });
+        }
+      }
+    }
+  }
+
   return json(request, env, {
     id: r.id,
     userId: r.user_id,
     goalType: (r.goal_type as GoalType) || 'custom',
     title: r.title,
     description: r.description,
-    status: r.status,
+    status,
     plan: parseJson((r.plan as string) || 'null', null),
-    currentStep: r.current_step,
-    totalSteps: r.total_steps,
+    currentStep,
+    totalSteps,
     inputData: parseJson((r.input_data as string) || '{}', {}),
     outputData: parseJson((r.output_data as string) || 'null', null),
     artifacts: parseJson((r.artifacts as string) || '[]', []),
@@ -453,8 +510,11 @@ async function handleGetTask(
     requirements: parseJson((r.requirements_json as string) || '{}', {}),
     canonicalPrd: r.canonical_prd || r.description,
     activePhase: r.active_phase || 'define',
-    checkpointState: r.checkpoint_state || 'idle',
+    checkpointState,
     pendingCommentCount: r.pending_comment_count || 0,
+    runtimeVersion,
+    source,
+    eventSequence,
     createdAt: r.created_at,
     startedAt: r.started_at,
     completedAt: r.completed_at,
@@ -2052,6 +2112,19 @@ function mimeTypeFromPath(path: string): string {
     ttf: 'font/ttf',
   };
   return types[ext] || '';
+}
+
+type RuntimeV2ReadMode = 'off' | 'shadow' | 'canary' | 'full';
+
+function resolveRuntimeV2ReadMode(raw: string | undefined): RuntimeV2ReadMode {
+  const normalized = String(raw || 'off').trim().toLowerCase();
+  if (normalized === 'shadow' || normalized === 'canary' || normalized === 'full') return normalized;
+  return 'off';
+}
+
+function shouldUseRuntimeV2Canary(taskId: string): boolean {
+  const seed = Array.from(taskId).reduce((sum, char) => sum + char.charCodeAt(0), 0);
+  return seed % 5 === 0;
 }
 
 async function requireAuth(request: Request, env: Env, path: string): Promise<AuthResult> {

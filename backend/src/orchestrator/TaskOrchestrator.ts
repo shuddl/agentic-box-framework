@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { AppEnv, GoalType } from '../env';
 import { parseAllowedOrigins } from '../env';
+import { D1RuntimeDualWriteStore, RuntimeDualWrite } from './runtime/RuntimeDualWrite';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -103,8 +104,10 @@ interface QueuedComment {
 export class TaskOrchestrator extends DurableObject {
   private state: TaskState | null = null;
   private aborted = false;
+  private eventSequence = 0;
   private connections: Set<ReadableStreamDefaultController<Uint8Array>> = new Set();
   private appEnv: AppEnv;
+  private runtimeDualWrite: RuntimeDualWrite;
   private queuedComments: QueuedComment[] = [];
   private cachedSecrets = new Map<string, string | null>();
   private anthropicCircuitState: 'closed' | 'open' | 'half_open' = 'closed';
@@ -119,6 +122,11 @@ export class TaskOrchestrator extends DurableObject {
   constructor(ctx: DurableObjectState, env: AppEnv) {
     super(ctx, env);
     this.appEnv = env;
+    this.runtimeDualWrite = new RuntimeDualWrite(
+      new D1RuntimeDualWriteStore(env.DB, {
+        enableV2Writes: env.RUNTIME_V2_DUAL_WRITE !== 'false',
+      })
+    );
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -181,6 +189,7 @@ export class TaskOrchestrator extends DurableObject {
       errorMessage: null,
       iterationCycle: 0,
     };
+    this.eventSequence = 0;
 
     this.ctx.waitUntil(this.execute());
     return new Response(JSON.stringify({ taskId: body.taskId, status: 'pending' }));
@@ -2058,15 +2067,20 @@ Respond ONLY with JSON in this exact format:
       start: (controller) => {
         this.connections.add(controller);
         if (this.state) {
+          const sequence = this.nextEventSequence();
+          const payload = this.withRuntimeEventMetadata(
+            {
+              status: this.state.status,
+              stepNumber: this.state.currentStep,
+              totalSteps: this.state.totalSteps,
+              activePhase: this.state.activePhase,
+              checkpointState: this.state.checkpointState,
+            },
+            sequence
+          );
           controller.enqueue(
             encoder.encode(
-              `event: status\ndata: ${JSON.stringify({
-                status: this.state.status,
-                stepNumber: this.state.currentStep,
-                totalSteps: this.state.totalSteps,
-                activePhase: this.state.activePhase,
-                checkpointState: this.state.checkpointState,
-              })}\n\n`
+              `event: status\ndata: ${JSON.stringify(payload)}\n\n`
             )
           );
         }
@@ -2093,8 +2107,50 @@ Respond ONLY with JSON in this exact format:
     return allowedOrigins[0] || '*';
   }
 
+  private nextEventSequence(): number {
+    this.eventSequence += 1;
+    return this.eventSequence;
+  }
+
+  private withRuntimeEventMetadata(data: unknown, sequence: number): Record<string, unknown> {
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      return {
+        ...(data as Record<string, unknown>),
+        runtimeVersion: 'v2',
+        source: 'runtime_v2',
+        eventSequence: sequence,
+      };
+    }
+
+    return {
+      value: data,
+      runtimeVersion: 'v2',
+      source: 'runtime_v2',
+      eventSequence: sequence,
+    };
+  }
+
   private broadcast(event: string, data: unknown): void {
-    const msg = new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    const sequence = this.nextEventSequence();
+    const payload = this.withRuntimeEventMetadata(data, sequence);
+    const msg = new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+
+    if (this.state) {
+      this.ctx.waitUntil(
+        this.runtimeDualWrite
+          .appendEvent({
+            taskId: this.state.taskId,
+            sequence,
+            eventType: event,
+            payloadJson: JSON.stringify(payload),
+            source: 'runtime_v2',
+            runtimeVersion: 'v2',
+            createdAt: new Date().toISOString(),
+          })
+          .catch(() => null)
+      );
+    }
+
     for (const controller of this.connections) {
       try {
         controller.enqueue(msg);
@@ -2106,32 +2162,47 @@ Respond ONLY with JSON in this exact format:
 
   private async persist(): Promise<void> {
     if (!this.state) return;
+    const updatedAt = new Date().toISOString();
+    const sequence = this.nextEventSequence();
+    const parity = await this.runtimeDualWrite.persistSnapshot({
+      taskId: this.state.taskId,
+      sequence,
+      status: this.state.status,
+      checkpointState: this.state.checkpointState,
+      currentStep: this.state.currentStep,
+      totalSteps: this.state.totalSteps,
+      updatedAt,
+      payloadJson: JSON.stringify({
+        status: this.state.status,
+        checkpointState: this.state.checkpointState,
+        currentStep: this.state.currentStep,
+        totalSteps: this.state.totalSteps,
+        activePhase: this.state.activePhase,
+        tokensUsed: this.state.tokensUsed,
+        costCents: this.state.costCents,
+      }),
+      planJson: JSON.stringify(this.state.plan),
+      outputDataJson: JSON.stringify(this.state.outputData),
+      artifactsJson: JSON.stringify(this.state.artifacts),
+      executionLogJson: JSON.stringify(this.state.executionLog),
+      tokensUsed: this.state.tokensUsed,
+      costCents: this.state.costCents,
+      checkpointMode: this.state.checkpointMode,
+      requirementsJson: JSON.stringify(this.state.requirements),
+      canonicalPrd: this.state.canonicalPrd,
+      activePhase: this.state.activePhase,
+      startedAt: this.state.startedAt,
+      completedAt: this.state.completedAt,
+      errorMessage: this.state.errorMessage,
+    });
 
-    await this.appEnv.DB.prepare(
-      `UPDATE tasks SET status=?, plan=?, current_step=?, total_steps=?, output_data=?, artifacts=?, execution_log=?, llm_tokens_used=?, cost_cents=?, checkpoint_mode=?, requirements_json=?, canonical_prd=?, active_phase=?, checkpoint_state=?, started_at=?, completed_at=?, error_message=?, updated_at=? WHERE id=?`
-    )
-      .bind(
-        this.state.status,
-        JSON.stringify(this.state.plan),
-        this.state.currentStep,
-        this.state.totalSteps,
-        JSON.stringify(this.state.outputData),
-        JSON.stringify(this.state.artifacts),
-        JSON.stringify(this.state.executionLog),
-        this.state.tokensUsed,
-        this.state.costCents,
-        this.state.checkpointMode,
-        JSON.stringify(this.state.requirements),
-        this.state.canonicalPrd,
-        this.state.activePhase,
-        this.state.checkpointState,
-        this.state.startedAt,
-        this.state.completedAt,
-        this.state.errorMessage,
-        new Date().toISOString(),
-        this.state.taskId
-      )
-      .run();
+    if (parity.parityState === 'mismatch') {
+      await this.logMetric('runtime_parity_mismatch_count', 1, {
+        taskId: this.state.taskId,
+        sequence,
+        details: parity.details,
+      });
+    }
   }
 
   private duration(): number {
