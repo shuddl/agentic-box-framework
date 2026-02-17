@@ -9,6 +9,10 @@ const migration006 = readFileSync(new URL('../migrations/006_launch_hardening.sq
 const migration007 = readFileSync(new URL('../migrations/007_agent_force.sql', import.meta.url), 'utf8');
 const migration008 = readFileSync(new URL('../migrations/008_agent_os_runtime.sql', import.meta.url), 'utf8');
 const migration009 = readFileSync(new URL('../migrations/009_runtime_v2.sql', import.meta.url), 'utf8');
+const migration010 = readFileSync(new URL('../migrations/010_foundation_packs.sql', import.meta.url), 'utf8');
+const migration011 = readFileSync(new URL('../migrations/011_outcome_artifacts.sql', import.meta.url), 'utf8');
+const migration012 = readFileSync(new URL('../migrations/012_mobile_projects.sql', import.meta.url), 'utf8');
+const migration013 = readFileSync(new URL('../migrations/013_billing_outcome_credits.sql', import.meta.url), 'utf8');
 
 test('deliverables and sandbox APIs are wired', () => {
   assert.ok(indexSource.includes('handleListTaskDeliverables('));
@@ -75,6 +79,17 @@ test('runtime v2 dual-write schema exists', () => {
   assert.match(migration009, /CREATE TABLE IF NOT EXISTS runtime_parity_checks/);
 });
 
+test('foundation pack and outcome-credit schemas exist', () => {
+  assert.match(migration010, /CREATE TABLE IF NOT EXISTS foundation_packs/);
+  assert.match(migration010, /CREATE TABLE IF NOT EXISTS foundation_pack_events/);
+  assert.match(migration011, /CREATE TABLE IF NOT EXISTS outcome_artifacts/);
+  assert.match(migration011, /CREATE TABLE IF NOT EXISTS task_outcomes/);
+  assert.match(migration012, /CREATE TABLE IF NOT EXISTS mobile_projects/);
+  assert.match(migration012, /CREATE TABLE IF NOT EXISTS mobile_project_builds/);
+  assert.match(migration013, /CREATE TABLE IF NOT EXISTS outcome_credit_accounts/);
+  assert.match(migration013, /CREATE TABLE IF NOT EXISTS outcome_credit_ledger/);
+});
+
 test('orchestrator emits required runtime events', () => {
   assert.match(orchestratorSource, /checkpoint_reached/);
   assert.match(orchestratorSource, /comment_queued/);
@@ -83,6 +98,37 @@ test('orchestrator emits required runtime events', () => {
   assert.match(orchestratorSource, /demo_stage_ready/);
   assert.match(orchestratorSource, /coordinator_status/);
   assert.match(orchestratorSource, /coordinator_escalation/);
+  assert.match(orchestratorSource, /foundation_state/);
+  assert.match(orchestratorSource, /coach_recommendation/);
+  assert.match(orchestratorSource, /momentum_nudge/);
+  assert.match(orchestratorSource, /outcome_charge_preview/);
+  assert.match(orchestratorSource, /outcome_charged/);
+});
+
+test('foundation, recommendation, mobile, and billing endpoints are wired', () => {
+  assert.ok(indexSource.includes('/api/foundation-packs'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/foundation-pack$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/foundation-pack\\/approve$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/recommendations\\/[\\w-]+$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/recommendations\\/[\\w-]+\\/apply$/)'));
+  assert.ok(indexSource.includes('/api/mobile/projects'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/mobile\\/projects\\/[\\w-]+\\/build$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/mobile\\/projects\\/[\\w-]+\\/status$/)'));
+  assert.ok(indexSource.includes('/api/billing/credits'));
+  assert.ok(indexSource.includes('/api/billing/ledger'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/outcomes\\/[\\w-]+\\/accept$/)'));
+});
+
+test('recommendation apply flow validates side effects before marking applied', () => {
+  assert.match(indexSource, /Foundation pack not found for approval/);
+  assert.match(indexSource, /Recommendation is missing an outcome id/);
+  assert.match(indexSource, /Outcome not found for acceptance/);
+  assert.match(indexSource, /Recommendation produced no side effects/);
+});
+
+test('outcome creation paths use task-level idempotency guard', () => {
+  assert.match(indexSource, /ON CONFLICT\(task_id\) DO NOTHING/);
+  assert.match(orchestratorSource, /ON CONFLICT\(task_id\) DO NOTHING/);
 });
 
 test('orchestrator supports expanded action palette', () => {

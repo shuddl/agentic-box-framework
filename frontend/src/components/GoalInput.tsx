@@ -16,10 +16,24 @@ const PRIORITIES: GoalPriority[] = ['critical', 'high', 'medium', 'low'];
 
 const DELIVERABLES = ['Web app preview', 'Research report', 'Automation flow', 'Content pack', 'Client handoff'];
 const PROVIDERS = ['anthropic', 'openai', 'github', 'stripe', 'resend'] as const;
+const ROLE_CHIPS = [
+  {
+    label: 'Consulting Lead',
+    prompt: 'I advise clients and need AI to prepare a launch plan I can approve safely.',
+  },
+  {
+    label: 'Operations Manager',
+    prompt: 'I run operations and need an AI-guided system with clear approval checkpoints.',
+  },
+  {
+    label: 'Independent Expert',
+    prompt: 'I want to modernize my workflow with AI, but I need straightforward, low-risk guidance.',
+  },
+] as const;
 const QUICK_PROMPTS = [
-  'Launch a conversion-focused homepage with instant chat onboarding.',
-  'Map an AI workflow dashboard before starting full implementation.',
-  'Show a no-code style demo path for agent orchestration.',
+  'I run operations and need AI to prepare a launch plan I can approve safely.',
+  'I am a consultant and want a clear launch artifact pack without AI jargon.',
+  'I want to modernize my workflow but need step-by-step guidance and control.',
 ] as const;
 
 type Provider = (typeof PROVIDERS)[number];
@@ -43,8 +57,8 @@ type PreviewPlan = {
 const INITIAL_CHAT: ChatMessage[] = [
   {
     role: 'agent',
-    text: 'Describe what you want to launch. I will map scope, UX flow, and demo stages before development starts.',
-    detail: 'No build tokens are spent until you click Begin Development.',
+    text: 'Describe the outcome you need. I will prepare a foundation pack first, then you approve before execution starts.',
+    detail: 'Designed for AI-timid professionals who want control, not complexity.',
   },
 ];
 
@@ -237,9 +251,9 @@ export function GoalInput({ onGoalCreated }: { onGoalCreated?: (goalId: string) 
     <div className="panel-strong surface-glow p-4">
       <div className="flex items-center justify-between mb-3">
         <div>
-          <h3 className="text-sm display-face text-[var(--foreground)]">Instant Founder Chat</h3>
+          <h3 className="text-sm display-face text-[var(--foreground)]">Conversation-First Command Intake</h3>
           <p className="mono-face text-[10px] text-[var(--muted-foreground)] uppercase tracking-[0.08em]">
-            Preview first, launch when ready
+            Foundation first, execution after approval
           </p>
         </div>
         <span className="text-[10px] rounded-full border border-[var(--ok)]/40 bg-[rgba(145,201,172,0.12)] px-2 py-1 text-[var(--ok)]">
@@ -270,6 +284,18 @@ export function GoalInput({ onGoalCreated }: { onGoalCreated?: (goalId: string) 
             <p className="text-xs text-[var(--foreground)]">Synthesizing a no-token launch blueprint...</p>
           </div>
         ) : null}
+      </div>
+
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {ROLE_CHIPS.map((chip) => (
+          <button
+            key={chip.label}
+            onClick={() => previewGoalFlow(chip.prompt)}
+            className="text-[10px] px-2 py-1 rounded-full border border-[var(--accent)]/45 text-[var(--foreground)] hover:bg-[var(--surface-strong)] transition-colors"
+          >
+            {chip.label}
+          </button>
+        ))}
       </div>
 
       <div className="mt-2 flex flex-wrap gap-1.5">

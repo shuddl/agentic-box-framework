@@ -30,9 +30,92 @@ export interface Goal {
   checkpointState?: CheckpointState;
   activePhase?: 'define' | 'execute' | 'decide' | 'deliver';
   pendingCommentCount?: number;
+  foundationStatus?: 'drafting' | 'needs_review' | 'approved' | 'superseded';
+  foundationPackId?: string | null;
+  outcomeStatus?: string | null;
+  outcomeId?: string | null;
   latestDemoUrl?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface FoundationPack {
+  id: string;
+  taskId: string;
+  userId: string;
+  status: 'drafting' | 'needs_review' | 'approved' | 'superseded';
+  objectiveStatement: string;
+  assumptions: string[];
+  constraints: string[];
+  scopeBoundaries: string[];
+  acceptanceCriteria: string[];
+  riskRegister: string[];
+  executionStrategySummary: string;
+  revisionCount: number;
+  approvedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CoachRecommendation {
+  id: string;
+  taskId: string;
+  userId: string;
+  title: string;
+  rationale: string;
+  expectedImpact: string;
+  actionType: string;
+  payload: Record<string, unknown>;
+  status: 'active' | 'applied' | 'dismissed' | string;
+  appliedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OutcomeCreditEvent {
+  id: string;
+  userId: string;
+  outcomeId?: string | null;
+  taskId?: string | null;
+  eventType: string;
+  creditsDelta: number;
+  status: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface MobileProjectBuild {
+  id: string;
+  projectId: string;
+  taskId: string;
+  status: string;
+  buildLog: Array<{ at: string; status: string; message: string }>;
+  artifact?: Record<string, unknown>;
+  errorMessage?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string | null;
+}
+
+export interface MobileProject {
+  id: string;
+  taskId: string;
+  userId: string;
+  name: string;
+  templateSlug: string;
+  status: string;
+  config: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OutcomeAcceptance {
+  accepted: boolean;
+  outcomeId: string;
+  taskId: string;
+  chargeCreditsDelta: number;
+  chargeEventType: string;
+  idempotent: boolean;
 }
 
 export interface BuildComment {

@@ -4,37 +4,37 @@ import { GoalInput } from '@/components/GoalInput';
 
 const FLOW_STEPS = [
   {
-    title: '1. Founder Chat Intake',
-    detail: 'Open directly into chat. Shape intent, scope, and constraints in seconds.',
+    title: '1. Tell AgentBox What You Need',
+    detail: 'Start in plain language. No AI jargon, no setup maze, no blank dashboard.',
   },
   {
-    title: '2. Capability Blueprint',
-    detail: 'Preview phases, deliverables, guardrails, and orchestration path before any build starts.',
+    title: '2. Review Your Foundation Pack',
+    detail: 'AgentBox prepares objective, assumptions, constraints, scope, risks, and acceptance criteria for approval.',
   },
   {
-    title: '3. Begin Development',
-    detail: 'Start execution only when approved. Checkpoints, approvals, and live previews stay visible end-to-end.',
+    title: '3. Approve, Then Execute',
+    detail: 'Execution starts only after approval. The system recommends next-best actions and keeps you in control.',
   },
 ] as const;
 
 const VALUE_POINTS = [
   {
-    title: 'Instantly tangible',
-    detail: 'Users see what the platform can do before any engineering spend.',
+    title: 'Built for AI-timid professionals',
+    detail: 'Clear language, guided decisions, and high-confidence defaults for experienced operators.',
   },
   {
-    title: 'Founder-safe launch',
-    detail: 'Explicit development gate prevents accidental token burn during discovery.',
+    title: 'Approval before execution',
+    detail: 'No development starts until the foundation pack is approved by the user.',
   },
   {
-    title: 'Seamless flow',
-    detail: 'From first chat to deployment path, the product reads as one coherent system.',
+    title: 'Pay on accepted outcomes',
+    detail: 'Outcome credits are charged only when the result is accepted and complete.',
   },
 ] as const;
 
 export const metadata: Metadata = {
-  title: 'AgentBox Landing Studio',
-  description: 'Chat-first landing flow with blueprint preview before development.',
+  title: 'AgentBox | See My First Outcome',
+  description: 'Conversation-first onboarding for AI-timid professionals: AI prepares the plan, you approve, execution begins.',
 };
 export const runtime = 'edge';
 
@@ -48,10 +48,10 @@ export default function LandingPage() {
         <header className="flex flex-col gap-3 border-b border-[var(--border)] pb-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <p className="mono-face text-[10px] uppercase tracking-[0.2em] text-[var(--muted-foreground)]">AgentBox</p>
-            <h1 className="display-face text-3xl leading-none md:text-5xl">Launch like a product demo, not a form.</h1>
+            <h1 className="display-face text-3xl leading-none md:text-5xl">See My First Outcome</h1>
             <p className="mt-2 max-w-2xl text-sm text-[var(--foreground-soft)]">
-              Open to chat immediately, wow users with a capability blueprint, then intentionally start development only when
-              they are ready.
+              AgentBox prepares the plan, you approve it, then execution starts. Designed for AI-timid professionals ages 40-65
+              who want modern leverage without status risk.
             </p>
           </div>
 
@@ -63,7 +63,7 @@ export default function LandingPage() {
               Open Command Center
             </Link>
             <span className="rounded-full border border-[var(--ok)]/45 bg-[rgba(145,201,172,0.12)] px-3 py-1.5 text-[11px] text-[var(--ok)]">
-              Preview-first routing active
+              Foundation-approval gate active
             </span>
           </div>
         </header>

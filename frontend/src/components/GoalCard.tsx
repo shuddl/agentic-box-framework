@@ -44,6 +44,9 @@ export function GoalCard({ goal }: { goal: Goal }) {
       <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-2">
         Checkpoint: {goal.checkpointState || 'idle'}{goal.pendingCommentCount ? ` · queued notes: ${goal.pendingCommentCount}` : ''}
       </p>
+      <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-2">
+        Foundation: {goal.foundationStatus || 'needs_review'}{goal.outcomeStatus ? ` · outcome: ${goal.outcomeStatus}` : ''}
+      </p>
 
       <div className="grid grid-cols-2 gap-2 mb-2">
         <div className="rounded-md border border-[var(--border)] p-2 bg-[var(--surface)]">

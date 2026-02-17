@@ -139,6 +139,10 @@ export interface GoalListItem {
   activePhase?: string;
   checkpointState?: string;
   pendingCommentCount?: number;
+  foundationStatus?: 'drafting' | 'needs_review' | 'approved' | 'superseded';
+  foundationPackId?: string | null;
+  outcomeStatus?: string | null;
+  outcomeId?: string | null;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
@@ -395,6 +399,198 @@ export async function cancelGoal(id: string) {
   return request(`/api/tasks/${id}`, { method: 'DELETE' });
 }
 
+export interface FoundationPack {
+  id: string;
+  taskId: string;
+  userId: string;
+  status: 'drafting' | 'needs_review' | 'approved' | 'superseded';
+  objectiveStatement: string;
+  assumptions: string[];
+  constraints: string[];
+  scopeBoundaries: string[];
+  acceptanceCriteria: string[];
+  riskRegister: string[];
+  executionStrategySummary: string;
+  revisionCount: number;
+  approvedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function createFoundationPack(payload: {
+  taskId: string;
+  objectiveStatement?: string;
+  assumptions?: string[];
+  constraints?: string[];
+  scopeBoundaries?: string[];
+  acceptanceCriteria?: string[];
+  riskRegister?: string[];
+  executionStrategySummary?: string;
+  status?: 'drafting' | 'needs_review' | 'approved';
+}): Promise<{ foundationPack: FoundationPack }> {
+  return request('/api/foundation-packs', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getFoundationPack(goalId: string): Promise<{ foundationPack: FoundationPack | null }> {
+  return request(`/api/tasks/${goalId}/foundation-pack`);
+}
+
+export async function reviseFoundationPack(
+  goalId: string,
+  payload: {
+    objectiveStatement?: string;
+    assumptions?: string[];
+    constraints?: string[];
+    scopeBoundaries?: string[];
+    acceptanceCriteria?: string[];
+    riskRegister?: string[];
+    executionStrategySummary?: string;
+    status?: 'drafting' | 'needs_review' | 'approved';
+    note?: string;
+  }
+): Promise<{ foundationPack: FoundationPack }> {
+  return request(`/api/tasks/${goalId}/foundation-pack`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function approveFoundationPack(goalId: string): Promise<{ foundationPack: FoundationPack }> {
+  return request(`/api/tasks/${goalId}/foundation-pack/approve`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export interface CoachRecommendation {
+  id: string;
+  taskId: string;
+  userId: string;
+  title: string;
+  rationale: string;
+  expectedImpact: string;
+  actionType: string;
+  payload: Record<string, unknown>;
+  status: 'active' | 'applied' | string;
+  appliedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function listRecommendations(taskId: string): Promise<{ recommendations: CoachRecommendation[] }> {
+  return request(`/api/recommendations/${taskId}`);
+}
+
+export async function applyRecommendation(
+  recommendationId: string
+): Promise<{ applied: boolean; recommendationId: string; taskId: string; idempotent?: boolean }> {
+  return request(`/api/recommendations/${recommendationId}/apply`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export interface MobileProject {
+  id: string;
+  taskId: string;
+  userId: string;
+  name: string;
+  templateSlug: string;
+  status: string;
+  config: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MobileProjectBuild {
+  id: string;
+  projectId: string;
+  taskId: string;
+  status: string;
+  buildLog: Array<{ at: string; status: string; message: string }>;
+  artifact?: Record<string, unknown>;
+  errorMessage?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string | null;
+}
+
+export async function createMobileProject(payload: {
+  taskId: string;
+  name?: string;
+  templateSlug?: string;
+  config?: Record<string, unknown>;
+}): Promise<{ project: MobileProject }> {
+  return request('/api/mobile/projects', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function buildMobileProject(projectId: string): Promise<{ build: MobileProjectBuild }> {
+  return request(`/api/mobile/projects/${projectId}/build`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export async function getMobileProjectStatus(
+  projectId: string
+): Promise<{ project: MobileProject; latestBuild: MobileProjectBuild | null }> {
+  return request(`/api/mobile/projects/${projectId}/status`);
+}
+
+export interface BillingCreditsSnapshot {
+  account: {
+    userId: string;
+    planName: string;
+    creditsBalance: number;
+    shadowMode: boolean;
+    createdAt?: string | null;
+    updatedAt?: string | null;
+  };
+  pendingChargePreview: number;
+  chargeUnitCredits: number;
+}
+
+export interface OutcomeCreditLedgerEvent {
+  id: string;
+  userId: string;
+  outcomeId?: string | null;
+  taskId?: string | null;
+  eventType: string;
+  creditsDelta: number;
+  idempotencyKey?: string | null;
+  status: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export async function getBillingCredits(): Promise<BillingCreditsSnapshot> {
+  return request('/api/billing/credits');
+}
+
+export async function getBillingLedger(limit = 80): Promise<{ ledger: OutcomeCreditLedgerEvent[] }> {
+  return request(`/api/billing/ledger?limit=${Math.min(Math.max(limit, 1), 250)}`);
+}
+
+export async function acceptOutcome(outcomeId: string): Promise<{
+  accepted: boolean;
+  outcomeId: string;
+  taskId: string;
+  chargeCreditsDelta: number;
+  chargeEventType: string;
+  idempotent: boolean;
+}> {
+  return request(`/api/outcomes/${outcomeId}/accept`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
 export interface BuildComment {
   id: string;
   taskId: string;
@@ -621,6 +817,43 @@ interface StreamHandlers {
     options?: Array<{ id: string; label: string; tradeoff: string }>;
     [key: string]: unknown;
   }) => void;
+  onFoundationState?: (data: {
+    taskId?: string;
+    foundationPackId?: string;
+    foundationStatus?: string;
+    blocked?: boolean;
+    requiredStatus?: string;
+    message?: string;
+  }) => void;
+  onCoachRecommendation?: (data: {
+    recommendationId?: string;
+    message?: string;
+    recommendationType?: string;
+    title?: string;
+    rationale?: string;
+    expectedImpact?: string;
+    actionType?: string;
+  }) => void;
+  onMomentumNudge?: (data: {
+    taskId?: string;
+    message?: string;
+    recommendationType?: string;
+    recommendedActionType?: string;
+    recommendationId?: string;
+  }) => void;
+  onOutcomeChargePreview?: (data: {
+    taskId?: string;
+    outcomeId?: string;
+    creditsDelta?: number;
+    message?: string;
+  }) => void;
+  onOutcomeCharged?: (data: {
+    taskId?: string;
+    outcomeId?: string;
+    creditsDelta?: number;
+    eventType?: string;
+    message?: string;
+  }) => void;
   onComplete?: (data: {
     status: string;
     totalTokens: number;
@@ -787,6 +1020,31 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     eventSource.addEventListener('coordinator_escalation', (e) => {
       const data = parseEventData(e.data, { status: 'BLOCKED' });
       if (remember('coordinator_escalation', data)) handlers.onCoordinatorEscalation?.(data);
+    });
+
+    eventSource.addEventListener('foundation_state', (e) => {
+      const data = parseEventData(e.data, { foundationStatus: 'needs_review' });
+      if (remember('foundation_state', data)) handlers.onFoundationState?.(data);
+    });
+
+    eventSource.addEventListener('coach_recommendation', (e) => {
+      const data = parseEventData(e.data, { message: 'Recommendation available.' });
+      if (remember('coach_recommendation', data)) handlers.onCoachRecommendation?.(data);
+    });
+
+    eventSource.addEventListener('momentum_nudge', (e) => {
+      const data = parseEventData(e.data, { message: 'Momentum nudge available.' });
+      if (remember('momentum_nudge', data)) handlers.onMomentumNudge?.(data);
+    });
+
+    eventSource.addEventListener('outcome_charge_preview', (e) => {
+      const data = parseEventData(e.data, { creditsDelta: -1, message: 'Charge preview' });
+      if (remember('outcome_charge_preview', data)) handlers.onOutcomeChargePreview?.(data);
+    });
+
+    eventSource.addEventListener('outcome_charged', (e) => {
+      const data = parseEventData(e.data, { creditsDelta: -1, eventType: 'charge_applied' });
+      if (remember('outcome_charged', data)) handlers.onOutcomeCharged?.(data);
     });
 
     eventSource.addEventListener('complete', (e) => {

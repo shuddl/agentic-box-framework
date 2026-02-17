@@ -135,6 +135,8 @@ export class TaskOrchestrator extends DurableObject {
     if (path === '/stream') return this.stream(request);
     if (path === '/comment') return this.enqueueComment(request, 'note');
     if (path === '/replan') return this.enqueueComment(request, 'change_request');
+    if (path === '/emit') return this.emitExternalEvent(request);
+    if (path === '/foundation-approved') return this.resumeAfterFoundationApproval();
     if (path === '/cancel') {
       if (this.state?.checkpointState !== 'awaiting_input') {
         return new Response(JSON.stringify({ error: 'Task can only be cancelled at checkpoint.' }), { status: 409 });
@@ -232,10 +234,102 @@ export class TaskOrchestrator extends DurableObject {
     return new Response(JSON.stringify({ queued: true }));
   }
 
+  private async emitExternalEvent(request: Request): Promise<Response> {
+    const body = (await request.json().catch(() => null)) as
+      | {
+          event?: string;
+          data?: Record<string, unknown>;
+        }
+      | null;
+    const event = String(body?.event || '').trim();
+    if (!event) return new Response(JSON.stringify({ error: 'event is required' }), { status: 400 });
+    const knownEvents = new Set([
+      'foundation_state',
+      'coach_recommendation',
+      'momentum_nudge',
+      'outcome_charge_preview',
+      'outcome_charged',
+    ]);
+    if (!knownEvents.has(event)) {
+      return new Response(JSON.stringify({ error: 'unsupported event type' }), { status: 400 });
+    }
+    this.broadcast(event, body?.data || {});
+    return new Response(JSON.stringify({ emitted: true, event }));
+  }
+
+  private async resumeAfterFoundationApproval(): Promise<Response> {
+    if (!this.state) return new Response(JSON.stringify({ resumed: false, reason: 'missing_state' }), { status: 404 });
+    if (!(await this.ensureFoundationApproved())) {
+      return new Response(JSON.stringify({ resumed: false, reason: 'foundation_not_approved' }), { status: 409 });
+    }
+
+    this.broadcast('foundation_state', {
+      taskId: this.state.taskId,
+      foundationStatus: 'approved',
+      message: 'Foundation approved. Resuming execution.',
+    });
+    this.broadcast('coach_recommendation', {
+      taskId: this.state.taskId,
+      message: 'Foundation approved. Recommended next step: continue execution.',
+      recommendationType: 'continue_execution',
+      expectedImpact: 'Execution can progress without scope ambiguity.',
+    });
+
+    if (this.state.status === 'planning' && this.state.checkpointState === 'awaiting_input') {
+      this.state.checkpointState = 'running';
+      await this.persist();
+      this.ctx.waitUntil(this.execute());
+      return new Response(JSON.stringify({ resumed: true }));
+    }
+
+    return new Response(JSON.stringify({ resumed: false, reason: 'not_waiting' }));
+  }
+
+  private async ensureFoundationApproved(): Promise<boolean> {
+    if (!this.state) return false;
+    const row = await this.appEnv.DB.prepare(
+      `SELECT id, status
+       FROM foundation_packs
+       WHERE task_id = ?
+       ORDER BY updated_at DESC
+       LIMIT 1`
+    )
+      .bind(this.state.taskId)
+      .first<{ id: string; status: string }>()
+      .catch(() => null);
+
+    if (row && row.status === 'approved') return true;
+
+    this.state.status = 'planning';
+    this.state.activePhase = 'define';
+    this.state.checkpointState = 'awaiting_input';
+    this.state.outputData.foundationGate = {
+      blocked: true,
+      requiredStatus: 'approved',
+      observedStatus: row?.status || 'missing',
+      message: 'Foundation pack approval is required before development execution can start.',
+      checkedAt: new Date().toISOString(),
+    };
+    this.broadcast('foundation_state', {
+      taskId: this.state.taskId,
+      foundationStatus: row?.status || 'missing',
+      requiredStatus: 'approved',
+      blocked: true,
+      message: 'Foundation pack approval is required before development execution can start.',
+    });
+    this.broadcast('momentum_nudge', {
+      taskId: this.state.taskId,
+      message: 'Review and approve the foundation pack to unlock execution.',
+      recommendationType: 'approve_foundation',
+    });
+    await this.persist();
+    return false;
+  }
+
   private async execute(): Promise<void> {
     if (!this.state) return;
 
-    this.state.startedAt = new Date().toISOString();
+    this.state.startedAt = this.state.startedAt || new Date().toISOString();
     this.state.status = 'planning';
     this.state.activePhase = 'define';
     this.state.checkpointState = 'running';
@@ -252,6 +346,10 @@ export class TaskOrchestrator extends DurableObject {
     });
 
     try {
+      if (!(await this.ensureFoundationApproved())) {
+        return;
+      }
+
       await this.ensureManagedSandbox();
       await this.ensureAgentSquad();
       await this.ensureRequiredSecrets();
@@ -333,10 +431,17 @@ export class TaskOrchestrator extends DurableObject {
       this.state.status = 'completed';
       this.state.completedAt = new Date().toISOString();
       this.state.checkpointState = 'idle';
+      await this.ensureTaskOutcomeRecord();
       await this.persist();
       await this.emitCoordinatorStatus('completed', 'Execution completed successfully.', {
         totalTokens: this.state.tokensUsed,
         totalCostCents: this.state.costCents,
+      });
+      this.broadcast('outcome_charge_preview', {
+        taskId: this.state.taskId,
+        creditsDelta: -1,
+        eventType: 'charge_preview',
+        message: 'Outcome can be accepted to apply credit charge.',
       });
       this.broadcast('complete', {
         status: 'completed',
@@ -784,6 +889,13 @@ Rules:
       pendingCommentCount: await this.pendingCommentCount(),
       message: 'Checkpoint reached. Founder changes will be applied before execution resumes.',
     });
+    this.broadcast('coach_recommendation', {
+      taskId: this.state.taskId,
+      recommendationType: 'checkpoint_review',
+      phase,
+      message: `Review ${phase} checkpoint changes, then continue execution.`,
+      expectedImpact: 'Maintains scope control while preserving momentum.',
+    });
 
     this.state.checkpointState = 'replanning';
     await this.persist();
@@ -805,6 +917,14 @@ Rules:
       activePhase: this.state.activePhase,
       checkpointState: this.state.checkpointState,
     });
+    if (!replanSummary) {
+      this.broadcast('momentum_nudge', {
+        taskId: this.state.taskId,
+        phase,
+        message: 'No revisions were queued. Continue to the next execution segment.',
+        recommendationType: 'continue_execution',
+      });
+    }
 
     await this.persist();
   }
@@ -2059,6 +2179,33 @@ Respond ONLY with JSON in this exact format:
       )
       .run()
       .catch(() => null);
+  }
+
+  private async ensureTaskOutcomeRecord(): Promise<void> {
+    if (!this.state) return;
+    const existing = await this.appEnv.DB.prepare('SELECT id FROM task_outcomes WHERE task_id = ? LIMIT 1')
+      .bind(this.state.taskId)
+      .first<{ id: string }>()
+      .catch(() => null);
+    if (existing?.id) return;
+
+    const now = new Date().toISOString();
+    const candidateOutcomeId = `out_${crypto.randomUUID().slice(0, 12)}`;
+    await this.appEnv.DB.prepare(
+      `INSERT INTO task_outcomes (id, task_id, user_id, status, accepted_at, accepted_by, completed_at, summary, quality_check_status, metadata_json, created_at, updated_at)
+       VALUES (?, ?, ?, 'completed', NULL, NULL, ?, ?, 'pending', '{}', ?, ?)
+       ON CONFLICT(task_id) DO NOTHING`
+    )
+      .bind(
+        candidateOutcomeId,
+        this.state.taskId,
+        this.state.userId,
+        now,
+        `Outcome generated for task ${this.state.taskId}`.slice(0, 500),
+        now,
+        now
+      )
+      .run();
   }
 
   private stream(request: Request): Response {

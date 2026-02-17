@@ -6,16 +6,25 @@ import { useStore } from '@/store';
 import {
   API_BASE,
   USER_ID,
+  acceptOutcome,
   addTaskCollaborator,
+  applyRecommendation,
+  approveFoundationPack,
+  buildMobileProject,
+  createMobileProject,
   createTaskMessage,
   createGoalComment,
   decomposeTaskGraph,
+  getBillingCredits,
+  getBillingLedger,
+  getFoundationPack,
   getSecretAuditEvents,
   getTaskCoordinator,
   getTaskCosts,
   getTaskGraph,
   getSandboxStatus,
   getSecretStatus,
+  listRecommendations,
   listTaskCollaborators,
   listGoalDeliverables,
   listGoalComments,
@@ -33,7 +42,14 @@ import {
   trackAnalytics,
   upsertTaskMemory,
   upsertSecret,
+  reviseFoundationPack,
   type CoordinatorEvent,
+  type CoachRecommendation,
+  type FoundationPack,
+  type MobileProject,
+  type MobileProjectBuild,
+  type OutcomeCreditLedgerEvent,
+  type BillingCreditsSnapshot,
   type SecretAuditEvent,
   type SecretStatusItem,
   type TaskCollaborator,
@@ -94,6 +110,10 @@ function mapTaskToGoal(task: {
   checkpointState?: string;
   activePhase?: string;
   pendingCommentCount?: number;
+  foundationStatus?: 'drafting' | 'needs_review' | 'approved' | 'superseded';
+  foundationPackId?: string | null;
+  outcomeStatus?: string | null;
+  outcomeId?: string | null;
 }): Goal {
   const totalSteps = task.totalSteps || 0;
   const currentStep = task.currentStep || 0;
@@ -113,6 +133,10 @@ function mapTaskToGoal(task: {
     checkpointState: (task.checkpointState as Goal['checkpointState']) || 'idle',
     activePhase: (task.activePhase as Goal['activePhase']) || 'define',
     pendingCommentCount: task.pendingCommentCount || 0,
+    foundationStatus: task.foundationStatus || 'needs_review',
+    foundationPackId: task.foundationPackId || null,
+    outcomeStatus: task.outcomeStatus || null,
+    outcomeId: task.outcomeId || null,
   };
 }
 
@@ -199,6 +223,13 @@ export default function CommandCenter() {
   const [messagesByGoal, setMessagesByGoal] = useState<Record<string, TaskMessage[]>>({});
   const [secretAuditEvents, setSecretAuditEvents] = useState<SecretAuditEvent[]>([]);
   const [governanceLoadingByGoal, setGovernanceLoadingByGoal] = useState<Record<string, boolean>>({});
+  const [foundationByGoal, setFoundationByGoal] = useState<Record<string, FoundationPack | null>>({});
+  const [foundationRevisionDraft, setFoundationRevisionDraft] = useState('');
+  const [recommendationsByGoal, setRecommendationsByGoal] = useState<Record<string, CoachRecommendation[]>>({});
+  const [billingCredits, setBillingCredits] = useState<BillingCreditsSnapshot | null>(null);
+  const [billingLedger, setBillingLedger] = useState<OutcomeCreditLedgerEvent[]>([]);
+  const [mobileByGoal, setMobileByGoal] = useState<Record<string, { project: MobileProject; latestBuild: MobileProjectBuild | null }>>({});
+  const [mobileProjectNameDraft, setMobileProjectNameDraft] = useState('Template-seeded app');
 
   const goals = useStore((s) => s.goals);
   const humanTasks = useStore((s) => s.humanTasks);
@@ -305,6 +336,48 @@ export default function CommandCenter() {
     }
   }, []);
 
+  const refreshFoundation = useCallback(async (goalId: string) => {
+    try {
+      const response = await getFoundationPack(goalId);
+      setFoundationByGoal((prev) => ({ ...prev, [goalId]: response.foundationPack }));
+      if (response.foundationPack) {
+        updateGoal(goalId, {
+          foundationPackId: response.foundationPack.id,
+          foundationStatus: response.foundationPack.status,
+        });
+      }
+    } catch {
+      // best effort refresh
+    }
+  }, [updateGoal]);
+
+  const refreshRecommendations = useCallback(async (goalId: string) => {
+    try {
+      const response = await listRecommendations(goalId);
+      setRecommendationsByGoal((prev) => ({ ...prev, [goalId]: response.recommendations }));
+      const acceptRecommendation = response.recommendations.find((item) => item.actionType === 'accept_outcome');
+      const payloadOutcomeId =
+        (acceptRecommendation?.payload && typeof acceptRecommendation.payload.outcomeId === 'string'
+          ? String(acceptRecommendation.payload.outcomeId)
+          : null) || null;
+      if (payloadOutcomeId) {
+        updateGoal(goalId, { outcomeId: payloadOutcomeId });
+      }
+    } catch {
+      // best effort refresh
+    }
+  }, [updateGoal]);
+
+  const refreshBilling = useCallback(async () => {
+    try {
+      const [credits, ledger] = await Promise.all([getBillingCredits(), getBillingLedger(80)]);
+      setBillingCredits(credits);
+      setBillingLedger(ledger.ledger);
+    } catch {
+      // best effort refresh
+    }
+  }, []);
+
   const scheduleProductivityRefresh = useCallback(
     (goalId: string, delayMs = 500) => {
       const existing = productivityRefreshTimers.current.get(goalId);
@@ -350,6 +423,18 @@ export default function CommandCenter() {
   const selectedGoalMessages = useMemo(
     () => (selectedGoal ? messagesByGoal[selectedGoal.id] || [] : []),
     [selectedGoal, messagesByGoal]
+  );
+  const selectedFoundationPack = useMemo(
+    () => (selectedGoal ? foundationByGoal[selectedGoal.id] || null : null),
+    [selectedGoal, foundationByGoal]
+  );
+  const selectedRecommendations = useMemo(
+    () => (selectedGoal ? recommendationsByGoal[selectedGoal.id] || [] : []),
+    [selectedGoal, recommendationsByGoal]
+  );
+  const selectedMobileState = useMemo(
+    () => (selectedGoal ? mobileByGoal[selectedGoal.id] : undefined),
+    [selectedGoal, mobileByGoal]
   );
   const productivityLoading = Boolean(selectedGoal?.id && productivityLoadingByGoal[selectedGoal.id]);
   const governanceLoading = Boolean(selectedGoal?.id && governanceLoadingByGoal[selectedGoal.id]);
@@ -664,6 +749,82 @@ export default function CommandCenter() {
           void refreshGovernance(goalId);
         },
 
+        onFoundationState: (data) => {
+          if (typeof data.foundationStatus === 'string') {
+            updateGoal(goalId, {
+              foundationStatus: data.foundationStatus as Goal['foundationStatus'],
+              foundationPackId: typeof data.foundationPackId === 'string' ? data.foundationPackId : undefined,
+              checkpointState: data.blocked ? 'awaiting_input' : undefined,
+              updatedAt: new Date().toISOString(),
+            });
+          }
+          addActivity({
+            id: `act_${Date.now()}_foundation`,
+            goalId,
+            goalTitle,
+            type: data.blocked ? 'warning' : 'success',
+            milestoneType: 'define',
+            message: data.message || `Foundation state: ${data.foundationStatus || 'unknown'}`,
+            timestamp: new Date().toISOString(),
+          });
+          void refreshFoundation(goalId);
+          void refreshRecommendations(goalId);
+        },
+
+        onCoachRecommendation: (data) => {
+          addActivity({
+            id: `act_${Date.now()}_coach`,
+            goalId,
+            goalTitle,
+            type: 'info',
+            milestoneType: 'plan',
+            message: data.message || data.title || 'Recommendation available',
+            detail: data.expectedImpact || data.rationale || undefined,
+            timestamp: new Date().toISOString(),
+          });
+          void refreshRecommendations(goalId);
+        },
+
+        onMomentumNudge: (data) => {
+          addActivity({
+            id: `act_${Date.now()}_nudge`,
+            goalId,
+            goalTitle,
+            type: 'warning',
+            milestoneType: 'system',
+            message: data.message || 'Momentum nudge received',
+            detail: data.recommendationType || data.recommendedActionType || undefined,
+            timestamp: new Date().toISOString(),
+          });
+        },
+
+        onOutcomeChargePreview: (data) => {
+          addActivity({
+            id: `act_${Date.now()}_charge_preview`,
+            goalId,
+            goalTitle,
+            type: 'info',
+            milestoneType: 'deliver',
+            message: data.message || 'Outcome charge preview ready',
+            detail: `${data.creditsDelta || -1} credit`,
+            timestamp: new Date().toISOString(),
+          });
+        },
+
+        onOutcomeCharged: (data) => {
+          addActivity({
+            id: `act_${Date.now()}_charged`,
+            goalId,
+            goalTitle,
+            type: 'success',
+            milestoneType: 'deliver',
+            message: data.message || 'Outcome charge applied',
+            detail: `${data.creditsDelta || -1} credit`,
+            timestamp: new Date().toISOString(),
+          });
+          void refreshBilling();
+        },
+
         onComplete: (data) => {
           updateGoal(goalId, {
             status: 'completed',
@@ -685,6 +846,9 @@ export default function CommandCenter() {
           });
           void refreshProductivity(goalId);
           void refreshGovernance(goalId);
+          void refreshRecommendations(goalId);
+          void refreshFoundation(goalId);
+          void refreshBilling();
           cleanups.current.delete(goalId);
           openStreamGoalIds.current.delete(goalId);
           syncConnectedState();
@@ -741,7 +905,19 @@ export default function CommandCenter() {
 
       cleanups.current.set(goalId, cleanup);
     },
-    [updateGoal, addActivity, upsertHumanTask, syncConnectedState, refreshComments, scheduleProductivityRefresh, refreshProductivity, refreshGovernance]
+    [
+      updateGoal,
+      addActivity,
+      upsertHumanTask,
+      syncConnectedState,
+      refreshComments,
+      scheduleProductivityRefresh,
+      refreshProductivity,
+      refreshGovernance,
+      refreshFoundation,
+      refreshRecommendations,
+      refreshBilling,
+    ]
   );
 
   useEffect(() => {
@@ -765,11 +941,13 @@ export default function CommandCenter() {
 
     const hydrate = async () => {
       try {
-        const [{ tasks }, humanTaskResponse, secretResponse, secretAuditResponse] = await Promise.all([
+        const [{ tasks }, humanTaskResponse, secretResponse, secretAuditResponse, billingCreditsResponse, billingLedgerResponse] = await Promise.all([
           listGoals(100),
           listHumanTasks(),
           getSecretStatus(),
           getSecretAuditEvents(20),
+          getBillingCredits(),
+          getBillingLedger(80),
         ]);
         if (cancelled) return;
 
@@ -781,6 +959,8 @@ export default function CommandCenter() {
         for (const entry of secretResponse.secrets) statusMap[entry.provider] = entry;
         setSecretStatus(statusMap);
         setSecretAuditEvents(secretAuditResponse.events);
+        setBillingCredits(billingCreditsResponse);
+        setBillingLedger(billingLedgerResponse.ledger);
 
         if (mappedGoals[0]) {
           setSelectedGoalId(mappedGoals[0].id);
@@ -788,6 +968,8 @@ export default function CommandCenter() {
           refreshDeliverables(mappedGoals[0].id);
           refreshProductivity(mappedGoals[0].id);
           refreshGovernance(mappedGoals[0].id);
+          refreshFoundation(mappedGoals[0].id);
+          refreshRecommendations(mappedGoals[0].id);
         }
 
         mappedGoals
@@ -813,7 +995,18 @@ export default function CommandCenter() {
     return () => {
       cancelled = true;
     };
-  }, [setGoals, setHumanTasks, attachStream, addActivity, refreshComments, refreshDeliverables, refreshProductivity, refreshGovernance]);
+  }, [
+    setGoals,
+    setHumanTasks,
+    attachStream,
+    addActivity,
+    refreshComments,
+    refreshDeliverables,
+    refreshProductivity,
+    refreshGovernance,
+    refreshFoundation,
+    refreshRecommendations,
+  ]);
 
   useEffect(() => {
     if (selectedGoal?.id) {
@@ -821,8 +1014,19 @@ export default function CommandCenter() {
       refreshDeliverables(selectedGoal.id, deliverablesFilter);
       refreshProductivity(selectedGoal.id);
       refreshGovernance(selectedGoal.id);
+      refreshFoundation(selectedGoal.id);
+      refreshRecommendations(selectedGoal.id);
     }
-  }, [selectedGoal?.id, refreshComments, refreshDeliverables, deliverablesFilter, refreshProductivity, refreshGovernance]);
+  }, [
+    selectedGoal?.id,
+    refreshComments,
+    refreshDeliverables,
+    deliverablesFilter,
+    refreshProductivity,
+    refreshGovernance,
+    refreshFoundation,
+    refreshRecommendations,
+  ]);
 
   useEffect(() => {
     let cancelled = false;
@@ -856,8 +1060,19 @@ export default function CommandCenter() {
       refreshDeliverables(goalId, deliverablesFilter);
       refreshProductivity(goalId);
       refreshGovernance(goalId);
+      refreshFoundation(goalId);
+      refreshRecommendations(goalId);
     },
-    [attachStream, refreshComments, refreshDeliverables, deliverablesFilter, refreshProductivity, refreshGovernance]
+    [
+      attachStream,
+      refreshComments,
+      refreshDeliverables,
+      deliverablesFilter,
+      refreshProductivity,
+      refreshGovernance,
+      refreshFoundation,
+      refreshRecommendations,
+    ]
   );
 
   const submitComment = useCallback(async () => {
@@ -974,6 +1189,95 @@ export default function CommandCenter() {
     await refreshGovernance(selectedGoal.id);
   }, [selectedGoal, selectedGoalAgentRows, refreshGovernance]);
 
+  const handleApproveFoundation = useCallback(async () => {
+    if (!selectedGoal) return;
+    const response = await approveFoundationPack(selectedGoal.id);
+    setFoundationByGoal((prev) => ({ ...prev, [selectedGoal.id]: response.foundationPack }));
+    updateGoal(selectedGoal.id, {
+      foundationStatus: response.foundationPack.status,
+      foundationPackId: response.foundationPack.id,
+      checkpointState: 'running',
+      updatedAt: new Date().toISOString(),
+    });
+    await trackAnalytics([{ name: 'foundation_approved', properties: { goalId: selectedGoal.id } }]).catch(() => {});
+    await refreshRecommendations(selectedGoal.id);
+  }, [selectedGoal, updateGoal, refreshRecommendations]);
+
+  const handleRequestFoundationRevisions = useCallback(async () => {
+    if (!selectedGoal || !foundationRevisionDraft.trim()) return;
+    const response = await reviseFoundationPack(selectedGoal.id, {
+      note: foundationRevisionDraft.trim(),
+      executionStrategySummary: foundationRevisionDraft.trim(),
+      status: 'needs_review',
+    });
+    setFoundationByGoal((prev) => ({ ...prev, [selectedGoal.id]: response.foundationPack }));
+    updateGoal(selectedGoal.id, {
+      foundationStatus: response.foundationPack.status,
+      foundationPackId: response.foundationPack.id,
+      checkpointState: 'awaiting_input',
+      updatedAt: new Date().toISOString(),
+    });
+    setFoundationRevisionDraft('');
+    await trackAnalytics([{ name: 'foundation_revision_requested', properties: { goalId: selectedGoal.id } }]).catch(() => {});
+    await refreshRecommendations(selectedGoal.id);
+  }, [selectedGoal, foundationRevisionDraft, updateGoal, refreshRecommendations]);
+
+  const handleApplyRecommendation = useCallback(async (recommendationId: string) => {
+    const response = await applyRecommendation(recommendationId);
+    await trackAnalytics([{ name: 'recommendation_applied', properties: { recommendationId } }]).catch(() => {});
+    if (response.taskId) {
+      await Promise.all([
+        refreshRecommendations(response.taskId),
+        refreshFoundation(response.taskId),
+        refreshBilling(),
+      ]);
+    }
+  }, [refreshRecommendations, refreshFoundation, refreshBilling]);
+
+  const handleAcceptSelectedOutcome = useCallback(async () => {
+    if (!selectedGoal?.outcomeId) return;
+    const response = await acceptOutcome(selectedGoal.outcomeId);
+    updateGoal(selectedGoal.id, {
+      outcomeStatus: response.idempotent ? selectedGoal.outcomeStatus || 'accepted' : 'accepted',
+      updatedAt: new Date().toISOString(),
+    });
+    await trackAnalytics([{ name: 'outcome_accepted', properties: { goalId: selectedGoal.id, outcomeId: response.outcomeId } }]).catch(() => {});
+    await refreshBilling();
+    await refreshRecommendations(selectedGoal.id);
+  }, [selectedGoal, updateGoal, refreshBilling, refreshRecommendations]);
+
+  const handleCreateMobileProject = useCallback(async () => {
+    if (!selectedGoal) return;
+    const created = await createMobileProject({
+      taskId: selectedGoal.id,
+      name: mobileProjectNameDraft.trim() || 'Template-seeded app',
+      templateSlug: 'starter',
+    });
+    setMobileByGoal((prev) => ({
+      ...prev,
+      [selectedGoal.id]: {
+        project: created.project,
+        latestBuild: null,
+      },
+    }));
+    await trackAnalytics([{ name: 'mobile_project_created', properties: { goalId: selectedGoal.id } }]).catch(() => {});
+  }, [selectedGoal, mobileProjectNameDraft]);
+
+  const handleBuildMobileProject = useCallback(async () => {
+    if (!selectedGoal) return;
+    const mobile = mobileByGoal[selectedGoal.id];
+    if (!mobile?.project?.id) return;
+    const built = await buildMobileProject(mobile.project.id);
+    setMobileByGoal((prev) => ({
+      ...prev,
+      [selectedGoal.id]: {
+        project: { ...mobile.project, status: built.build.status, updatedAt: new Date().toISOString() },
+        latestBuild: built.build,
+      },
+    }));
+    await trackAnalytics([{ name: 'mobile_project_built', properties: { goalId: selectedGoal.id } }]).catch(() => {});
+  }, [selectedGoal, mobileByGoal]);
+
   return (
     <div className="h-screen overflow-hidden p-3 md:p-4">
       {CLERK_AUTH_ENABLED ? <ClerkTokenBridge /> : null}
@@ -981,9 +1285,9 @@ export default function CommandCenter() {
         <header className="flex flex-col md:flex-row md:items-end md:justify-between gap-3 pb-4 border-b border-[var(--border)]">
           <div>
             <p className="mono-face text-[10px] tracking-[0.2em] text-[var(--muted-foreground)] uppercase">AgentBox</p>
-            <h1 className="display-face text-3xl md:text-4xl leading-none">Ship outcomes, not prompts.</h1>
+            <h1 className="display-face text-3xl md:text-4xl leading-none">See your first accepted outcome.</h1>
             <p className="text-xs md:text-sm text-[var(--foreground-soft)] mt-1">
-              Founder Product Loop: Preview / Execute / Decide / Deliver
+              AI prepares the foundation, you approve, execution starts with clear next actions.
             </p>
             <div className="mt-2">
               <Link
@@ -1029,7 +1333,7 @@ export default function CommandCenter() {
                     <div>
                       <p className="display-face text-lg">Nothing shipping yet</p>
                       <p className="text-xs text-[var(--muted-foreground)]">
-                        Chat your first goal, preview the blueprint, then begin development.
+                        Describe your first goal, approve the foundation pack, then start execution.
                       </p>
                     </div>
                   </div>
@@ -1235,6 +1539,157 @@ export default function CommandCenter() {
                   </div>
                 </>
               )}
+            </div>
+
+            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+              <div className="flex items-center justify-between mb-1">
+                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">
+                  Foundation Pack
+                </p>
+                <span className="mono-face text-[10px] text-[var(--muted-foreground)]">
+                  {selectedFoundationPack?.status || selectedGoal?.foundationStatus || 'needs_review'}
+                </span>
+              </div>
+              {!selectedGoal ? (
+                <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to review the foundation pack.</p>
+              ) : !selectedFoundationPack ? (
+                <p className="text-[10px] text-[var(--muted-foreground)]">
+                  Foundation pack is being prepared. Refresh recommendations in a few seconds.
+                </p>
+              ) : (
+                <>
+                  <p className="text-[10px] text-[var(--foreground-soft)] line-clamp-3">
+                    {selectedFoundationPack.objectiveStatement}
+                  </p>
+                  <p className="mono-face text-[9px] text-[var(--muted-foreground)] mt-1">
+                    Revision {selectedFoundationPack.revisionCount} · Updated {new Date(selectedFoundationPack.updatedAt).toLocaleString()}
+                  </p>
+                  <textarea
+                    value={foundationRevisionDraft}
+                    onChange={(event) => setFoundationRevisionDraft(event.target.value)}
+                    placeholder="Request revisions (scope, assumptions, constraints, risks)."
+                    className="w-full mt-1.5 bg-[var(--background-alt)] border border-[var(--border)] rounded-md px-2 py-1 text-[10px] min-h-[56px]"
+                  />
+                  <div className="flex items-center gap-1.5 mt-1.5">
+                    <button
+                      onClick={handleApproveFoundation}
+                      disabled={selectedFoundationPack.status === 'approved'}
+                      className="text-[10px] px-2 py-1 rounded border border-[var(--accent)] disabled:opacity-40"
+                    >
+                      Approve Foundation Pack
+                    </button>
+                    <button
+                      onClick={handleRequestFoundationRevisions}
+                      disabled={!foundationRevisionDraft.trim()}
+                      className="text-[10px] px-2 py-1 rounded border border-[var(--border)] disabled:opacity-40"
+                    >
+                      Request Revisions
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+              <div className="flex items-center justify-between mb-1">
+                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">
+                  Recommended Next Actions
+                </p>
+                <span className="mono-face text-[10px] text-[var(--muted-foreground)]">
+                  {selectedRecommendations.length} active
+                </span>
+              </div>
+              {!selectedGoal ? (
+                <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to view recommendations.</p>
+              ) : selectedRecommendations.length === 0 ? (
+                <p className="text-[10px] text-[var(--muted-foreground)]">No recommendations yet.</p>
+              ) : (
+                <div className="max-h-[140px] overflow-y-auto space-y-1 pr-1">
+                  {selectedRecommendations.map((recommendation) => (
+                    <div key={recommendation.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                      <p className="text-[10px] text-[var(--foreground)]">{recommendation.title}</p>
+                      <p className="text-[10px] text-[var(--foreground-soft)]">{recommendation.rationale}</p>
+                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">{recommendation.expectedImpact}</p>
+                      <button
+                        onClick={() => handleApplyRecommendation(recommendation.id)}
+                        disabled={recommendation.status !== 'active'}
+                        className="mt-1 text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)] disabled:opacity-40"
+                      >
+                        {recommendation.status === 'active' ? 'Apply Recommended' : 'Applied'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+              <div className="flex items-center justify-between mb-1">
+                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">
+                  Outcome Credits
+                </p>
+                <span className="mono-face text-[10px] text-[var(--muted-foreground)]">
+                  balance: {billingCredits?.account.creditsBalance ?? 0}
+                </span>
+              </div>
+              <p className="text-[10px] text-[var(--foreground-soft)]">
+                Pending charge preview: {billingCredits?.pendingChargePreview ?? 0} accepted outcome(s)
+              </p>
+              <div className="flex items-center gap-1.5 mt-1">
+                <button
+                  onClick={handleAcceptSelectedOutcome}
+                  disabled={!selectedGoal?.outcomeId}
+                  className="text-[10px] px-2 py-1 rounded border border-[var(--accent)] disabled:opacity-40"
+                >
+                  Accept Outcome
+                </button>
+              </div>
+              <div className="max-h-[90px] overflow-y-auto space-y-1 pr-1 mt-1">
+                {billingLedger.slice(0, 4).map((event) => (
+                  <div key={event.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                    <p className="mono-face text-[9px] text-[var(--muted-foreground)]">{event.eventType}</p>
+                    <p className="text-[10px] text-[var(--foreground-soft)]">{event.creditsDelta} credit</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+              <div className="flex items-center justify-between mb-1">
+                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">
+                  Mobile Builder
+                </p>
+                <span className="mono-face text-[10px] text-[var(--muted-foreground)]">
+                  {selectedMobileState?.project.status || 'not started'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  value={mobileProjectNameDraft}
+                  onChange={(event) => setMobileProjectNameDraft(event.target.value)}
+                  placeholder="Project name"
+                  className="flex-1 bg-[var(--background-alt)] border border-[var(--border)] rounded-md px-2 py-1 text-[10px]"
+                />
+                <button
+                  onClick={handleCreateMobileProject}
+                  disabled={!selectedGoal}
+                  className="text-[10px] px-2 py-1 rounded border border-[var(--border)] disabled:opacity-40"
+                >
+                  Create
+                </button>
+                <button
+                  onClick={handleBuildMobileProject}
+                  disabled={!selectedMobileState?.project?.id}
+                  className="text-[10px] px-2 py-1 rounded border border-[var(--border)] disabled:opacity-40"
+                >
+                  Build
+                </button>
+              </div>
+              {selectedMobileState?.latestBuild ? (
+                <p className="text-[10px] text-[var(--foreground-soft)] mt-1">
+                  Latest build: {selectedMobileState.latestBuild.status}
+                </p>
+              ) : null}
             </div>
 
             <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">

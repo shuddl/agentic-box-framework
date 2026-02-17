@@ -18,6 +18,13 @@ interface RequestContext {
 type CheckpointMode = 'phase' | 'milestone';
 type CommentIntent = 'note' | 'change_request';
 type TaskAccessRole = 'owner' | 'editor' | 'viewer';
+type FoundationPackStatus = 'drafting' | 'needs_review' | 'approved' | 'superseded';
+type RecommendationActionType =
+  | 'approve_foundation'
+  | 'revise_foundation'
+  | 'review_launch_artifacts'
+  | 'accept_outcome'
+  | 'queue_replan_note';
 
 interface AuthResult {
   ok: boolean;
@@ -28,6 +35,7 @@ interface AuthResult {
 
 const GOAL_TYPES: GoalType[] = ['build', 'grow', 'operate', 'custom'];
 const CHECKPOINT_MODES: CheckpointMode[] = ['phase', 'milestone'];
+const FOUNDATION_STATUSES: FoundationPackStatus[] = ['drafting', 'needs_review', 'approved', 'superseded'];
 const SECRET_PROVIDERS = ['anthropic', 'openai', 'github', 'stripe', 'resend'] as const;
 type SecretProvider = (typeof SECRET_PROVIDERS)[number];
 const TASK_ROLE_RANK: Record<TaskAccessRole, number> = {
@@ -124,6 +132,42 @@ export default {
       }
       if (path.match(/^\/api\/tasks\/[\w-]+\/costs$/) && request.method === 'GET') {
         return handleGetTaskCosts(request, path.split('/')[3], env, requestContext);
+      }
+      if (path === '/api/foundation-packs' && request.method === 'POST') {
+        return handleCreateFoundationPack(request, env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/foundation-pack$/) && request.method === 'GET') {
+        return handleGetFoundationPack(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/foundation-pack$/) && request.method === 'PATCH') {
+        return handleReviseFoundationPack(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/foundation-pack\/approve$/) && request.method === 'POST') {
+        return handleApproveFoundationPack(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/recommendations\/[\w-]+$/) && request.method === 'GET') {
+        return handleListRecommendations(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/recommendations\/[\w-]+\/apply$/) && request.method === 'POST') {
+        return handleApplyRecommendation(request, path.split('/')[3], env, requestContext);
+      }
+      if (path === '/api/mobile/projects' && request.method === 'POST') {
+        return handleCreateMobileProject(request, env, requestContext);
+      }
+      if (path.match(/^\/api\/mobile\/projects\/[\w-]+\/build$/) && request.method === 'POST') {
+        return handleBuildMobileProject(request, path.split('/')[4], env, requestContext);
+      }
+      if (path.match(/^\/api\/mobile\/projects\/[\w-]+\/status$/) && request.method === 'GET') {
+        return handleGetMobileProjectStatus(request, path.split('/')[4], env, requestContext);
+      }
+      if (path === '/api/billing/credits' && request.method === 'GET') {
+        return handleGetBillingCredits(request, env, requestContext);
+      }
+      if (path === '/api/billing/ledger' && request.method === 'GET') {
+        return handleGetBillingLedger(request, env, requestContext);
+      }
+      if (path.match(/^\/api\/outcomes\/[\w-]+\/accept$/) && request.method === 'POST') {
+        return handleAcceptOutcome(request, path.split('/')[3], env, requestContext);
       }
 
       if (path === '/api/human-tasks' && request.method === 'GET') {
@@ -354,6 +398,44 @@ async function handleCreateTask(
     )
     .run();
 
+  const foundationDraft = buildFoundationDraft(body.instruction, title);
+  const foundationPackId = `fp_${crypto.randomUUID().slice(0, 12)}`;
+  await env.DB.prepare(
+    `INSERT INTO foundation_packs (id, task_id, user_id, status, objective_statement, assumptions_json, constraints_json, scope_boundaries_json, acceptance_criteria_json, risk_register_json, execution_strategy_summary, revision_count, approved_at, created_at, updated_at)
+     VALUES (?, ?, ?, 'needs_review', ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`
+  )
+    .bind(
+      foundationPackId,
+      taskId,
+      requestContext.userId,
+      foundationDraft.objectiveStatement,
+      JSON.stringify(foundationDraft.assumptions),
+      JSON.stringify(foundationDraft.constraints),
+      JSON.stringify(foundationDraft.scopeBoundaries),
+      JSON.stringify(foundationDraft.acceptanceCriteria),
+      JSON.stringify(foundationDraft.riskRegister),
+      foundationDraft.executionStrategySummary,
+      now,
+      now
+    )
+    .run()
+    .catch(() => null);
+
+  await env.DB.prepare(
+    `INSERT INTO foundation_pack_events (id, foundation_pack_id, task_id, user_id, from_status, to_status, note, metadata_json, created_at)
+     VALUES (?, ?, ?, ?, NULL, 'needs_review', ?, '{}', ?)`
+  )
+    .bind(
+      `fpe_${crypto.randomUUID().slice(0, 12)}`,
+      foundationPackId,
+      taskId,
+      requestContext.userId,
+      'Foundation pack drafted from first instruction.',
+      now
+    )
+    .run()
+    .catch(() => null);
+
   const orchestratorId = env.TASK_ORCHESTRATOR.idFromName(taskId);
   const orchestrator = env.TASK_ORCHESTRATOR.get(orchestratorId);
 
@@ -390,7 +472,57 @@ async function handleListTasks(request: Request, env: Env, requestContext: Reque
   const limit = Number.isNaN(rawLimit) ? 20 : Math.min(Math.max(rawLimit, 1), 100);
 
   const result = await env.DB.prepare(
-    'SELECT id, user_id, goal_type, title, description, status, current_step, total_steps, artifacts, llm_tokens_used, checkpoint_mode, requirements_json, active_phase, checkpoint_state, pending_comment_count, created_at, updated_at, completed_at FROM tasks WHERE user_id = ? ORDER BY created_at DESC LIMIT ?'
+    `SELECT
+       id,
+       user_id,
+       goal_type,
+       title,
+       description,
+       status,
+       current_step,
+       total_steps,
+       artifacts,
+       llm_tokens_used,
+       checkpoint_mode,
+       requirements_json,
+       active_phase,
+       checkpoint_state,
+       pending_comment_count,
+       (
+         SELECT status
+         FROM foundation_packs fp
+         WHERE fp.task_id = tasks.id AND fp.status <> 'superseded'
+         ORDER BY fp.updated_at DESC
+         LIMIT 1
+       ) as foundation_status,
+       (
+         SELECT id
+         FROM foundation_packs fp
+         WHERE fp.task_id = tasks.id AND fp.status <> 'superseded'
+         ORDER BY fp.updated_at DESC
+         LIMIT 1
+       ) as foundation_pack_id,
+       (
+         SELECT status
+         FROM task_outcomes to2
+         WHERE to2.task_id = tasks.id
+         ORDER BY to2.updated_at DESC
+         LIMIT 1
+       ) as outcome_status,
+       (
+         SELECT id
+         FROM task_outcomes to2
+         WHERE to2.task_id = tasks.id
+         ORDER BY to2.updated_at DESC
+         LIMIT 1
+       ) as outcome_id,
+       created_at,
+       updated_at,
+       completed_at
+     FROM tasks
+     WHERE user_id = ?
+     ORDER BY created_at DESC
+     LIMIT ?`
   )
     .bind(requestContext.userId, limit)
     .all();
@@ -411,6 +543,10 @@ async function handleListTasks(request: Request, env: Env, requestContext: Reque
     activePhase: r.active_phase || 'define',
     checkpointState: r.checkpoint_state || 'idle',
     pendingCommentCount: r.pending_comment_count || 0,
+    foundationStatus: (r.foundation_status as FoundationPackStatus) || 'needs_review',
+    foundationPackId: r.foundation_pack_id || null,
+    outcomeStatus: (r.outcome_status as string) || null,
+    outcomeId: r.outcome_id || null,
     runtimeVersion: 'v1',
     source: 'legacy',
     eventSequence: null,
@@ -435,6 +571,13 @@ async function handleGetTask(
     .bind(taskId)
     .first();
   if (!r) return json(request, env, { error: 'Task not found' }, 404);
+
+  const foundationRow = await getLatestFoundationPack(env, taskId);
+  const outcomeRow = await env.DB
+    .prepare('SELECT id, status, accepted_at, completed_at FROM task_outcomes WHERE task_id = ? ORDER BY updated_at DESC LIMIT 1')
+    .bind(taskId)
+    .first<{ id: string; status: string; accepted_at: string | null; completed_at: string | null }>()
+    .catch(() => null);
 
   let runtimeVersion: 'v1' | 'v2' = 'v1';
   let source: 'legacy' | 'runtime_v2' = 'legacy';
@@ -512,6 +655,13 @@ async function handleGetTask(
     activePhase: r.active_phase || 'define',
     checkpointState,
     pendingCommentCount: r.pending_comment_count || 0,
+    foundationPackId: foundationRow?.id || null,
+    foundationStatus: (foundationRow?.status as FoundationPackStatus) || 'needs_review',
+    foundationApprovedAt: foundationRow?.approved_at || null,
+    outcomeId: outcomeRow?.id || null,
+    outcomeStatus: outcomeRow?.status || null,
+    outcomeAcceptedAt: outcomeRow?.accepted_at || null,
+    outcomeCompletedAt: outcomeRow?.completed_at || null,
     runtimeVersion,
     source,
     eventSequence,
@@ -1685,6 +1835,766 @@ async function handleGetTaskCosts(
   });
 }
 
+async function handleCreateFoundationPack(
+  request: Request,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const body = await readJsonBody<{
+    taskId?: string;
+    objectiveStatement?: string;
+    assumptions?: string[];
+    constraints?: string[];
+    scopeBoundaries?: string[];
+    acceptanceCriteria?: string[];
+    riskRegister?: string[];
+    executionStrategySummary?: string;
+    status?: FoundationPackStatus;
+  }>(request);
+
+  const taskId = String(body.taskId || '').trim();
+  if (!taskId) return json(request, env, { error: 'taskId is required' }, 400);
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'editor');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const task = await env.DB.prepare('SELECT id, title, description FROM tasks WHERE id = ? LIMIT 1')
+    .bind(taskId)
+    .first<{ id: string; title: string; description: string }>();
+  if (!task) return json(request, env, { error: 'Task not found' }, 404);
+
+  const defaults = buildFoundationDraft(task.description, task.title);
+  const status: FoundationPackStatus =
+    FOUNDATION_STATUSES.includes(body.status as FoundationPackStatus) && body.status !== 'superseded'
+      ? (body.status as FoundationPackStatus)
+      : 'needs_review';
+  const now = new Date().toISOString();
+  const id = `fp_${crypto.randomUUID().slice(0, 12)}`;
+  await env.DB.prepare(
+    `INSERT INTO foundation_packs (id, task_id, user_id, status, objective_statement, assumptions_json, constraints_json, scope_boundaries_json, acceptance_criteria_json, risk_register_json, execution_strategy_summary, revision_count, approved_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`
+  )
+    .bind(
+      id,
+      taskId,
+      requestContext.userId,
+      status,
+      (body.objectiveStatement || defaults.objectiveStatement).slice(0, 800),
+      JSON.stringify(normalizeStringList(body.assumptions ?? defaults.assumptions, 12)),
+      JSON.stringify(normalizeStringList(body.constraints ?? defaults.constraints, 12)),
+      JSON.stringify(normalizeStringList(body.scopeBoundaries ?? defaults.scopeBoundaries, 12)),
+      JSON.stringify(normalizeStringList(body.acceptanceCriteria ?? defaults.acceptanceCriteria, 12)),
+      JSON.stringify(normalizeStringList(body.riskRegister ?? defaults.riskRegister, 12)),
+      (body.executionStrategySummary || defaults.executionStrategySummary).slice(0, 1200),
+      now,
+      now
+    )
+    .run();
+
+  await env.DB.prepare(
+    `INSERT INTO foundation_pack_events (id, foundation_pack_id, task_id, user_id, from_status, to_status, note, metadata_json, created_at)
+     VALUES (?, ?, ?, ?, NULL, ?, 'Created foundation pack.', '{}', ?)`
+  )
+    .bind(`fpe_${crypto.randomUUID().slice(0, 12)}`, id, taskId, requestContext.userId, status, now)
+    .run()
+    .catch(() => null);
+
+  await emitTaskRuntimeEvent(env, taskId, 'foundation_state', {
+    taskId,
+    foundationPackId: id,
+    foundationStatus: status,
+    message: status === 'approved' ? 'Foundation pack approved.' : 'Foundation pack ready for review.',
+  });
+  if (status === 'approved') {
+    await notifyFoundationApproved(env, taskId);
+  }
+
+  const created = await env.DB.prepare('SELECT * FROM foundation_packs WHERE id = ? LIMIT 1')
+    .bind(id)
+    .first<Record<string, unknown>>();
+  return json(request, env, { foundationPack: serializeFoundationPack(created || {}) }, 201);
+}
+
+async function handleGetFoundationPack(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'viewer');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+  const row = await getLatestFoundationPack(env, taskId);
+  if (!row) return json(request, env, { foundationPack: null }, 200);
+  return json(request, env, { foundationPack: serializeFoundationPack(row) });
+}
+
+async function handleReviseFoundationPack(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'editor');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const body = await readJsonBody<{
+    objectiveStatement?: string;
+    assumptions?: string[];
+    constraints?: string[];
+    scopeBoundaries?: string[];
+    acceptanceCriteria?: string[];
+    riskRegister?: string[];
+    executionStrategySummary?: string;
+    status?: FoundationPackStatus;
+    note?: string;
+  }>(request);
+
+  const existing = await getLatestFoundationPack(env, taskId);
+  if (!existing) {
+    return handleCreateFoundationPack(
+      new Request(request.url, {
+        method: 'POST',
+        headers: request.headers,
+        body: JSON.stringify({ ...body, taskId }),
+      }),
+      env,
+      requestContext
+    );
+  }
+
+  const now = new Date().toISOString();
+  const nextStatus: FoundationPackStatus =
+    FOUNDATION_STATUSES.includes(body.status as FoundationPackStatus) && body.status !== 'superseded'
+      ? (body.status as FoundationPackStatus)
+      : 'needs_review';
+
+  const objectiveStatement = String(body.objectiveStatement || existing.objective_statement || '').trim();
+  const assumptions = normalizeStringList(
+    body.assumptions ?? parseJson((existing.assumptions_json as string) || '[]', []),
+    12
+  );
+  const constraints = normalizeStringList(
+    body.constraints ?? parseJson((existing.constraints_json as string) || '[]', []),
+    12
+  );
+  const scopeBoundaries = normalizeStringList(
+    body.scopeBoundaries ?? parseJson((existing.scope_boundaries_json as string) || '[]', []),
+    12
+  );
+  const acceptanceCriteria = normalizeStringList(
+    body.acceptanceCriteria ?? parseJson((existing.acceptance_criteria_json as string) || '[]', []),
+    12
+  );
+  const riskRegister = normalizeStringList(
+    body.riskRegister ?? parseJson((existing.risk_register_json as string) || '[]', []),
+    12
+  );
+  const executionStrategySummary = String(
+    body.executionStrategySummary || existing.execution_strategy_summary || ''
+  ).trim();
+
+  let activePackId = String(existing.id || '');
+  if (String(existing.status || '') === 'approved') {
+    await env.DB.prepare('UPDATE foundation_packs SET status = ?, updated_at = ? WHERE id = ?')
+      .bind('superseded', now, activePackId)
+      .run();
+    activePackId = `fp_${crypto.randomUUID().slice(0, 12)}`;
+    await env.DB.prepare(
+      `INSERT INTO foundation_packs (id, task_id, user_id, status, objective_statement, assumptions_json, constraints_json, scope_boundaries_json, acceptance_criteria_json, risk_register_json, execution_strategy_summary, revision_count, approved_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+    )
+      .bind(
+        activePackId,
+        taskId,
+        requestContext.userId,
+        nextStatus,
+        objectiveStatement.slice(0, 800),
+        JSON.stringify(assumptions),
+        JSON.stringify(constraints),
+        JSON.stringify(scopeBoundaries),
+        JSON.stringify(acceptanceCriteria),
+        JSON.stringify(riskRegister),
+        executionStrategySummary.slice(0, 1200),
+        Number(existing.revision_count || 0) + 1,
+        now,
+        now
+      )
+      .run();
+  } else {
+    await env.DB.prepare(
+      `UPDATE foundation_packs
+       SET status = ?, objective_statement = ?, assumptions_json = ?, constraints_json = ?, scope_boundaries_json = ?, acceptance_criteria_json = ?, risk_register_json = ?, execution_strategy_summary = ?, updated_at = ?
+       WHERE id = ?`
+    )
+      .bind(
+        nextStatus,
+        objectiveStatement.slice(0, 800),
+        JSON.stringify(assumptions),
+        JSON.stringify(constraints),
+        JSON.stringify(scopeBoundaries),
+        JSON.stringify(acceptanceCriteria),
+        JSON.stringify(riskRegister),
+        executionStrategySummary.slice(0, 1200),
+        now,
+        activePackId
+      )
+      .run();
+  }
+
+  await env.DB.prepare(
+    `INSERT INTO foundation_pack_events (id, foundation_pack_id, task_id, user_id, from_status, to_status, note, metadata_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, '{}', ?)`
+  )
+    .bind(
+      `fpe_${crypto.randomUUID().slice(0, 12)}`,
+      activePackId,
+      taskId,
+      requestContext.userId,
+      String(existing.status || null),
+      nextStatus,
+      (body.note || 'Foundation pack revised.').slice(0, 1000),
+      now
+    )
+    .run()
+    .catch(() => null);
+
+  await emitTaskRuntimeEvent(env, taskId, 'foundation_state', {
+    taskId,
+    foundationPackId: activePackId,
+    foundationStatus: nextStatus,
+    message: nextStatus === 'approved' ? 'Foundation pack approved.' : 'Foundation pack revised.',
+  });
+  if (nextStatus === 'approved') {
+    await notifyFoundationApproved(env, taskId);
+  }
+
+  const row = await env.DB.prepare('SELECT * FROM foundation_packs WHERE id = ? LIMIT 1')
+    .bind(activePackId)
+    .first<Record<string, unknown>>();
+  return json(request, env, { foundationPack: serializeFoundationPack(row || {}) });
+}
+
+async function handleApproveFoundationPack(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'editor');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const approved = await approveFoundationPackForTask(env, taskId, requestContext.userId, 'Foundation pack approved.');
+  if (!approved) return json(request, env, { error: 'Foundation pack not found' }, 404);
+
+  await emitTaskRuntimeEvent(env, taskId, 'foundation_state', {
+    taskId,
+    foundationPackId: approved.id,
+    foundationStatus: 'approved',
+    message: 'Foundation pack approved. Execution is unlocked.',
+  });
+  await emitTaskRuntimeEvent(env, taskId, 'coach_recommendation', {
+    taskId,
+    message: 'Foundation approved. Recommended next step: continue execution.',
+    recommendationType: 'continue_execution',
+    expectedImpact: 'Development can start safely.',
+  });
+  await notifyFoundationApproved(env, taskId);
+  return json(request, env, { foundationPack: serializeFoundationPack(approved) });
+}
+
+async function handleListRecommendations(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'viewer');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  await ensureTaskRecommendations(env, taskId, requestContext.userId);
+  const rows = await env.DB.prepare(
+    `SELECT id, task_id, user_id, title, rationale, expected_impact, action_type, payload_json, status, applied_at, created_at, updated_at
+     FROM coach_recommendations
+     WHERE task_id = ? AND status IN ('active', 'applied')
+     ORDER BY created_at DESC
+     LIMIT 20`
+  )
+    .bind(taskId)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  return json(request, env, {
+    recommendations: rows.results.map((row) => ({
+      id: row.id,
+      taskId: row.task_id,
+      userId: row.user_id,
+      title: row.title,
+      rationale: row.rationale,
+      expectedImpact: row.expected_impact,
+      actionType: row.action_type,
+      payload: parseJson((row.payload_json as string) || '{}', {}),
+      status: row.status,
+      appliedAt: row.applied_at,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    })),
+  });
+}
+
+async function handleApplyRecommendation(
+  request: Request,
+  recommendationId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const row = await env.DB.prepare(
+    `SELECT id, task_id, user_id, title, rationale, expected_impact, action_type, payload_json, status
+     FROM coach_recommendations
+     WHERE id = ?
+     LIMIT 1`
+  )
+    .bind(recommendationId)
+    .first<{
+      id: string;
+      task_id: string;
+      user_id: string;
+      title: string;
+      rationale: string;
+      expected_impact: string;
+      action_type: RecommendationActionType;
+      payload_json: string;
+      status: string;
+    }>();
+  if (!row) return json(request, env, { error: 'Recommendation not found' }, 404);
+
+  const access = await requireTaskAccessRole(env, row.task_id, requestContext.userId, 'editor');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+  if (row.status === 'applied') {
+    return json(request, env, { applied: true, recommendationId: row.id, taskId: row.task_id, idempotent: true });
+  }
+
+  const payload = parseJson<Record<string, unknown>>(row.payload_json || '{}', {});
+  const now = new Date().toISOString();
+  let appliedEffect = false;
+
+  if (row.action_type === 'approve_foundation') {
+    const approved = await approveFoundationPackForTask(
+      env,
+      row.task_id,
+      requestContext.userId,
+      'Applied recommendation: approve foundation.'
+    );
+    if (!approved) {
+      return json(request, env, { error: 'Foundation pack not found for approval.' }, 409);
+    }
+    await notifyFoundationApproved(env, row.task_id);
+    await emitTaskRuntimeEvent(env, row.task_id, 'foundation_state', {
+      taskId: row.task_id,
+      foundationStatus: 'approved',
+      message: 'Foundation approved via recommendation.',
+    });
+    appliedEffect = true;
+  } else if (row.action_type === 'queue_replan_note') {
+    const note = String(payload.note || 'Refine scope and execution strategy before next cycle.').slice(0, 1200);
+    const commentId = `cmt_${crypto.randomUUID().slice(0, 12)}`;
+    await env.DB.prepare(
+      `INSERT INTO task_comments (id, task_id, user_id, message, intent, applied_at_checkpoint, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'change_request', NULL, ?, ?)`
+    )
+      .bind(commentId, row.task_id, requestContext.userId, note, now, now)
+      .run();
+    await env.DB.prepare(
+      `UPDATE tasks
+       SET pending_comment_count = (
+         SELECT COUNT(*) FROM task_comments WHERE task_id = ? AND applied_at_checkpoint IS NULL
+       ),
+       updated_at = ?
+       WHERE id = ?`
+    )
+      .bind(row.task_id, now, row.task_id)
+      .run();
+    const orchestrator = env.TASK_ORCHESTRATOR.get(env.TASK_ORCHESTRATOR.idFromName(row.task_id));
+    await orchestrator.fetch(
+      new Request('https://internal/comment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          commentId,
+          message: note,
+          intent: 'change_request',
+          userId: requestContext.userId,
+          createdAt: now,
+        }),
+      })
+    );
+    appliedEffect = true;
+  } else if (row.action_type === 'accept_outcome') {
+    const outcomeId = String(payload.outcomeId || '');
+    if (!outcomeId) {
+      return json(request, env, { error: 'Recommendation is missing an outcome id.' }, 409);
+    }
+    const accepted = await acceptOutcomeById(env, outcomeId, requestContext.userId, row.task_id);
+    if (!accepted) {
+      return json(request, env, { error: 'Outcome not found for acceptance.' }, 409);
+    }
+    await emitTaskRuntimeEvent(env, row.task_id, 'outcome_charge_preview', {
+      taskId: accepted.taskId,
+      outcomeId: accepted.outcomeId,
+      creditsDelta: accepted.chargeCreditsDelta,
+      message: 'Charging outcome credit on acceptance.',
+    });
+    await emitTaskRuntimeEvent(env, row.task_id, 'outcome_charged', {
+      taskId: accepted.taskId,
+      outcomeId: accepted.outcomeId,
+      creditsDelta: accepted.chargeCreditsDelta,
+      eventType: accepted.chargeEventType,
+      message: accepted.idempotent ? 'Outcome already charged (idempotent).' : 'Outcome charged successfully.',
+    });
+    appliedEffect = true;
+  } else {
+    return json(request, env, { error: 'Unsupported recommendation action type.' }, 400);
+  }
+
+  if (!appliedEffect) return json(request, env, { error: 'Recommendation produced no side effects.' }, 409);
+
+  await env.DB.prepare('UPDATE coach_recommendations SET status = ?, applied_at = ?, updated_at = ? WHERE id = ?')
+    .bind('applied', now, now, row.id)
+    .run();
+
+  await emitTaskRuntimeEvent(env, row.task_id, 'coach_recommendation', {
+    recommendationId: row.id,
+    taskId: row.task_id,
+    status: 'applied',
+    actionType: row.action_type,
+    message: `Applied recommendation: ${row.title}`,
+  });
+
+  return json(request, env, { applied: true, recommendationId: row.id, taskId: row.task_id });
+}
+
+async function handleCreateMobileProject(
+  request: Request,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const body = await readJsonBody<{
+    taskId?: string;
+    name?: string;
+    templateSlug?: string;
+    config?: Record<string, unknown>;
+  }>(request);
+  const taskId = String(body.taskId || '').trim();
+  if (!taskId) return json(request, env, { error: 'taskId is required' }, 400);
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'editor');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const approved = await isFoundationApproved(env, taskId);
+  if (!approved) {
+    return json(request, env, { error: 'Foundation pack must be approved before mobile project creation.' }, 409);
+  }
+
+  const now = new Date().toISOString();
+  const id = `mob_${crypto.randomUUID().slice(0, 12)}`;
+  const templateSlug = String(body.templateSlug || 'starter').trim().slice(0, 80) || 'starter';
+  const name = String(body.name || 'Mobile Project').trim().slice(0, 140) || 'Mobile Project';
+  await env.DB.prepare(
+    `INSERT INTO mobile_projects (id, task_id, user_id, name, template_slug, status, config_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?)`
+  )
+    .bind(id, taskId, requestContext.userId, name, templateSlug, JSON.stringify(body.config || {}), now, now)
+    .run();
+
+  return json(request, env, {
+    project: {
+      id,
+      taskId,
+      userId: requestContext.userId,
+      name,
+      templateSlug,
+      status: 'draft',
+      config: body.config || {},
+      createdAt: now,
+      updatedAt: now,
+    },
+  }, 201);
+}
+
+async function handleBuildMobileProject(
+  request: Request,
+  projectId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const project = await env.DB.prepare(
+    `SELECT id, task_id, user_id, name, template_slug, status, config_json
+     FROM mobile_projects
+     WHERE id = ?
+     LIMIT 1`
+  )
+    .bind(projectId)
+    .first<{
+      id: string;
+      task_id: string;
+      user_id: string;
+      name: string;
+      template_slug: string;
+      status: string;
+      config_json: string;
+    }>();
+  if (!project) return json(request, env, { error: 'Project not found' }, 404);
+
+  const access = await requireTaskAccessRole(env, project.task_id, requestContext.userId, 'editor');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+  if (!(await isFoundationApproved(env, project.task_id))) {
+    return json(request, env, { error: 'Foundation pack must be approved before mobile build.' }, 409);
+  }
+
+  const now = new Date().toISOString();
+  const buildId = `mb_${crypto.randomUUID().slice(0, 12)}`;
+  const buildLog = [
+    { at: now, status: 'queued', message: 'Build queued from command center.' },
+    { at: now, status: 'building', message: 'Template scaffold generated and build pipeline started.' },
+    { at: now, status: 'ready', message: 'Build completed with downloadable package summary.' },
+  ];
+  const filename = `mobile-build-${project.id}.json`;
+  const r2Key = `workspaces/${requestContext.userId}/${project.task_id}/${project.id}/${buildId}/${filename}`;
+  const artifactBody = JSON.stringify(
+    {
+      projectId: project.id,
+      taskId: project.task_id,
+      templateSlug: project.template_slug,
+      generatedAt: now,
+      checklist: [
+        'Project scaffold generated',
+        'Build state machine transitioned to ready',
+        'Submission remains behind human approval',
+      ],
+      config: parseJson(project.config_json || '{}', {}),
+    },
+    null,
+    2
+  );
+  await env.WORKSPACES.put(r2Key, artifactBody, { httpMetadata: { contentType: 'application/json' } });
+
+  await env.DB.prepare(
+    `INSERT INTO mobile_project_builds (id, project_id, task_id, user_id, status, build_log, artifact_json, error_message, created_at, started_at, completed_at, updated_at)
+     VALUES (?, ?, ?, ?, 'ready', ?, ?, NULL, ?, ?, ?, ?)`
+  )
+    .bind(
+      buildId,
+      project.id,
+      project.task_id,
+      requestContext.userId,
+      JSON.stringify(buildLog),
+      JSON.stringify({
+        filename,
+        mimeType: 'application/json',
+        r2Key,
+        size: artifactBody.length,
+      }),
+      now,
+      now,
+      now,
+      now
+    )
+    .run();
+
+  await env.DB.prepare('UPDATE mobile_projects SET status = ?, updated_at = ? WHERE id = ?')
+    .bind('ready', now, project.id)
+    .run();
+
+  return json(request, env, {
+    build: {
+      id: buildId,
+      projectId: project.id,
+      taskId: project.task_id,
+      status: 'ready',
+      buildLog,
+      artifact: {
+        filename,
+        mimeType: 'application/json',
+        r2Key,
+      },
+      createdAt: now,
+      updatedAt: now,
+      completedAt: now,
+    },
+  }, 201);
+}
+
+async function handleGetMobileProjectStatus(
+  request: Request,
+  projectId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const project = await env.DB.prepare(
+    `SELECT id, task_id, user_id, name, template_slug, status, config_json, created_at, updated_at
+     FROM mobile_projects
+     WHERE id = ?
+     LIMIT 1`
+  )
+    .bind(projectId)
+    .first<Record<string, unknown>>();
+  if (!project) return json(request, env, { error: 'Project not found' }, 404);
+
+  const access = await requireTaskAccessRole(env, String(project.task_id || ''), requestContext.userId, 'viewer');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const build = await env.DB.prepare(
+    `SELECT id, project_id, task_id, status, build_log, artifact_json, error_message, created_at, started_at, completed_at, updated_at
+     FROM mobile_project_builds
+     WHERE project_id = ?
+     ORDER BY created_at DESC
+     LIMIT 1`
+  )
+    .bind(projectId)
+    .first<Record<string, unknown>>();
+
+  return json(request, env, {
+    project: {
+      id: project.id,
+      taskId: project.task_id,
+      userId: project.user_id,
+      name: project.name,
+      templateSlug: project.template_slug,
+      status: project.status,
+      config: parseJson((project.config_json as string) || '{}', {}),
+      createdAt: project.created_at,
+      updatedAt: project.updated_at,
+    },
+    latestBuild: build
+      ? {
+          id: build.id,
+          projectId: build.project_id,
+          taskId: build.task_id,
+          status: build.status,
+          buildLog: parseJson((build.build_log as string) || '[]', []),
+          artifact: parseJson((build.artifact_json as string) || '{}', {}),
+          errorMessage: build.error_message,
+          createdAt: build.created_at,
+          startedAt: build.started_at,
+          completedAt: build.completed_at,
+          updatedAt: build.updated_at,
+        }
+      : null,
+  });
+}
+
+async function handleGetBillingCredits(
+  request: Request,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  await ensureOutcomeCreditAccount(env, requestContext.userId);
+  const account = await env.DB.prepare(
+    'SELECT user_id, plan_name, credits_balance, shadow_mode, created_at, updated_at FROM outcome_credit_accounts WHERE user_id = ? LIMIT 1'
+  )
+    .bind(requestContext.userId)
+    .first<{
+      user_id: string;
+      plan_name: string;
+      credits_balance: number;
+      shadow_mode: number;
+      created_at: string;
+      updated_at: string;
+    }>();
+
+  const pendingOutcomePreview = await env.DB.prepare(
+    `SELECT COUNT(*) as count
+     FROM task_outcomes o
+     WHERE o.user_id = ?
+       AND o.status IN ('pending_review', 'completed')
+       AND NOT EXISTS (
+         SELECT 1 FROM outcome_credit_ledger l
+         WHERE l.outcome_id = o.id
+           AND l.event_type = 'charge_applied'
+       )`
+  )
+    .bind(requestContext.userId)
+    .first<{ count: number }>();
+
+  return json(request, env, {
+    account: {
+      userId: account?.user_id || requestContext.userId,
+      planName: account?.plan_name || 'individual',
+      creditsBalance: Number(account?.credits_balance || 0),
+      shadowMode: Number(account?.shadow_mode || 1) === 1,
+      createdAt: account?.created_at || null,
+      updatedAt: account?.updated_at || null,
+    },
+    pendingChargePreview: Number(pendingOutcomePreview?.count || 0),
+    chargeUnitCredits: 1,
+  });
+}
+
+async function handleGetBillingLedger(
+  request: Request,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const url = new URL(request.url);
+  const rawLimit = Number(url.searchParams.get('limit') || '80');
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.round(rawLimit), 1), 250) : 80;
+  const rows = await env.DB.prepare(
+    `SELECT id, user_id, outcome_id, task_id, event_type, credits_delta, idempotency_key, status, metadata_json, created_at
+     FROM outcome_credit_ledger
+     WHERE user_id = ?
+     ORDER BY created_at DESC
+     LIMIT ?`
+  )
+    .bind(requestContext.userId, limit)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  return json(request, env, {
+    ledger: rows.results.map((row) => ({
+      id: row.id,
+      userId: row.user_id,
+      outcomeId: row.outcome_id,
+      taskId: row.task_id,
+      eventType: row.event_type,
+      creditsDelta: Number(row.credits_delta || 0),
+      idempotencyKey: row.idempotency_key,
+      status: row.status,
+      metadata: parseJson((row.metadata_json as string) || '{}', {}),
+      createdAt: row.created_at,
+    })),
+  });
+}
+
+async function handleAcceptOutcome(
+  request: Request,
+  outcomeId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const accepted = await acceptOutcomeById(env, outcomeId, requestContext.userId);
+  if (!accepted) return json(request, env, { error: 'Outcome not found' }, 404);
+
+  await emitTaskRuntimeEvent(env, accepted.taskId, 'outcome_charge_preview', {
+    taskId: accepted.taskId,
+    outcomeId: accepted.outcomeId,
+    creditsDelta: accepted.chargeCreditsDelta,
+    message: 'Charging outcome credit on acceptance.',
+  });
+  await emitTaskRuntimeEvent(env, accepted.taskId, 'outcome_charged', {
+    taskId: accepted.taskId,
+    outcomeId: accepted.outcomeId,
+    creditsDelta: accepted.chargeCreditsDelta,
+    eventType: accepted.chargeEventType,
+    message: accepted.idempotent ? 'Outcome already charged (idempotent).' : 'Outcome charged successfully.',
+  });
+
+  return json(request, env, {
+    accepted: true,
+    outcomeId: accepted.outcomeId,
+    taskId: accepted.taskId,
+    chargeCreditsDelta: accepted.chargeCreditsDelta,
+    chargeEventType: accepted.chargeEventType,
+    idempotent: accepted.idempotent,
+  });
+}
+
 async function handleSandboxStatus(
   request: Request,
   userIdPath: string,
@@ -2630,6 +3540,438 @@ function validateTaskGraph(nodes: TaskGraphNodeRecord[]): { valid: boolean; erro
 
   if (visited !== nodes.length) return { valid: false, error: 'Task graph contains a dependency cycle.' };
   return { valid: true };
+}
+
+function normalizeStringList(input: unknown, maxItems = 12): string[] {
+  if (!Array.isArray(input)) return [];
+  return input
+    .map((value) => String(value || '').trim())
+    .filter(Boolean)
+    .slice(0, maxItems)
+    .map((value) => value.slice(0, 240));
+}
+
+function buildFoundationDraft(instruction: string, title: string) {
+  const compact = instruction.replace(/\s+/g, ' ').trim();
+  const objectiveStatement = compact.slice(0, 700) || `Deliver outcome for ${title}.`;
+  return {
+    objectiveStatement,
+    assumptions: [
+      'The user prefers conversation-first guidance over blank forms.',
+      'Execution should wait until the foundation pack is explicitly approved.',
+      'Deliverables must be concrete, downloadable, and reviewable.',
+    ],
+    constraints: [
+      'Keep initial scope constrained to a high-confidence launch artifact path.',
+      'Preserve existing API contract compatibility for current clients.',
+      'Prioritize reliability evidence over feature breadth.',
+    ],
+    scopeBoundaries: [
+      'Focus on define -> execute -> decide -> deliver for a single user account.',
+      'Defer authentication refactors to a later phase.',
+      'Avoid introducing unrelated redesign work.',
+    ],
+    acceptanceCriteria: [
+      'Foundation pack is approved before build/deploy actions execute.',
+      'Users can revise assumptions/constraints with deterministic updates.',
+      'System emits clear state events for review, approval, and resume.',
+    ],
+    riskRegister: [
+      'Risk: ambiguous scope before approval. Mitigation: explicit approval gate.',
+      'Risk: stalled momentum. Mitigation: recommendation + nudge events.',
+      'Risk: duplicate charging. Mitigation: idempotent outcome credit ledger.',
+    ],
+    executionStrategySummary:
+      'Stage execution with deterministic checkpoints, explicit approval boundaries, and evidence-producing deliverables.',
+  };
+}
+
+function serializeFoundationPack(row: Record<string, unknown>) {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    userId: row.user_id,
+    status: (row.status as FoundationPackStatus) || 'drafting',
+    objectiveStatement: row.objective_statement || '',
+    assumptions: normalizeStringList(parseJson((row.assumptions_json as string) || '[]', []), 30),
+    constraints: normalizeStringList(parseJson((row.constraints_json as string) || '[]', []), 30),
+    scopeBoundaries: normalizeStringList(parseJson((row.scope_boundaries_json as string) || '[]', []), 30),
+    acceptanceCriteria: normalizeStringList(parseJson((row.acceptance_criteria_json as string) || '[]', []), 30),
+    riskRegister: normalizeStringList(parseJson((row.risk_register_json as string) || '[]', []), 30),
+    executionStrategySummary: row.execution_strategy_summary || '',
+    revisionCount: Number(row.revision_count || 0),
+    approvedAt: row.approved_at || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+async function getLatestFoundationPack(env: Env, taskId: string): Promise<Record<string, unknown> | null> {
+  return env.DB
+    .prepare(
+      `SELECT *
+       FROM foundation_packs
+       WHERE task_id = ? AND status <> 'superseded'
+       ORDER BY updated_at DESC
+       LIMIT 1`
+    )
+    .bind(taskId)
+    .first<Record<string, unknown>>()
+    .catch(() => null);
+}
+
+async function isFoundationApproved(env: Env, taskId: string): Promise<boolean> {
+  const row = await env.DB.prepare(
+    `SELECT id
+     FROM foundation_packs
+     WHERE task_id = ? AND status = 'approved'
+     ORDER BY updated_at DESC
+     LIMIT 1`
+  )
+    .bind(taskId)
+    .first()
+    .catch(() => null);
+  return Boolean(row);
+}
+
+async function approveFoundationPackForTask(
+  env: Env,
+  taskId: string,
+  userId: string,
+  note: string
+): Promise<Record<string, unknown> | null> {
+  const row = await getLatestFoundationPack(env, taskId);
+  if (!row) return null;
+  const now = new Date().toISOString();
+  await env.DB.prepare('UPDATE foundation_packs SET status = ?, approved_at = ?, updated_at = ? WHERE id = ?')
+    .bind('approved', now, now, row.id)
+    .run();
+  await env.DB.prepare(
+    `INSERT INTO foundation_pack_events (id, foundation_pack_id, task_id, user_id, from_status, to_status, note, metadata_json, created_at)
+     VALUES (?, ?, ?, ?, ?, 'approved', ?, '{}', ?)`
+  )
+    .bind(
+      `fpe_${crypto.randomUUID().slice(0, 12)}`,
+      row.id,
+      taskId,
+      userId,
+      String(row.status || 'needs_review'),
+      note.slice(0, 1000),
+      now
+    )
+    .run()
+    .catch(() => null);
+  return env.DB.prepare('SELECT * FROM foundation_packs WHERE id = ? LIMIT 1')
+    .bind(row.id)
+    .first<Record<string, unknown>>();
+}
+
+async function ensureTaskRecommendations(env: Env, taskId: string, userId: string): Promise<void> {
+  const active = await env.DB.prepare(
+    `SELECT id
+     FROM coach_recommendations
+     WHERE task_id = ? AND status = 'active'
+     ORDER BY created_at DESC
+     LIMIT 1`
+  )
+    .bind(taskId)
+    .first<{ id: string }>()
+    .catch(() => null);
+  if (active) return;
+
+  const task = await env.DB.prepare('SELECT id, status, updated_at FROM tasks WHERE id = ? LIMIT 1')
+    .bind(taskId)
+    .first<{ id: string; status: string; updated_at: string }>()
+    .catch(() => null);
+  if (!task) return;
+
+  const foundation = await getLatestFoundationPack(env, taskId);
+  let actionType: RecommendationActionType = 'review_launch_artifacts';
+  let title = 'Review launch artifact quality checklist';
+  let rationale = 'A quality self-check keeps output trust high before acceptance.';
+  let expectedImpact = 'Higher acceptance rates with fewer manual interventions.';
+  let payload: Record<string, unknown> = {};
+
+  if (!foundation || String(foundation.status) !== 'approved') {
+    actionType = foundation ? 'approve_foundation' : 'revise_foundation';
+    title = foundation ? 'Approve the foundation pack' : 'Draft and review foundation pack';
+    rationale = 'Execution is intentionally blocked until foundation assumptions and scope are approved.';
+    expectedImpact = 'Unlocks development with aligned scope and lower regression risk.';
+    payload = { foundationPackId: foundation?.id || null };
+  } else if (String(task.status) === 'completed') {
+    const outcomeId = await ensureTaskOutcomeExists(env, taskId, userId);
+    actionType = 'accept_outcome';
+    title = 'Accept the completed outcome';
+    rationale = 'Outcome-credit charging only happens after accepted completion.';
+    expectedImpact = 'Finalizes the run and keeps billing aligned with accepted value.';
+    payload = { outcomeId };
+  } else if (String(task.status) === 'failed') {
+    actionType = 'queue_replan_note';
+    title = 'Queue a replan note';
+    rationale = 'A targeted replan at checkpoint usually recovers failed execution cycles.';
+    expectedImpact = 'Restores momentum without discarding current work.';
+    payload = { note: 'Refocus the plan on narrower acceptance criteria and retry.' };
+  }
+
+  const now = new Date().toISOString();
+  const recommendationId = `rec_${crypto.randomUUID().slice(0, 12)}`;
+  await env.DB.prepare(
+    `INSERT INTO coach_recommendations (id, task_id, user_id, title, rationale, expected_impact, action_type, payload_json, status, applied_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?)`
+  )
+    .bind(
+      recommendationId,
+      taskId,
+      userId,
+      title,
+      rationale,
+      expectedImpact,
+      actionType,
+      JSON.stringify(payload),
+      now,
+      now
+    )
+    .run()
+    .catch(() => null);
+
+  const updatedAtMs = new Date(task.updated_at || now).getTime();
+  const isStale = Date.now() - updatedAtMs > 15 * 60 * 1000;
+  if (isStale && (String(task.status) === 'planning' || String(task.status) === 'executing')) {
+    await emitTaskRuntimeEvent(env, taskId, 'momentum_nudge', {
+      taskId,
+      message: 'No recent movement detected. Apply the recommended next step to keep momentum.',
+      recommendedActionType: actionType,
+      recommendationId,
+    });
+  }
+
+  await emitTaskRuntimeEvent(env, taskId, 'coach_recommendation', {
+    recommendationId,
+    taskId,
+    title,
+    rationale,
+    expectedImpact,
+    actionType,
+  });
+}
+
+async function ensureTaskOutcomeExists(env: Env, taskId: string, userId: string): Promise<string> {
+  const existing = await env.DB.prepare('SELECT id FROM task_outcomes WHERE task_id = ? LIMIT 1')
+    .bind(taskId)
+    .first<{ id: string }>()
+    .catch(() => null);
+  if (existing?.id) return existing.id;
+
+  const task = await env.DB.prepare('SELECT title, status FROM tasks WHERE id = ? LIMIT 1')
+    .bind(taskId)
+    .first<{ title: string; status: string }>()
+    .catch(() => null);
+  const now = new Date().toISOString();
+  const candidateOutcomeId = `out_${crypto.randomUUID().slice(0, 12)}`;
+  await env.DB.prepare(
+    `INSERT INTO task_outcomes (id, task_id, user_id, status, accepted_at, accepted_by, completed_at, summary, quality_check_status, metadata_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, 'pending', '{}', ?, ?)
+     ON CONFLICT(task_id) DO NOTHING`
+  )
+    .bind(
+      candidateOutcomeId,
+      taskId,
+      userId,
+      task?.status === 'completed' ? 'completed' : 'pending_review',
+      task?.status === 'completed' ? now : null,
+      `Outcome generated for task: ${task?.title || taskId}`.slice(0, 500),
+      now,
+      now
+    )
+    .run();
+
+  const ensured = await env.DB.prepare('SELECT id FROM task_outcomes WHERE task_id = ? LIMIT 1')
+    .bind(taskId)
+    .first<{ id: string }>();
+  if (ensured?.id) return ensured.id;
+  throw new Error(`Failed to ensure task outcome for task ${taskId}.`);
+}
+
+async function ensureOutcomeCreditAccount(env: Env, userId: string): Promise<void> {
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    `INSERT INTO outcome_credit_accounts (user_id, plan_name, credits_balance, shadow_mode, created_at, updated_at)
+     VALUES (?, 'individual', 0, 1, ?, ?)
+     ON CONFLICT(user_id) DO NOTHING`
+  )
+    .bind(userId, now, now)
+    .run()
+    .catch(() => null);
+}
+
+async function acceptOutcomeById(
+  env: Env,
+  outcomeId: string,
+  actorUserId: string,
+  expectedTaskId?: string
+): Promise<{
+  outcomeId: string;
+  taskId: string;
+  chargeCreditsDelta: number;
+  chargeEventType: string;
+  idempotent: boolean;
+} | null> {
+  const outcome = await env.DB.prepare(
+    `SELECT id, task_id, user_id, status
+     FROM task_outcomes
+     WHERE id = ?
+     LIMIT 1`
+  )
+    .bind(outcomeId)
+    .first<{ id: string; task_id: string; user_id: string; status: string }>()
+    .catch(() => null);
+  if (!outcome) return null;
+  if (expectedTaskId && outcome.task_id !== expectedTaskId) return null;
+
+  if (outcome.user_id !== actorUserId) {
+    const access = await requireTaskAccessRole(env, outcome.task_id, actorUserId, 'editor');
+    if (!access) return null;
+  }
+
+  const now = new Date().toISOString();
+  await ensureOutcomeCreditAccount(env, outcome.user_id);
+
+  const idempotencyKey = `outcome_accept:${outcome.id}`;
+  const existingCharge = await env.DB.prepare(
+    `SELECT id, event_type, credits_delta
+     FROM outcome_credit_ledger
+     WHERE idempotency_key = ?
+     LIMIT 1`
+  )
+    .bind(idempotencyKey)
+    .first<{ id: string; event_type: string; credits_delta: number }>()
+    .catch(() => null);
+
+  let idempotent = false;
+  let chargeDelta = -1;
+  let chargeEventType = 'charge_applied';
+  if (existingCharge) {
+    idempotent = true;
+    chargeDelta = Number(existingCharge.credits_delta || -1);
+    chargeEventType = String(existingCharge.event_type || 'charge_applied');
+  } else {
+    const ledgerId = `led_${crypto.randomUUID().slice(0, 12)}`;
+    await env.DB.prepare(
+      `INSERT INTO outcome_credit_ledger (id, user_id, outcome_id, task_id, event_type, credits_delta, idempotency_key, status, metadata_json, created_at)
+       VALUES (?, ?, ?, ?, 'charge_applied', ?, ?, 'posted', ?, ?)`
+    )
+      .bind(
+        ledgerId,
+        outcome.user_id,
+        outcome.id,
+        outcome.task_id,
+        chargeDelta,
+        idempotencyKey,
+        JSON.stringify({
+          actorUserId,
+          chargedOnAcceptance: true,
+        }),
+        now
+      )
+      .run();
+    await env.DB.prepare(
+      'UPDATE outcome_credit_accounts SET credits_balance = credits_balance + ?, updated_at = ? WHERE user_id = ?'
+    )
+      .bind(chargeDelta, now, outcome.user_id)
+      .run();
+  }
+
+  await env.DB.prepare(
+    `UPDATE task_outcomes
+     SET status = 'accepted',
+         accepted_at = COALESCE(accepted_at, ?),
+         accepted_by = COALESCE(accepted_by, ?),
+         completed_at = COALESCE(completed_at, ?),
+         updated_at = ?
+     WHERE id = ?`
+  )
+    .bind(now, actorUserId, now, now, outcome.id)
+    .run();
+
+  return {
+    outcomeId: outcome.id,
+    taskId: outcome.task_id,
+    chargeCreditsDelta: chargeDelta,
+    chargeEventType,
+    idempotent,
+  };
+}
+
+async function notifyFoundationApproved(env: Env, taskId: string): Promise<void> {
+  const orchestrator = env.TASK_ORCHESTRATOR.get(env.TASK_ORCHESTRATOR.idFromName(taskId));
+  const resumeResponse = await orchestrator
+    .fetch(new Request('https://internal/foundation-approved', { method: 'POST' }))
+    .catch(() => null);
+  if (resumeResponse?.ok) return;
+
+  const task = await env.DB.prepare(
+    `SELECT id, user_id, goal_type, description, input_data, checkpoint_mode, requirements_json, canonical_prd, status, current_step, total_steps
+     FROM tasks
+     WHERE id = ?
+     LIMIT 1`
+  )
+    .bind(taskId)
+    .first<{
+      id: string;
+      user_id: string;
+      goal_type: GoalType;
+      description: string;
+      input_data: string;
+      checkpoint_mode: CheckpointMode;
+      requirements_json: string;
+      canonical_prd: string;
+      status: string;
+      current_step: number;
+      total_steps: number;
+    }>()
+    .catch(() => null);
+  if (!task) return;
+
+  const safeToRestart =
+    (task.status === 'planning' || task.status === 'pending') &&
+    Number(task.current_step || 0) === 0 &&
+    Number(task.total_steps || 0) === 0;
+  if (!safeToRestart) return;
+
+  await orchestrator.fetch(
+    new Request('https://internal/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        taskId: task.id,
+        userId: task.user_id,
+        instruction: task.description,
+        goalType: task.goal_type || 'custom',
+        inputs: parseJson(task.input_data || '{}', {}),
+        checkpointMode: task.checkpoint_mode || 'phase',
+        requirements: parseJson(task.requirements_json || '{}', {}),
+        canonicalPrd: task.canonical_prd || task.description,
+      }),
+    })
+  ).catch(() => null);
+}
+
+async function emitTaskRuntimeEvent(
+  env: Env,
+  taskId: string,
+  event: string,
+  data: Record<string, unknown>
+): Promise<void> {
+  const orchestrator = env.TASK_ORCHESTRATOR.get(env.TASK_ORCHESTRATOR.idFromName(taskId));
+  await orchestrator
+    .fetch(
+      new Request('https://internal/emit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event, data }),
+      })
+    )
+    .catch(() => null);
 }
 
 function parseJson<T>(raw: string, fallback: T): T {
