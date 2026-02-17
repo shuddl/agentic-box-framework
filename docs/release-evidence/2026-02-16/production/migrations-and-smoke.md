@@ -11,25 +11,35 @@ Executed remote migrations against D1 `agentbox-core`:
 - `005_interactive_loop.sql`
 - `006_launch_hardening.sql`
 
-Result: success for all migration files (remote bookmark advanced to `00000001-00000025-00005014-1d0e0836498a995bee19792e3225ad7b`).
+Result: success for all migration files.
+Final bookmark: `00000001-00000025-00005014-1d0e0836498a995bee19792e3225ad7b`.
 
 ## Backend Deploy
 
 - `npm run deploy` succeeded.
 - Worker URL: `https://agentbox-engine.spencer-1d4.workers.dev`
-- Version ID: `5f40f3b7-47fb-47c5-b5a3-6132e71b3c20`
+- Version ID: `e0197d31-abd5-4127-aad1-4680ac64b1c4`
 
 ## Smoke Checks
 
 1. `GET /api/health`
 - Result: `200 OK`
-- Body: `{"status":"ok","timestamp":"2026-02-16T17:22:29.331Z","version":"1.1.0"}`
 
-2. `POST /api/tasks` (without Access JWT)
+2. `POST /api/tasks` without Access JWT
 - Result: `401 Unauthorized`
-- Body: `{"error":"Missing Cloudflare Access JWT assertion"}`
+- Error: `Missing Cloudflare Access JWT assertion`
 
-## Blockers to Complete Full Production Smoke
+3. `POST /api/ops/synthetic-failure` without Access JWT
+- Result: `401 Unauthorized`
+- Error: `Missing Cloudflare Access JWT assertion`
 
-- Full authenticated smoke (goal creation, SSE stream, comment/replan, secrets gate, human task lifecycle) is blocked until a valid Cloudflare Access JWT assertion is supplied for this environment.
-- `ACCESS_TEAM_DOMAIN` and `ACCESS_AUDIENCE` are currently placeholder values in `backend/wrangler.toml`, so Access verification is not production-ready yet.
+## Production Blockers to Close
+
+1. Provide valid Cloudflare Access JWT assertion in test flow to execute authenticated smoke:
+   - goal create
+   - SSE stream
+   - comment/replan flows
+   - secrets gate/resume
+   - human task lifecycle
+2. Set real Access values in production vars (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUDIENCE`) instead of placeholders.
+3. Configure and verify `SLACK_ALERT_WEBHOOK` + `OPS_TRIGGER_TOKEN` in production, then rerun synthetic alert validation with authenticated request.

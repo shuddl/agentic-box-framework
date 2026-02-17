@@ -25,15 +25,41 @@ new_classes = ["TaskOrchestrator"]
 
 [vars]
 ENVIRONMENT = "production"
-ALLOWED_ORIGINS = "https://agentbox.prettygood.work"
+ALLOWED_ORIGINS = "https://agentbox-app.pages.dev,https://agentbox.prettygood.work"
 REQUIRE_CLOUDFLARE_ACCESS = "true"
 DEV_BYPASS_AUTH = "false"
 ACCESS_TEAM_DOMAIN = "your-team.cloudflareaccess.com"
 ACCESS_AUDIENCE = "replace-with-access-aud"
-RELEASE_OWNER = "owner@example.com"
-ROLLBACK_OWNER = "owner@example.com"
+RELEASE_OWNER = "spencer@prettygood.work"
+ROLLBACK_OWNER = "spencer@prettygood.work"
 
 # Add ANTHROPIC_API_KEY via: wrangler secret put ANTHROPIC_API_KEY
 # Add SECRETS_ENCRYPTION_KEY via: wrangler secret put SECRETS_ENCRYPTION_KEY
 # Add OPS_TRIGGER_TOKEN via: wrangler secret put OPS_TRIGGER_TOKEN
 # Add SLACK_ALERT_WEBHOOK via: wrangler secret put SLACK_ALERT_WEBHOOK
+
+[env.staging]
+name = "agentbox-engine-staging"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "agentbox-core-staging"
+database_id = "ce87ae6d-5801-47d6-abe8-31ccca377a65"
+
+[[env.staging.r2_buckets]]
+binding = "WORKSPACES"
+bucket_name = "agentbox-workspaces-staging"
+
+[[env.staging.durable_objects.bindings]]
+name = "TASK_ORCHESTRATOR"
+class_name = "TaskOrchestrator"
+
+[env.staging.vars]
+ENVIRONMENT = "staging"
+ALLOWED_ORIGINS = "http://localhost:3000,https://agentbox-app.pages.dev,https://agentbox.prettygood.work"
+REQUIRE_CLOUDFLARE_ACCESS = "false"
+DEV_BYPASS_AUTH = "true"
+ACCESS_TEAM_DOMAIN = "your-team.cloudflareaccess.com"
+ACCESS_AUDIENCE = "replace-with-access-aud"
+RELEASE_OWNER = "spencer@prettygood.work"
+ROLLBACK_OWNER = "spencer@prettygood.work"

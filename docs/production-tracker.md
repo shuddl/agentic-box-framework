@@ -27,10 +27,10 @@ Status legend:
 | QA expansion | in_progress | Founder-loop plus interactive-loop E2E specs are present | Add backend API integration suite in CI (deliverables/sandbox/replan contracts) | QA/FE/BE |
 | Deliverables browser surface | done | Dedicated artifact/preview history panel and API implemented | Add pagination UX + keyboard accessibility pass | FE |
 | Checkpoint + secrets QA expansion | in_progress | E2E scenarios added for runtime comment queue, replan apply, and missing-secret signal | Validate against non-mocked backend in staging | QA/FE/BE |
-| Staging smoke run | blocked | Staging evidence file created; wrangler reports no `[env.staging]` configuration | Provision staging env/resources and execute full remote smoke with evidence | Release/Ops |
-| Production smoke run | blocked | Production migrations + health check completed; authenticated flow blocked by Access/JWT setup | Run full authenticated smoke (goal/SSE/comment/replan/secrets/human-task) with Access JWT and capture evidence | Release/Ops |
-| Alert path validation | blocked | Synthetic endpoint implemented; live alert evidence not captured yet | Trigger synthetic incident with valid Access + ops token and capture Cloudflare+Slack proof | Ops |
-| Release governance | in_progress | Release notes template committed; owner vars added in env config (`owner@example.com` placeholders) | Replace placeholders with actual owners and attach signed release notes artifact | Product/Ops |
+| Staging smoke run | done | Staging env/resources provisioned, remote migrations + smoke evidence captured in release evidence docs | Add Access-enabled staging pass if moving staging auth to strict mode | Release/Ops |
+| Production smoke run | blocked | Production migrations + health check complete; unauthenticated requests correctly blocked by Access | Run full authenticated smoke (goal/SSE/comment/replan/secrets/human-task) with valid Access JWT and capture evidence | Release/Ops |
+| Alert path validation | blocked | Staging synthetic alert endpoint validated; production request blocked by Access JWT requirement | Trigger production synthetic alert with authenticated Access JWT + Slack webhook proof | Ops |
+| Release governance | done | Release/rollback owners assigned (`spencer@prettygood.work`) and release notes artifact added | Keep release notes updated per deployment | Product/Ops |
 | Product analytics | in_progress | Analytics event ingestion endpoint + frontend event publishing baseline added | Build funnel dashboards and retention/error cohorts from captured events | Product |
 | Multi-user collaboration model | in_progress | Task collaborator schema + collaborator APIs + role-aware read access baseline added | Expand role enforcement across all write paths and UI collaboration controls | Product/BE |
 
@@ -39,13 +39,13 @@ Status legend:
 - [x] Access JWT verification implemented
 - [x] One green E2E founder-loop test in CI
 - [x] Interactive checkpoint/comment/replan + encrypted secret APIs implemented
-- [ ] Smoke-test runbook executed in staging and production (evidence linked)
+- [ ] Smoke-test runbook executed in staging and production (production authenticated flow still pending)
 - [ ] Error-alert path validated (synthetic failure, Cloudflare + Slack evidence linked)
-- [ ] Release notes and rollback owner assigned in release evidence folder
+- [x] Release notes and rollback owner assigned in release evidence folder
 
 ## Suggested Next Sprint (Highest ROI)
 
-1. Execute and document staging + production smoke runs.
-2. Run synthetic failure validation in staging + production and attach Cloudflare/Slack evidence.
-3. Add backend API integration suite to CI for deliverables/sandbox/replan contracts.
-4. Provision `env.staging` Cloudflare resources and Access configuration, then rerun full staging smoke.
+1. Complete production authenticated smoke with valid Cloudflare Access JWT assertion.
+2. Configure `SLACK_ALERT_WEBHOOK` in staging/production and capture synthetic alert delivery evidence.
+3. Replace placeholder production Access vars (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUDIENCE`) with real values.
+4. Wire operational metrics into dashboards with alert thresholds.
