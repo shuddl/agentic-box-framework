@@ -8,19 +8,29 @@ fi
 
 API_BASE="${API_BASE:-https://agentbox-engine.spencer-1d4.workers.dev}"
 ACCESS_JWT="${CF_ACCESS_JWT:-${ACCESS_JWT:-}}"
+BEARER_TOKEN="${CLERK_BEARER_TOKEN:-${AUTH_BEARER_TOKEN:-}}"
 USER_ID="${SMOKE_USER_ID:-owner}"
 OPS_TOKEN="${OPS_TRIGGER_TOKEN:-}"
 
-if [[ -z "${ACCESS_JWT}" ]]; then
-  echo "Set CF_ACCESS_JWT or ACCESS_JWT to a valid Cloudflare Access JWT assertion." >&2
+if [[ -z "${ACCESS_JWT}" && -z "${BEARER_TOKEN}" ]]; then
+  echo "Set CF_ACCESS_JWT/ACCESS_JWT (Access mode) or CLERK_BEARER_TOKEN/AUTH_BEARER_TOKEN (Clerk mode)." >&2
   exit 1
 fi
 
 AUTH_HEADERS=(
   -H "Content-Type: application/json"
-  -H "x-user-id: ${USER_ID}"
-  -H "cf-access-jwt-assertion: ${ACCESS_JWT}"
 )
+
+if [[ -n "${ACCESS_JWT}" ]]; then
+  AUTH_HEADERS+=(
+    -H "x-user-id: ${USER_ID}"
+    -H "cf-access-jwt-assertion: ${ACCESS_JWT}"
+  )
+else
+  AUTH_HEADERS+=(
+    -H "Authorization: Bearer ${BEARER_TOKEN}"
+  )
+fi
 
 echo "[1/8] Health"
 curl -sS "${API_BASE}/api/health" | jq .
@@ -37,7 +47,7 @@ fi
 
 echo "[3/8] Stream (first event only)"
 # shellcheck disable=SC2086
-( timeout 8s curl -sS -N "${API_BASE}/api/tasks/${TASK_ID}/stream" -H "cf-access-jwt-assertion: ${ACCESS_JWT}" -H "x-user-id: ${USER_ID}" || true ) | head -n 6
+( timeout 8s curl -sS -N "${API_BASE}/api/tasks/${TASK_ID}/stream" "${AUTH_HEADERS[@]}" || true ) | head -n 6
 
 echo "[4/8] Queue comment"
 curl -sS -X POST "${API_BASE}/api/tasks/${TASK_ID}/comments" "${AUTH_HEADERS[@]}" -d '{"message":"Smoke: confirm checkpoint apply","intent":"note"}' | jq .
@@ -46,10 +56,10 @@ echo "[5/8] Queue replan"
 curl -sS -X POST "${API_BASE}/api/tasks/${TASK_ID}/replan" "${AUTH_HEADERS[@]}" -d '{"prdDelta":"Smoke: adjust delivery narrative","applyAtCheckpoint":true}' | jq .
 
 echo "[6/8] Secret status"
-curl -sS "${API_BASE}/api/secrets/status" -H "cf-access-jwt-assertion: ${ACCESS_JWT}" -H "x-user-id: ${USER_ID}" | jq .
+curl -sS "${API_BASE}/api/secrets/status" "${AUTH_HEADERS[@]}" | jq .
 
 echo "[7/8] Human tasks"
-HUMAN_TASKS="$(curl -sS "${API_BASE}/api/human-tasks" -H "cf-access-jwt-assertion: ${ACCESS_JWT}" -H "x-user-id: ${USER_ID}")"
+HUMAN_TASKS="$(curl -sS "${API_BASE}/api/human-tasks" "${AUTH_HEADERS[@]}")"
 echo "${HUMAN_TASKS}" | jq .
 FIRST_HUMAN_TASK_ID="$(echo "${HUMAN_TASKS}" | jq -r '.humanTasks[0].id // empty')"
 if [[ -n "${FIRST_HUMAN_TASK_ID}" ]]; then
