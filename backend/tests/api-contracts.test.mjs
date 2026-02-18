@@ -13,6 +13,8 @@ const migration010 = readFileSync(new URL('../migrations/010_foundation_packs.sq
 const migration011 = readFileSync(new URL('../migrations/011_outcome_artifacts.sql', import.meta.url), 'utf8');
 const migration012 = readFileSync(new URL('../migrations/012_mobile_projects.sql', import.meta.url), 'utf8');
 const migration013 = readFileSync(new URL('../migrations/013_billing_outcome_credits.sql', import.meta.url), 'utf8');
+const migration014 = readFileSync(new URL('../migrations/014_collaboration_invites.sql', import.meta.url), 'utf8');
+const migration015 = readFileSync(new URL('../migrations/015_secret_audit_export_retention.sql', import.meta.url), 'utf8');
 
 test('deliverables and sandbox APIs are wired', () => {
   assert.ok(indexSource.includes('handleListTaskDeliverables('));
@@ -28,11 +30,16 @@ test('task collaboration and interactive loop routes are present', () => {
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/agents$/)'));
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/objective$/)'));
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/collaborators$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/collaborators\\/invite$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/collaborators\\/[\\w-]+\\/accept$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/collaborators\\/[\\w-]+\\/revoke$/)'));
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/collaborators\\/[^/]+$/)'));
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/graph$/)'));
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/graph\\/decompose$/)'));
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/memory$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/memory\\/retention$/)'));
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/messages$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/messages\\/replay$/)'));
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/coordinator$/)'));
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/costs$/)'));
   assert.ok(indexSource.includes('/api/human-tasks'));
@@ -40,6 +47,8 @@ test('task collaboration and interactive loop routes are present', () => {
 
 test('synthetic alert and analytics endpoints are present', () => {
   assert.match(indexSource, /\/api\/ops\/synthetic-failure/);
+  assert.match(indexSource, /\/api\/ops\/metrics\/runtime-parity/);
+  assert.match(indexSource, /\/api\/ops\/metrics\/reliability/);
   assert.match(indexSource, /\/api\/analytics\/events/);
   assert.match(indexSource, /OPS_TRIGGER_TOKEN/);
 });
@@ -176,7 +185,14 @@ test('secret requirement validation exists for provider list', () => {
   assert.match(indexSource, /SECRET_PROVIDERS/);
   assert.match(indexSource, /\/api\/secrets\/status/);
   assert.match(indexSource, /\/api\/secrets\/audit/);
+  assert.match(indexSource, /\/api\/secrets\/audit\/export/);
   assert.match(indexSource, /\/api\/secrets/);
+});
+
+test('collaboration invite and retention schema exists', () => {
+  assert.match(migration014, /CREATE TABLE IF NOT EXISTS task_collaboration_invites/);
+  assert.match(migration015, /CREATE TABLE IF NOT EXISTS task_memory_retention_policies/);
+  assert.match(migration015, /CREATE TABLE IF NOT EXISTS task_message_replays/);
 });
 
 test('task role hierarchy enforcement helpers are present', () => {

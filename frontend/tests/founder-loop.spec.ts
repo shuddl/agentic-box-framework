@@ -372,6 +372,6 @@ test('shows empty-state guidance before first goal is launched', async ({ page }
   await page.goto('/');
 
   await expect(page.getByText('Nothing shipping yet')).toBeVisible();
-  await expect(page.getByText('Chat your first goal, preview the blueprint, then begin development.')).toBeVisible();
+  await expect(page.getByText('Describe your first goal, approve the foundation pack, then start execution.')).toBeVisible();
   await expect(page.getByText('No blockers')).toBeVisible();
 });

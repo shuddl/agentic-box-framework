@@ -3,8 +3,8 @@ import { expect, test } from '@playwright/test';
 test('landing route opens with chat-first flow and preview-first gating', async ({ page }) => {
   await page.goto('/landing');
 
-  await expect(page.getByRole('heading', { name: 'Launch like a product demo, not a form.' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Instant Founder Chat' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'See My First Outcome' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Conversation-First Command Intake' })).toBeVisible();
 
   const beginButton = page.getByRole('button', { name: 'Begin Development' });
   await expect(beginButton).toBeDisabled();

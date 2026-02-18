@@ -171,6 +171,48 @@ test.beforeEach(async ({ page }) => {
     });
   });
 
+  await page.route('**/api/billing/credits', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        account: {
+          userId: 'owner',
+          planName: 'pilot',
+          creditsBalance: 24,
+          shadowMode: false,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        pendingChargePreview: 1,
+        chargeUnitCredits: 3,
+      }),
+    });
+  });
+
+  await page.route('**/api/billing/ledger**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ledger: [
+          {
+            id: 'led_1',
+            userId: 'owner',
+            taskId: 'task_live',
+            outcomeId: 'out_1',
+            eventType: 'outcome_charged',
+            creditsDelta: -3,
+            idempotencyKey: 'outcome:out_1',
+            status: 'applied',
+            metadata: { source: 'test' },
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      }),
+    });
+  });
+
   await page.route('**/api/secrets', async (route, request) => {
     const payload = request.postDataJSON() as { provider: string; value: string };
     await route.fulfill({

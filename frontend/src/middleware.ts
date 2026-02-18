@@ -1,14 +1,14 @@
-import { clerkMiddleware } from '@clerk/nextjs/server';
 import { NextResponse, type NextFetchEvent, type NextRequest } from 'next/server';
+import { clerkMiddleware } from '@clerk/nextjs/server';
 
 const clerkEnabled = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
-const handler = clerkMiddleware();
+const clerkHandler = clerkMiddleware();
 
 export default function middleware(req: NextRequest, event: NextFetchEvent) {
   if (!clerkEnabled) {
     return NextResponse.next();
   }
-  return handler(req, event);
+  return clerkHandler(req, event);
 }
 
 export const config = {

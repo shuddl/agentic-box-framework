@@ -106,6 +106,15 @@ export default {
       if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators$/) && request.method === 'POST') {
         return handleAddTaskCollaborator(request, path.split('/')[3], env, requestContext);
       }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invite$/) && request.method === 'POST') {
+        return handleInviteTaskCollaborator(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/[\w-]+\/accept$/) && request.method === 'POST') {
+        return handleAcceptTaskCollaboratorInvite(request, path.split('/')[3], path.split('/')[5], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/[\w-]+\/revoke$/) && request.method === 'POST') {
+        return handleRevokeTaskCollaboratorInvite(request, path.split('/')[3], path.split('/')[5], env, requestContext);
+      }
       if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/[^/]+$/) && request.method === 'DELETE') {
         return handleRemoveTaskCollaborator(request, path.split('/')[3], decodeURIComponent(path.split('/')[5]), env, requestContext);
       }
@@ -121,11 +130,17 @@ export default {
       if (path.match(/^\/api\/tasks\/[\w-]+\/memory$/) && request.method === 'POST') {
         return handleUpsertTaskAgentMemory(request, path.split('/')[3], env, requestContext);
       }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/memory\/retention$/) && request.method === 'POST') {
+        return handleUpsertTaskMemoryRetention(request, path.split('/')[3], env, requestContext);
+      }
       if (path.match(/^\/api\/tasks\/[\w-]+\/messages$/) && request.method === 'GET') {
         return handleListTaskMessages(request, path.split('/')[3], env, requestContext);
       }
       if (path.match(/^\/api\/tasks\/[\w-]+\/messages$/) && request.method === 'POST') {
         return handleCreateTaskMessage(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/messages\/replay$/) && request.method === 'POST') {
+        return handleReplayTaskMessages(request, path.split('/')[3], env, requestContext);
       }
       if (path.match(/^\/api\/tasks\/[\w-]+\/coordinator$/) && request.method === 'GET') {
         return handleGetTaskCoordinator(request, path.split('/')[3], env, requestContext);
@@ -212,6 +227,9 @@ export default {
       if (path === '/api/secrets/audit' && request.method === 'GET') {
         return handleGetSecretAuditEvents(request, env, requestContext);
       }
+      if (path === '/api/secrets/audit/export' && request.method === 'GET') {
+        return handleExportSecretAuditEvents(request, env, requestContext);
+      }
       if (path === '/api/secrets' && request.method === 'POST') {
         return handleUpsertSecret(request, env, requestContext);
       }
@@ -229,6 +247,12 @@ export default {
       }
       if (path === '/api/ops/synthetic-failure' && request.method === 'POST') {
         return handleSyntheticFailure(request, env, requestContext);
+      }
+      if (path === '/api/ops/metrics/runtime-parity' && request.method === 'GET') {
+        return handleRuntimeParityMetrics(request, env);
+      }
+      if (path === '/api/ops/metrics/reliability' && request.method === 'GET') {
+        return handleReliabilityMetrics(request, env);
       }
       if (path === '/api/analytics/events' && request.method === 'POST') {
         return handleAnalyticsEvents(request, env, requestContext);
@@ -1323,6 +1347,48 @@ async function handleGetSecretAuditEvents(
   });
 }
 
+async function handleExportSecretAuditEvents(
+  request: Request,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const rawLimit = Number(new URL(request.url).searchParams.get('limit') || '500');
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.round(rawLimit), 1), 5000) : 500;
+  const rows = await env.DB.prepare(
+    `SELECT id, provider, action, metadata_json, created_at
+     FROM secret_audit_events
+     WHERE user_id = ?
+     ORDER BY created_at DESC
+     LIMIT ?`
+  )
+    .bind(requestContext.userId, limit)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  const header = 'id,provider,action,created_at,metadata_json';
+  const lines = rows.results.map((row) =>
+    [
+      csvCell(String(row.id || '')),
+      csvCell(String(row.provider || '')),
+      csvCell(String(row.action || '')),
+      csvCell(String(row.created_at || '')),
+      csvCell(JSON.stringify(parseJson((row.metadata_json as string) || '{}', {}))),
+    ].join(',')
+  );
+  const csv = [header, ...lines].join('\n');
+  const filename = `secret-audit-export-${new Date().toISOString().replace(/[:.]/g, '-')}.csv`;
+  return withCors(
+    request,
+    env,
+    new Response(csv, {
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${filename}"`,
+      },
+    })
+  );
+}
+
 async function handleGetTaskGraph(
   request: Request,
   taskId: string,
@@ -1634,6 +1700,55 @@ async function handleUpsertTaskAgentMemory(
   return json(request, env, { taskId, agentId, key, scope, updatedAt: now }, 201);
 }
 
+async function handleUpsertTaskMemoryRetention(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'owner');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const body = await readJsonBody<{ retentionDays?: number; applyImmediately?: boolean }>(request);
+  const retentionDays = Number(body.retentionDays || 0);
+  if (!Number.isFinite(retentionDays) || retentionDays < 1 || retentionDays > 3650) {
+    return json(request, env, { error: 'retentionDays must be a number between 1 and 3650' }, 400);
+  }
+
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    `INSERT INTO task_memory_retention_policies (id, task_id, user_id, retention_days, apply_immediately, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(task_id) DO UPDATE SET
+       user_id = excluded.user_id,
+       retention_days = excluded.retention_days,
+       apply_immediately = excluded.apply_immediately,
+       updated_at = excluded.updated_at`
+  )
+    .bind(
+      `mrp_${crypto.randomUUID().slice(0, 12)}`,
+      taskId,
+      requestContext.userId,
+      Math.round(retentionDays),
+      body.applyImmediately === true ? 1 : 0,
+      now,
+      now
+    )
+    .run()
+    .catch(() => null);
+
+  await logMetric(env, 'memory_retention_policy_updated', 1, {
+    taskId,
+    retentionDays: Math.round(retentionDays),
+  });
+  return json(request, env, {
+    taskId,
+    retentionDays: Math.round(retentionDays),
+    applyImmediately: body.applyImmediately === true,
+    updatedAt: now,
+  });
+}
+
 async function handleListTaskMessages(
   request: Request,
   taskId: string,
@@ -1737,6 +1852,69 @@ async function handleCreateTaskMessage(
     status: 'queued',
     createdAt: now,
   }, 201);
+}
+
+async function handleReplayTaskMessages(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'editor');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const body = await readJsonBody<{ limit?: number }>(request);
+  const replayLimit = Number.isFinite(Number(body.limit))
+    ? Math.min(Math.max(Math.round(Number(body.limit)), 1), 100)
+    : 25;
+  const rows = await env.DB.prepare(
+    `SELECT id, from_agent_id, to_agent_id, message_type, payload_json
+     FROM agent_messages
+     WHERE task_id = ? AND status IN ('queued', 'failed')
+     ORDER BY created_at DESC
+     LIMIT ?`
+  )
+    .bind(taskId, replayLimit)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  let replayed = 0;
+  const now = new Date().toISOString();
+  for (const row of rows.results) {
+    await env.DB.prepare(
+      `INSERT INTO agent_messages (id, task_id, user_id, from_agent_id, to_agent_id, message_type, payload_json, status, created_at, delivered_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, NULL)`
+    )
+      .bind(
+        `msg_${crypto.randomUUID().slice(0, 12)}`,
+        taskId,
+        requestContext.userId,
+        String(row.from_agent_id || 'coordinator'),
+        String(row.to_agent_id || 'coordinator'),
+        String(row.message_type || 'progress_update'),
+        String(row.payload_json || '{}'),
+        now
+      )
+      .run();
+    replayed += 1;
+  }
+
+  await env.DB.prepare(
+    `INSERT INTO task_message_replays (id, task_id, user_id, replay_count, metadata_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      `rpl_${crypto.randomUUID().slice(0, 12)}`,
+      taskId,
+      requestContext.userId,
+      replayed,
+      JSON.stringify({ requestedLimit: replayLimit }),
+      now
+    )
+    .run()
+    .catch(() => null);
+  await logMetric(env, 'message_replay_count', replayed, { taskId });
+  return json(request, env, { taskId, replayed, replayLimit, replayedAt: now });
 }
 
 async function handleGetTaskCoordinator(
@@ -2794,6 +2972,72 @@ async function handleSyntheticFailure(
   });
 }
 
+async function handleRuntimeParityMetrics(request: Request, env: Env): Promise<Response> {
+  const windowHours = Number(new URL(request.url).searchParams.get('windowHours') || '24');
+  const boundedWindowHours = Number.isFinite(windowHours) ? Math.min(Math.max(Math.round(windowHours), 1), 168) : 24;
+  const start = new Date(Date.now() - boundedWindowHours * 60 * 60 * 1000).toISOString();
+
+  const mismatchRow = await env.DB.prepare(
+    `SELECT COUNT(*) as count
+     FROM runtime_parity_checks
+     WHERE parity_state = 'mismatch' AND checked_at >= ?`
+  )
+    .bind(start)
+    .first<{ count: number }>()
+    .catch(() => ({ count: 0 }));
+  const totalRow = await env.DB.prepare(
+    `SELECT COUNT(*) as count
+     FROM runtime_parity_checks
+     WHERE checked_at >= ?`
+  )
+    .bind(start)
+    .first<{ count: number }>()
+    .catch(() => ({ count: 0 }));
+
+  const mismatchCount = Number(mismatchRow?.count || 0);
+  const totalChecks = Number(totalRow?.count || 0);
+  return json(request, env, {
+    windowHours: boundedWindowHours,
+    mismatchCount,
+    totalChecks,
+    mismatchRate: totalChecks > 0 ? mismatchCount / totalChecks : 0,
+    healthy: mismatchCount === 0,
+  });
+}
+
+async function handleReliabilityMetrics(request: Request, env: Env): Promise<Response> {
+  const windowHours = Number(new URL(request.url).searchParams.get('windowHours') || '24');
+  const boundedWindowHours = Number.isFinite(windowHours) ? Math.min(Math.max(Math.round(windowHours), 1), 168) : 24;
+  const start = new Date(Date.now() - boundedWindowHours * 60 * 60 * 1000).toISOString();
+
+  const rows = await env.DB.prepare(
+    `SELECT metric_name, COALESCE(SUM(metric_value), 0) as total
+     FROM operational_metrics
+     WHERE created_at >= ?
+     GROUP BY metric_name`
+  )
+    .bind(start)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  const metrics: Record<string, number> = {};
+  for (const row of rows.results) {
+    metrics[String(row.metric_name || 'unknown')] = Number(row.total || 0);
+  }
+
+  return json(request, env, {
+    windowHours: boundedWindowHours,
+    metrics,
+    summary: {
+      syntheticFailureTriggered: metrics.synthetic_failure_triggered || 0,
+      parityMismatchShadow: metrics.runtime_parity_shadow_mismatch_count || 0,
+      parityMismatch: metrics.runtime_parity_mismatch_count || 0,
+      secretUpserts: metrics.secret_upsert_count || 0,
+      messageReplays: metrics.message_replay_count || 0,
+    },
+  });
+}
+
 async function handleAnalyticsEvents(
   request: Request,
   env: Env,
@@ -2965,6 +3209,100 @@ async function handleRemoveTaskCollaborator(
     .run();
 
   return json(request, env, { taskId, userId: collaboratorId, removed: true });
+}
+
+async function handleInviteTaskCollaborator(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'owner');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const body = await readJsonBody<{ inviteeUserId?: string; role?: 'viewer' | 'editor' }>(request);
+  const inviteeUserId = String(body.inviteeUserId || '').trim().toLowerCase();
+  const role = body.role === 'editor' ? 'editor' : 'viewer';
+  if (!inviteeUserId) return json(request, env, { error: 'inviteeUserId is required' }, 400);
+
+  const now = new Date().toISOString();
+  const inviteId = `inv_${crypto.randomUUID().slice(0, 12)}`;
+  await env.DB.prepare(
+    `INSERT INTO task_collaboration_invites (id, task_id, inviter_user_id, invitee_user_id, role, status, created_at, updated_at, accepted_at, revoked_at)
+     VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, NULL, NULL)`
+  )
+    .bind(inviteId, taskId, requestContext.userId.toLowerCase(), inviteeUserId, role, now, now)
+    .run()
+    .catch(() => null);
+
+  await logMetric(env, 'collaborator_invite_created', 1, { taskId, role });
+  return json(request, env, { inviteId, taskId, inviteeUserId, role, status: 'pending', createdAt: now }, 201);
+}
+
+async function handleAcceptTaskCollaboratorInvite(
+  request: Request,
+  taskId: string,
+  inviteId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const invite = await env.DB.prepare(
+    `SELECT id, task_id, invitee_user_id, role, status
+     FROM task_collaboration_invites
+     WHERE id = ? AND task_id = ?
+     LIMIT 1`
+  )
+    .bind(inviteId, taskId)
+    .first<{ id: string; task_id: string; invitee_user_id: string; role: 'viewer' | 'editor'; status: string }>();
+  if (!invite) return json(request, env, { error: 'Invite not found' }, 404);
+  if (invite.invitee_user_id !== requestContext.userId.toLowerCase()) return json(request, env, { error: 'Forbidden' }, 403);
+  if (invite.status === 'accepted') return json(request, env, { accepted: true, taskId, inviteId, idempotent: true });
+  if (invite.status === 'revoked') return json(request, env, { error: 'Invite revoked' }, 409);
+
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    `INSERT INTO task_collaborators (id, task_id, user_id, role, created_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(task_id, user_id) DO UPDATE SET role = excluded.role`
+  )
+    .bind(`col_${crypto.randomUUID().slice(0, 12)}`, taskId, requestContext.userId.toLowerCase(), invite.role, now)
+    .run();
+  await env.DB.prepare(
+    'UPDATE task_collaboration_invites SET status = ?, accepted_at = ?, updated_at = ? WHERE id = ?'
+  )
+    .bind('accepted', now, now, inviteId)
+    .run();
+
+  await logMetric(env, 'collaborator_invite_accepted', 1, { taskId, role: invite.role });
+  return json(request, env, { accepted: true, taskId, inviteId, role: invite.role, acceptedAt: now });
+}
+
+async function handleRevokeTaskCollaboratorInvite(
+  request: Request,
+  taskId: string,
+  inviteId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'owner');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const invite = await env.DB.prepare(
+    'SELECT id, status FROM task_collaboration_invites WHERE id = ? AND task_id = ? LIMIT 1'
+  )
+    .bind(inviteId, taskId)
+    .first<{ id: string; status: string }>();
+  if (!invite) return json(request, env, { error: 'Invite not found' }, 404);
+  if (invite.status === 'accepted') return json(request, env, { error: 'Invite already accepted' }, 409);
+
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    'UPDATE task_collaboration_invites SET status = ?, revoked_at = ?, updated_at = ? WHERE id = ?'
+  )
+    .bind('revoked', now, now, inviteId)
+    .run();
+  await logMetric(env, 'collaborator_invite_revoked', 1, { taskId });
+  return json(request, env, { revoked: true, taskId, inviteId, revokedAt: now });
 }
 
 async function handleServePreview(path: string, env: Env): Promise<Response> {
@@ -3980,6 +4318,11 @@ function parseJson<T>(raw: string, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function csvCell(value: string): string {
+  const normalized = value.replace(/\r?\n/g, ' ');
+  return `"${normalized.replace(/"/g, '""')}"`;
 }
 
 async function logMetric(

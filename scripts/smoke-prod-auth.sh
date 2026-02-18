@@ -115,6 +115,13 @@ if ! grep -Eq "event: (status|plan|step|complete|error|checkpoint_reached)" "${E
   exit 1
 fi
 
+for required_event in status checkpoint_reached; do
+  if ! grep -Eq "event: ${required_event}" "${EVIDENCE_DIR}/sse-events.txt"; then
+    log "❌ SSE capture missing required event class: ${required_event}"
+    exit 1
+  fi
+done
+
 log "Queueing comment"
 request POST "${API_BASE}/api/tasks/${TASK_ID}/comments" \
   "{\"message\":\"Production smoke comment at checkpoint\",\"intent\":\"note\"}" \
@@ -150,6 +157,20 @@ else
   log "⚠️ Skipping synthetic failure validation because OPS_TRIGGER_TOKEN is not set"
 fi
 
+log "Checking runtime parity metrics"
+PARITY_METRICS="$(request GET "${API_BASE}/api/ops/metrics/runtime-parity?windowHours=24" "" "${AUTH_HEADERS[@]}")"
+printf '%s' "${PARITY_METRICS}" > "${EVIDENCE_DIR}/runtime-parity-metrics.json"
+MISMATCH_COUNT="$(echo "${PARITY_METRICS}" | node -e 'const fs=require("fs");const d=JSON.parse(fs.readFileSync(0,"utf8"));process.stdout.write(String(Number(d?.mismatchCount ?? NaN)))')"
+if [[ "${MISMATCH_COUNT}" == "NaN" ]]; then
+  log "❌ Runtime parity metrics response missing mismatchCount"
+  exit 1
+fi
+if [[ "${MISMATCH_COUNT}" -gt 0 ]]; then
+  log "❌ Runtime parity mismatchCount is ${MISMATCH_COUNT}, expected 0 for gate closure"
+  exit 1
+fi
+log "Runtime parity mismatchCount verified at 0"
+
 cat > "${EVIDENCE_DIR}/manifest.json" <<MANIFEST
 {
   "runId": "${RUN_ID}",
@@ -166,6 +187,7 @@ cat > "${EVIDENCE_DIR}/manifest.json" <<MANIFEST
     "human-tasks-pending.json",
     "human-task-complete.json",
     "synthetic-failure.json",
+    "runtime-parity-metrics.json",
     "smoke.log"
   ]
 }

@@ -181,6 +181,15 @@ export interface TaskCollaborator {
   createdAt: string;
 }
 
+export interface TaskCollaboratorInvite {
+  inviteId: string;
+  taskId: string;
+  inviteeUserId: string;
+  role: 'viewer' | 'editor';
+  status: 'pending' | 'accepted' | 'revoked';
+  createdAt?: string;
+}
+
 export interface TaskGraphNode {
   id?: string;
   nodeId: string;
@@ -277,6 +286,26 @@ export interface SecretAuditEvent {
   createdAt: string;
 }
 
+export interface RuntimeParityMetrics {
+  windowHours: number;
+  mismatchCount: number;
+  totalChecks: number;
+  mismatchRate: number;
+  healthy: boolean;
+}
+
+export interface ReliabilityMetrics {
+  windowHours: number;
+  metrics: Record<string, number>;
+  summary: {
+    syntheticFailureTriggered: number;
+    parityMismatchShadow: number;
+    parityMismatch: number;
+    secretUpserts: number;
+    messageReplays: number;
+  };
+}
+
 export async function listTaskAgents(goalId: string): Promise<{ agents: TaskAgent[] }> {
   return request<{ agents: TaskAgent[] }>(`/api/tasks/${goalId}/agents`);
 }
@@ -297,6 +326,37 @@ export async function addTaskCollaborator(
   return request(`/api/tasks/${goalId}/collaborators`, {
     method: 'POST',
     body: JSON.stringify({ userId, role }),
+  });
+}
+
+export async function inviteTaskCollaborator(
+  goalId: string,
+  inviteeUserId: string,
+  role: 'viewer' | 'editor'
+): Promise<TaskCollaboratorInvite> {
+  return request(`/api/tasks/${goalId}/collaborators/invite`, {
+    method: 'POST',
+    body: JSON.stringify({ inviteeUserId, role }),
+  });
+}
+
+export async function acceptTaskCollaboratorInvite(
+  goalId: string,
+  inviteId: string
+): Promise<{ accepted: boolean; taskId: string; inviteId: string; role: 'viewer' | 'editor'; acceptedAt: string }> {
+  return request(`/api/tasks/${goalId}/collaborators/${inviteId}/accept`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export async function revokeTaskCollaboratorInvite(
+  goalId: string,
+  inviteId: string
+): Promise<{ revoked: boolean; taskId: string; inviteId: string; revokedAt: string }> {
+  return request(`/api/tasks/${goalId}/collaborators/${inviteId}/revoke`, {
+    method: 'POST',
+    body: JSON.stringify({}),
   });
 }
 
@@ -351,6 +411,16 @@ export async function upsertTaskMemory(
   });
 }
 
+export async function setTaskMemoryRetention(
+  goalId: string,
+  payload: { retentionDays: number; applyImmediately?: boolean }
+): Promise<{ taskId: string; retentionDays: number; applyImmediately: boolean; updatedAt: string }> {
+  return request(`/api/tasks/${goalId}/memory/retention`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function listTaskMessages(
   goalId: string,
   options: { fromAgentId?: string; toAgentId?: string; status?: string; limit?: number } = {}
@@ -376,6 +446,16 @@ export async function createTaskMessage(
   return request(`/api/tasks/${goalId}/messages`, {
     method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+export async function replayTaskMessages(
+  goalId: string,
+  limit = 25
+): Promise<{ taskId: string; replayed: number; replayLimit: number; replayedAt: string }> {
+  return request(`/api/tasks/${goalId}/messages/replay`, {
+    method: 'POST',
+    body: JSON.stringify({ limit }),
   });
 }
 
@@ -690,6 +770,14 @@ export async function trackAnalytics(events: Array<{ name: string; properties?: 
   });
 }
 
+export async function getRuntimeParityMetrics(windowHours = 24): Promise<RuntimeParityMetrics> {
+  return request(`/api/ops/metrics/runtime-parity?windowHours=${Math.min(Math.max(Math.round(windowHours), 1), 168)}`);
+}
+
+export async function getReliabilityMetrics(windowHours = 24): Promise<ReliabilityMetrics> {
+  return request(`/api/ops/metrics/reliability?windowHours=${Math.min(Math.max(Math.round(windowHours), 1), 168)}`);
+}
+
 export interface SecretStatusItem {
   provider: SecretProvider;
   configured: boolean;
@@ -703,6 +791,20 @@ export async function getSecretStatus(): Promise<{ secrets: SecretStatusItem[] }
 
 export async function getSecretAuditEvents(limit = 30): Promise<{ events: SecretAuditEvent[] }> {
   return request(`/api/secrets/audit?limit=${Math.min(Math.max(limit, 1), 200)}`);
+}
+
+export async function exportSecretAuditCsv(limit = 500): Promise<string> {
+  const clerkToken = authTokenProvider ? await authTokenProvider().catch(() => null) : null;
+  const headers = new Headers();
+  headers.set('x-user-id', USER_ID);
+  if (clerkToken) headers.set('Authorization', `Bearer ${clerkToken}`);
+
+  const response = await fetch(
+    `${API_BASE}/api/secrets/audit/export?limit=${Math.min(Math.max(limit, 1), 5000)}`,
+    { method: 'GET', headers }
+  );
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.text();
 }
 
 export async function upsertSecret(provider: SecretProvider, value: string) {
