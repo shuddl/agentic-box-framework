@@ -37,6 +37,21 @@ type PreviewPlan = {
   phases: string[];
   deliverables: string[];
   guardrails: string[];
+  timeline: Array<{
+    id: string;
+    label: string;
+    start: number;
+    span: number;
+    duration: string;
+    owner: string;
+    gate: string;
+  }>;
+  productionPlan: Array<{
+    track: string;
+    owner: string;
+    objective: string;
+    acceptance: string;
+  }>;
   tokenSafety: string;
 };
 
@@ -82,12 +97,63 @@ function buildPreviewPlan(
     'Require explicit founder approval before token-consuming execution.',
   ];
 
+  const ownerMap: Record<GoalType, string[]> = {
+    build: ['Product Design', 'Frontend Systems', 'Agent Runtime', 'Launch Ops'],
+    grow: ['Growth Strategy', 'Experiment Ops', 'Agent Runtime', 'Launch Ops'],
+    operate: ['Operations', 'Reliability', 'Agent Runtime', 'Launch Ops'],
+    custom: ['Strategy', 'Execution', 'Agent Runtime', 'Launch Ops'],
+  };
+  const durations = ['0-1d', '1-3d', '3-5d', '5-7d'];
+
+  const timeline = phases.map((phase, index) => {
+    const start = Math.round((index / phases.length) * 100);
+    const span = Math.max(18, Math.round(100 / phases.length) - 4);
+    return {
+      id: `timeline_${index + 1}`,
+      label: phase,
+      start,
+      span: Math.min(span, 100 - start),
+      duration: durations[index] || `${index + 1}d`,
+      owner: ownerMap[type][index] || 'Execution',
+      gate: checkpointMode === 'phase' ? 'Founder checkpoint' : 'Milestone checkpoint',
+    };
+  });
+
+  const productionPlan = [
+    {
+      track: 'Experience',
+      owner: ownerMap[type][0] || 'Product',
+      objective: `Ship a clear user-facing surface for "${title || 'the launch goal'}" with measurable onboarding flow.`,
+      acceptance: 'Blueprint, CTA flow, and empty/error/loading states defined.',
+    },
+    {
+      track: 'Runtime',
+      owner: 'Agent Runtime',
+      objective: 'Compile capability graph, enforce runtime policy, and set quality gates before heavy execution.',
+      acceptance: 'Policy, evaluator, and retry envelopes confirmed before build kickoff.',
+    },
+    {
+      track: 'Delivery',
+      owner: ownerMap[type][2] || 'Execution',
+      objective: `Produce ${deliverableType.toLowerCase()} plus handoff-ready artifacts with provenance.`,
+      acceptance: 'Primary artifact passes quality gate and appears in deliverables history.',
+    },
+    {
+      track: 'Launch Ops',
+      owner: 'Launch Ops',
+      objective: 'Prepare rollback, smoke checks, and incident path before release exposure.',
+      acceptance: 'Operational checklist complete with explicit go/no-go criteria.',
+    },
+  ];
+
   return {
     title: title || 'Launch a high-conversion product surface',
     summary,
     phases,
     deliverables,
     guardrails,
+    timeline,
+    productionPlan,
     tokenSafety: 'Estimated token burn before Begin Development: 0',
   };
 }
@@ -95,7 +161,7 @@ function buildPreviewPlan(
 function assistantFollowUp(plan: PreviewPlan): ChatMessage {
   return {
     role: 'agent',
-    text: `Blueprint ready. I mapped ${plan.phases.length} phases and a live capability preview path.`,
+    text: `Blueprint ready. I mapped ${plan.phases.length} phases plus a visual timeline and production plan before build.`,
     detail: 'Refine the scope in chat or click Begin Development when ready.',
   };
 }
@@ -353,6 +419,46 @@ export function GoalInput({ onGoalCreated }: { onGoalCreated?: (goalId: string) 
                   </li>
                 ))}
               </ul>
+            </div>
+          </div>
+
+          <div className="mt-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+            <p className="mono-face text-[9px] uppercase tracking-[0.08em] text-[var(--muted-foreground)]">Visual timeline</p>
+            <div className="mt-1.5 space-y-1.5">
+              {previewPlan.timeline.map((stage) => (
+                <div key={stage.id} className="grid grid-cols-[110px_1fr] gap-2 items-center">
+                  <div>
+                    <p className="text-[10px] text-[var(--foreground)] leading-none">{stage.label}</p>
+                    <p className="mono-face text-[9px] text-[var(--muted-foreground)] mt-0.5">{stage.duration}</p>
+                  </div>
+                  <div className="relative h-6 rounded-md border border-[var(--border)] bg-[var(--background-alt)] overflow-hidden">
+                    <div
+                      className="absolute top-0.5 bottom-0.5 rounded-sm bg-[linear-gradient(90deg,#91c9ac_0%,#d9d1be_100%)]"
+                      style={{ left: `${stage.start}%`, width: `${stage.span}%` }}
+                    />
+                    <p className="absolute inset-0 px-2 flex items-center justify-between text-[9px]">
+                      <span className="text-[var(--foreground-soft)] truncate">{stage.owner}</span>
+                      <span className="mono-face text-[var(--muted-foreground)] truncate">{stage.gate}</span>
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+            <p className="mono-face text-[9px] uppercase tracking-[0.08em] text-[var(--muted-foreground)]">Production plan</p>
+            <div className="mt-1.5 space-y-1.5">
+              {previewPlan.productionPlan.map((item) => (
+                <div key={item.track} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[10px] text-[var(--foreground)]">{item.track}</p>
+                    <p className="mono-face text-[9px] uppercase text-[var(--muted-foreground)]">{item.owner}</p>
+                  </div>
+                  <p className="text-[10px] text-[var(--foreground-soft)] mt-0.5">{item.objective}</p>
+                  <p className="text-[10px] text-[var(--muted-foreground)] mt-0.5">Exit: {item.acceptance}</p>
+                </div>
+              ))}
             </div>
           </div>
         </div>

@@ -102,6 +102,9 @@ test('orchestrator supports expanded action palette', () => {
   assert.match(orchestratorSource, /backend_implementation/);
   assert.match(orchestratorSource, /growth_experiment/);
   assert.match(orchestratorSource, /build_presentation/);
+  assert.match(orchestratorSource, /generate_pdf/);
+  assert.match(orchestratorSource, /generate_deck_native/);
+  assert.match(orchestratorSource, /generate_brand_assets/);
   assert.match(orchestratorSource, /mobile_release/);
 });
 

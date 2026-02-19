@@ -352,6 +352,8 @@ test('founder loop: define -> execute -> decide -> deliver', async ({ page }) =>
   const previewButton = page.getByRole('button', { name: 'Show Build Blueprint' });
   await expect(previewButton).toBeEnabled();
   await previewButton.click();
+  await expect(page.getByText('Visual timeline', { exact: true })).toBeVisible();
+  await expect(page.getByText('Production plan', { exact: true })).toBeVisible();
 
   const launchButton = page.getByRole('button', { name: 'Begin Development' });
   await expect(launchButton).toBeEnabled();

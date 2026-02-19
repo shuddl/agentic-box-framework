@@ -512,6 +512,9 @@ export class TaskOrchestrator extends DurableObject {
       backend_implementation: 'backend',
       growth_experiment: 'growth',
       build_presentation: 'presentation',
+      generate_pdf: 'operations',
+      generate_deck_native: 'presentation',
+      generate_brand_assets: 'design',
       mobile_release: 'mobile',
       write_file: 'operations',
       build_frontend: 'design',
@@ -892,7 +895,7 @@ Return JSON only:
 
 Rules:
 - Produce 1-6 concrete future steps.
-- Keep action choices within: search, deep_research, web_scrape, analyze, generate, backend_implementation, growth_experiment, build_presentation, mobile_release, write_file, build_frontend, human_task.
+- Keep action choices within: search, deep_research, web_scrape, analyze, generate, backend_implementation, growth_experiment, build_presentation, generate_pdf, generate_deck_native, generate_brand_assets, mobile_release, write_file, build_frontend, human_task.
 - Step numbers must start at ${nextStepNumber} and be sequential.`;
 
     const response = await this.claude(prompt, 2600);
@@ -1179,6 +1182,9 @@ Create a plan with 5-12 concrete steps using these actions:
 - backend_implementation: Specify backend architecture/code paths/integration tasks
 - growth_experiment: Design and run measurable growth experiments
 - build_presentation: Build narrative presentation assets for stakeholders
+- generate_pdf: Generate a production-grade PDF artifact
+- generate_deck_native: Generate deck package artifacts for presentation delivery
+- generate_brand_assets: Generate brand/logo asset kit and usage guidance
 - mobile_release: Prepare app-store publication plans and release assets
 - write_file: Create output file (spreadsheet or document)
 - build_frontend: Generate a complete frontend application (HTML/CSS/JS) with a live preview
@@ -1806,6 +1812,236 @@ Return JSON only:
         };
       }
 
+      if (step.action === 'generate_pdf') {
+        const response = await this.claude(
+          `Create a production plan suitable for PDF export.
+
+Task: ${this.state!.canonicalPrd}
+Objective: ${this.state!.requirements.objective?.metric || 'launch objective'}
+Context: ${this.context()}
+Specific ask: ${step.description}
+
+Return JSON only:
+{"title":"...","subtitle":"...","sections":[{"heading":"...","bullets":["..."],"notes":"..."}],"timeline":[{"phase":"...","owner":"...","window":"...","gate":"..."}]}`,
+          5200
+        );
+
+        const parsed = this.parseJsonObject(response.text, 'pdf generation response') as {
+          title?: string;
+          subtitle?: string;
+          sections?: Array<{ heading?: string; bullets?: string[]; notes?: string }>;
+          timeline?: Array<{ phase?: string; owner?: string; window?: string; gate?: string }>;
+        };
+
+        const title = (parsed.title || 'Production Plan').slice(0, 120);
+        const sections = Array.isArray(parsed.sections) ? parsed.sections.slice(0, 12) : [];
+        if (sections.length === 0) {
+          throw new Error('PDF generation did not return sections.');
+        }
+
+        const textLines: string[] = [];
+        textLines.push(title);
+        if (parsed.subtitle) textLines.push(parsed.subtitle.slice(0, 240));
+        textLines.push('');
+        for (const section of sections) {
+          const heading = (section.heading || 'Section').slice(0, 120);
+          textLines.push(heading);
+          for (const bullet of (section.bullets || []).slice(0, 8)) {
+            textLines.push(`- ${String(bullet).slice(0, 180)}`);
+          }
+          if (section.notes) {
+            textLines.push(`Note: ${String(section.notes).slice(0, 220)}`);
+          }
+          textLines.push('');
+        }
+
+        if (Array.isArray(parsed.timeline) && parsed.timeline.length > 0) {
+          textLines.push('Timeline');
+          for (const stage of parsed.timeline.slice(0, 8)) {
+            textLines.push(
+              `- ${(stage.phase || 'Phase').slice(0, 80)} | ${(stage.owner || 'Owner').slice(0, 60)} | ${(stage.window || 'Window').slice(0, 60)} | ${(stage.gate || 'Gate').slice(0, 80)}`
+            );
+          }
+        }
+
+        const pdfBytes = this.renderBasicPdf(title, textLines);
+        const artifactId = `art_${crypto.randomUUID().slice(0, 12)}`;
+        const filename = `production-plan-${Date.now()}.pdf`;
+        const r2Key = `workspaces/${this.state!.userId}/${this.state!.taskId}/${artifactId}/${filename}`;
+        await this.appEnv.WORKSPACES.put(r2Key, pdfBytes, {
+          httpMetadata: { contentType: 'application/pdf' },
+        });
+
+        this.state!.outputData[`step_${step.stepNumber}`] = {
+          action: 'generate_pdf',
+          title,
+          sectionCount: sections.length,
+          timelineCount: Array.isArray(parsed.timeline) ? parsed.timeline.length : 0,
+          r2Key,
+        };
+        this.broadcast('output', { content: `PDF generated: ${filename}\n` });
+
+        return {
+          success: true,
+          tokensUsed: this.resolveTokens(response.raw, Math.max(step.estimatedTokens, 1900)),
+          message: 'PDF production plan generated',
+          artifact: {
+            id: artifactId,
+            filename,
+            mimeType: 'application/pdf',
+            size: pdfBytes.byteLength,
+            r2Key,
+            createdAt: new Date().toISOString(),
+          },
+        };
+      }
+
+      if (step.action === 'generate_deck_native') {
+        const response = await this.claude(
+          `Create a deck package for native presentation delivery.
+
+Task: ${this.state!.canonicalPrd}
+Context: ${this.context()}
+Specific ask: ${step.description}
+
+Return JSON only:
+{"title":"...","subtitle":"...","slides":[{"title":"...","bullets":["..."],"speakerNotes":"..."}],"theme":{"primary":"#hex","secondary":"#hex"}}`,
+          6000
+        );
+
+        const parsed = this.parseJsonObject(response.text, 'deck package response') as {
+          title?: string;
+          subtitle?: string;
+          slides?: Array<{ title?: string; bullets?: string[]; speakerNotes?: string }>;
+          theme?: Record<string, unknown>;
+        };
+        const deckTitle = (parsed.title || 'Launch Deck').slice(0, 120);
+        const slides = Array.isArray(parsed.slides) ? parsed.slides.slice(0, 20) : [];
+        if (slides.length === 0) {
+          throw new Error('Deck package generation did not return slides.');
+        }
+
+        const html = this.renderPresentationHtml(deckTitle, parsed.subtitle || '', slides);
+        const artifactId = `art_${crypto.randomUUID().slice(0, 12)}`;
+        const baseKey = `workspaces/${this.state!.userId}/${this.state!.taskId}/${artifactId}`;
+        const htmlKey = `${baseKey}/deck-preview.html`;
+        const packageKey = `${baseKey}/deck-native.json`;
+        await this.appEnv.WORKSPACES.put(htmlKey, html, { httpMetadata: { contentType: 'text/html' } });
+        await this.appEnv.WORKSPACES.put(
+          packageKey,
+          JSON.stringify(
+            {
+              title: deckTitle,
+              subtitle: parsed.subtitle || '',
+              slides,
+              theme: parsed.theme || {},
+              format: 'native_deck_package_v1',
+            },
+            null,
+            2
+          ),
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+
+        this.state!.outputData[`step_${step.stepNumber}`] = {
+          action: 'generate_deck_native',
+          title: deckTitle,
+          slideCount: slides.length,
+          packageKey,
+          previewKey: htmlKey,
+        };
+        this.broadcast('output', { content: `Deck package generated: ${deckTitle}\n` });
+
+        return {
+          success: true,
+          tokensUsed: this.resolveTokens(response.raw, Math.max(step.estimatedTokens, 2200)),
+          message: 'Deck package generated',
+          artifact: {
+            id: artifactId,
+            filename: 'deck-native.json',
+            mimeType: 'application/json',
+            size: new TextEncoder().encode(JSON.stringify({ title: deckTitle, slides })).length,
+            r2Key: packageKey,
+            createdAt: new Date().toISOString(),
+          },
+        };
+      }
+
+      if (step.action === 'generate_brand_assets') {
+        const response = await this.claude(
+          `Generate a compact brand asset kit.
+
+Task: ${this.state!.canonicalPrd}
+Context: ${this.context()}
+Specific ask: ${step.description}
+
+Return JSON only:
+{"brandName":"...","tagline":"...","palette":{"primary":"#hex","accent":"#hex","ink":"#hex"},"voice":["...","..."],"logoConcept":"...","usage":"..."}`,
+          4200
+        );
+
+        const parsed = this.parseJsonObject(response.text, 'brand assets response') as {
+          brandName?: string;
+          tagline?: string;
+          palette?: { primary?: string; accent?: string; ink?: string };
+          voice?: string[];
+          logoConcept?: string;
+          usage?: string;
+        };
+
+        const brandName = (parsed.brandName || this.state!.instruction.slice(0, 32) || 'AgentBox Project').slice(0, 48);
+        const primary = this.normalizeHexColor(parsed.palette?.primary || '#1f6feb');
+        const accent = this.normalizeHexColor(parsed.palette?.accent || '#91c9ac');
+        const ink = this.normalizeHexColor(parsed.palette?.ink || '#0f172a');
+        const logoSvg = this.renderLogoSvg(brandName, primary, accent, ink);
+
+        const artifactId = `art_${crypto.randomUUID().slice(0, 12)}`;
+        const baseKey = `workspaces/${this.state!.userId}/${this.state!.taskId}/${artifactId}`;
+        const logoKey = `${baseKey}/logo.svg`;
+        const brandGuideKey = `${baseKey}/brand-guide.json`;
+        await this.appEnv.WORKSPACES.put(logoKey, logoSvg, { httpMetadata: { contentType: 'image/svg+xml' } });
+        await this.appEnv.WORKSPACES.put(
+          brandGuideKey,
+          JSON.stringify(
+            {
+              brandName,
+              tagline: parsed.tagline || '',
+              palette: { primary, accent, ink },
+              voice: Array.isArray(parsed.voice) ? parsed.voice.slice(0, 6) : [],
+              logoConcept: parsed.logoConcept || '',
+              usage: parsed.usage || '',
+              format: 'brand_assets_v1',
+            },
+            null,
+            2
+          ),
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+
+        this.state!.outputData[`step_${step.stepNumber}`] = {
+          action: 'generate_brand_assets',
+          brandName,
+          palette: { primary, accent, ink },
+          logoKey,
+          brandGuideKey,
+        };
+        this.broadcast('output', { content: `Brand asset kit generated for ${brandName}\n` });
+
+        return {
+          success: true,
+          tokensUsed: this.resolveTokens(response.raw, Math.max(step.estimatedTokens, 1500)),
+          message: 'Brand asset kit generated',
+          artifact: {
+            id: artifactId,
+            filename: 'logo.svg',
+            mimeType: 'image/svg+xml',
+            size: new TextEncoder().encode(logoSvg).length,
+            r2Key: logoKey,
+            createdAt: new Date().toISOString(),
+          },
+        };
+      }
+
       if (step.action === 'mobile_release') {
         const plan = await this.claude(
           `Prepare a mobile app store release strategy.
@@ -2356,6 +2592,118 @@ Respond ONLY with JSON in this exact format:
 </html>`;
   }
 
+  private renderBasicPdf(title: string, lines: string[]): Uint8Array {
+    const maxLines = 140;
+    const sanitizedTitle = this.escapePdfText(title.slice(0, 120));
+    const sanitizedLines = lines
+      .map((line) => this.escapePdfText(String(line).slice(0, 220)))
+      .filter((line) => line.length > 0)
+      .slice(0, maxLines);
+
+    const commands: string[] = [];
+    commands.push('BT');
+    commands.push('/F1 20 Tf');
+    commands.push('56 754 Td');
+    commands.push(`(${sanitizedTitle}) Tj`);
+    commands.push('ET');
+
+    let y = 724;
+    for (const line of sanitizedLines) {
+      if (y < 56) break;
+      commands.push('BT');
+      commands.push('/F1 11 Tf');
+      commands.push(`56 ${y} Td`);
+      commands.push(`(${line}) Tj`);
+      commands.push('ET');
+      y -= 14;
+    }
+
+    const streamBody = commands.join('\n');
+    const streamObject = `<< /Length ${streamBody.length} >>\nstream\n${streamBody}\nendstream`;
+    const objects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      streamObject,
+    ];
+
+    return this.buildPdfDocument(objects);
+  }
+
+  private buildPdfDocument(objects: string[]): Uint8Array {
+    let output = '%PDF-1.4\n%AgentBox\n';
+    const offsets: number[] = [0];
+
+    for (let i = 0; i < objects.length; i += 1) {
+      offsets.push(output.length);
+      output += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`;
+    }
+
+    const xrefStart = output.length;
+    output += `xref\n0 ${objects.length + 1}\n`;
+    output += '0000000000 65535 f \n';
+    for (let i = 1; i < offsets.length; i += 1) {
+      output += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+    }
+    output += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n`;
+    output += `startxref\n${xrefStart}\n%%EOF\n`;
+    return new TextEncoder().encode(output);
+  }
+
+  private escapePdfText(input: string): string {
+    return input
+      .replace(/\\/g, '\\\\')
+      .replace(/\(/g, '\\(')
+      .replace(/\)/g, '\\)')
+      .replace(/[^\x20-\x7E]/g, ' ');
+  }
+
+  private normalizeHexColor(value: string): string {
+    const input = String(value || '').trim();
+    const withHash = input.startsWith('#') ? input : `#${input}`;
+    if (/^#[0-9a-fA-F]{6}$/.test(withHash)) return withHash.toLowerCase();
+    if (/^#[0-9a-fA-F]{3}$/.test(withHash)) {
+      const short = withHash.slice(1).toLowerCase();
+      return `#${short[0]}${short[0]}${short[1]}${short[1]}${short[2]}${short[2]}`;
+    }
+    return '#1f6feb';
+  }
+
+  private renderLogoSvg(brandName: string, primary: string, accent: string, ink: string): string {
+    const safeName = this.escapeXml(brandName.trim() || 'AgentBox');
+    const initials = this.escapeXml(
+      (brandName.match(/[A-Za-z0-9]+/g) || [])
+        .slice(0, 2)
+        .map((token) => token[0]?.toUpperCase() || '')
+        .join('') || 'AB'
+    );
+
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="240" viewBox="0 0 720 240" role="img" aria-label="${safeName} logo">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="${primary}" />
+      <stop offset="100%" stop-color="${accent}" />
+    </linearGradient>
+  </defs>
+  <rect width="720" height="240" rx="28" fill="#ffffff" />
+  <rect x="24" y="24" width="192" height="192" rx="30" fill="url(#bg)" />
+  <circle cx="120" cy="120" r="62" fill="none" stroke="#ffffff" stroke-width="10" opacity="0.95" />
+  <text x="120" y="136" text-anchor="middle" fill="#ffffff" font-size="52" font-family="Avenir Next, Segoe UI, sans-serif" font-weight="700">${initials}</text>
+  <text x="244" y="110" fill="${ink}" font-size="56" font-family="Avenir Next, Segoe UI, sans-serif" font-weight="700">${safeName}</text>
+  <rect x="244" y="132" width="260" height="10" rx="5" fill="${accent}" />
+</svg>`;
+  }
+
+  private escapeXml(input: string): string {
+    return input
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   private parseJsonObject(text: string, source: string): Record<string, unknown> {
     const normalized = text.trim();
     const candidates: string[] = [];
@@ -2396,7 +2744,12 @@ Respond ONLY with JSON in this exact format:
 
   private phaseForAction(action: string): Phase {
     if (action === 'human_task') return 'decide';
-    if (['build_frontend', 'write_file', 'build_presentation', 'mobile_release'].includes(action)) return 'deliver';
+    if (
+      ['build_frontend', 'write_file', 'build_presentation', 'generate_pdf', 'generate_deck_native', 'generate_brand_assets', 'mobile_release'].includes(
+        action
+      )
+    )
+      return 'deliver';
     return 'execute';
   }
 
