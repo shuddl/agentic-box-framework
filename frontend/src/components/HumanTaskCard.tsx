@@ -1,7 +1,7 @@
 'use client';
 
 import { useStore } from '@/store';
-import { completeHumanTask as completeHumanTaskApi } from '@/lib/api';
+import { completeHumanTask as completeHumanTaskApi, trackAnalytics } from '@/lib/api';
 import type { HumanTask } from '@/types';
 
 const PRIORITY_STYLES: Record<string, { badge: string; border: string }> = {
@@ -19,6 +19,7 @@ export function HumanTaskCard({ task }: { task: HumanTask }) {
   const handleComplete = async () => {
     try {
       await completeHumanTaskApi(task.id);
+      await trackAnalytics([{ name: 'human_task_completed', properties: { goalId: task.goalId, taskId: task.id } }]).catch(() => {});
       completeHumanTask(task.id);
       addActivity({
         id: `act_${Date.now()}`,

@@ -6,10 +6,19 @@ import { useStore } from '@/store';
 import {
   API_BASE,
   USER_ID,
+  acceptTaskCollaboratorInvite,
   addTaskCollaborator,
+  createTaskCollaboratorInvite,
   createTaskMessage,
   createGoalComment,
   decomposeTaskGraph,
+  compileCapabilityGraph,
+  getAnalyticsErrors,
+  getAnalyticsFunnel,
+  getAnalyticsRetention,
+  getAgentRuntime,
+  getArtifactEvaluations,
+  getCapabilityGraph,
   getSecretAuditEvents,
   getTaskCoordinator,
   getTaskCosts,
@@ -22,21 +31,32 @@ import {
   listGoals,
   listHumanTasks,
   listTaskAgents,
+  listTaskCollaboratorInvites,
   listTaskMemory,
   listTaskMessages,
   listTaskObjectiveIterations,
   removeTaskCollaborator,
+  revokeTaskCollaboratorInvite,
   replanGoal,
   reconcileSandbox,
+  retryCapabilityNode,
   streamGoal,
   teardownSandbox,
   trackAnalytics,
+  upsertAgentRuntimePolicy,
   upsertTaskMemory,
   upsertSecret,
   type CoordinatorEvent,
+  type CapabilityGraphRun,
+  type CapabilityGraphNode,
+  type AnalyticsErrorsResponse,
+  type AnalyticsFunnelResponse,
+  type AnalyticsRetentionResponse,
+  type AgentRuntimeSnapshot,
   type SecretAuditEvent,
   type SecretStatusItem,
   type TaskCollaborator,
+  type TaskCollaboratorInvite,
   type TaskCoordinatorSnapshot,
   type TaskCostEvent,
   type TaskCostSummary,
@@ -183,6 +203,8 @@ export default function CommandCenter() {
   const [secretsByProvider, setSecretsByProvider] = useState<Record<string, string>>({});
   const [secretStatus, setSecretStatus] = useState<Record<string, SecretStatusItem>>({});
   const [deliverablesByGoal, setDeliverablesByGoal] = useState<Record<string, DeliverableItem[]>>({});
+  const [deliverableCursorByGoal, setDeliverableCursorByGoal] = useState<Record<string, string | null>>({});
+  const [focusedDeliverableIndex, setFocusedDeliverableIndex] = useState(0);
   const [deliverablesFilter, setDeliverablesFilter] = useState<'all' | 'preview' | 'artifact'>('all');
   const [deliverablesLoading, setDeliverablesLoading] = useState(false);
   const [sandboxState, setSandboxState] = useState<SandboxLifecycleState>({ orphanPreviewCount: 0 });
@@ -190,15 +212,27 @@ export default function CommandCenter() {
   const [objectiveIterationsByGoal, setObjectiveIterationsByGoal] = useState<Record<string, TaskObjectiveIteration[]>>({});
   const [productivityLoadingByGoal, setProductivityLoadingByGoal] = useState<Record<string, boolean>>({});
   const [collaboratorsByGoal, setCollaboratorsByGoal] = useState<Record<string, TaskCollaborator[]>>({});
+  const [invitesByGoal, setInvitesByGoal] = useState<Record<string, TaskCollaboratorInvite[]>>({});
   const [collaboratorDraft, setCollaboratorDraft] = useState('');
   const [collaboratorRoleDraft, setCollaboratorRoleDraft] = useState<'viewer' | 'editor'>('viewer');
+  const [inviteNoteDraft, setInviteNoteDraft] = useState('');
   const [coordinatorByGoal, setCoordinatorByGoal] = useState<Record<string, TaskCoordinatorSnapshot>>({});
   const [costByGoal, setCostByGoal] = useState<Record<string, { summary: TaskCostSummary; events: TaskCostEvent[] }>>({});
   const [graphByGoal, setGraphByGoal] = useState<Record<string, { graph: TaskGraph | null; nodes: TaskGraphNode[] }>>({});
+  const [capabilityGraphByGoal, setCapabilityGraphByGoal] = useState<
+    Record<string, { graph: CapabilityGraphRun | null; nodes: CapabilityGraphNode[] }>
+  >({});
+  const [runtimeByGoal, setRuntimeByGoal] = useState<Record<string, Record<string, AgentRuntimeSnapshot>>>({});
+  const [qualityByGoal, setQualityByGoal] = useState<Record<string, { status: string; count: number; passed: number }>>({});
   const [memoryByGoal, setMemoryByGoal] = useState<Record<string, TaskMemoryEntry[]>>({});
   const [messagesByGoal, setMessagesByGoal] = useState<Record<string, TaskMessage[]>>({});
   const [secretAuditEvents, setSecretAuditEvents] = useState<SecretAuditEvent[]>([]);
+  const [analyticsFunnel, setAnalyticsFunnel] = useState<AnalyticsFunnelResponse | null>(null);
+  const [analyticsRetention, setAnalyticsRetention] = useState<AnalyticsRetentionResponse | null>(null);
+  const [analyticsErrors, setAnalyticsErrors] = useState<AnalyticsErrorsResponse | null>(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [governanceLoadingByGoal, setGovernanceLoadingByGoal] = useState<Record<string, boolean>>({});
+  const [runtimeLoadingByGoal, setRuntimeLoadingByGoal] = useState<Record<string, boolean>>({});
 
   const goals = useStore((s) => s.goals);
   const humanTasks = useStore((s) => s.humanTasks);
@@ -242,11 +276,13 @@ export default function CommandCenter() {
     async (goalId: string, filter: 'all' | 'preview' | 'artifact' = deliverablesFilter) => {
       setDeliverablesLoading(true);
       try {
-        const { deliverables } = await listGoalDeliverables(goalId, {
+        const { deliverables, nextCursor } = await listGoalDeliverables(goalId, {
           type: filter === 'all' ? undefined : filter,
-          limit: 40,
+          limit: 20,
         });
         setDeliverablesByGoal((prev) => ({ ...prev, [goalId]: deliverables }));
+        setDeliverableCursorByGoal((prev) => ({ ...prev, [goalId]: nextCursor }));
+        setFocusedDeliverableIndex(0);
       } catch {
         // best effort refresh
       } finally {
@@ -277,6 +313,7 @@ export default function CommandCenter() {
     try {
       const [
         collaboratorResponse,
+        inviteResponse,
         coordinatorResponse,
         costResponse,
         graphResponse,
@@ -284,6 +321,7 @@ export default function CommandCenter() {
         messageResponse,
       ] = await Promise.all([
         listTaskCollaborators(goalId),
+        listTaskCollaboratorInvites(goalId),
         getTaskCoordinator(goalId),
         getTaskCosts(goalId),
         getTaskGraph(goalId),
@@ -291,6 +329,7 @@ export default function CommandCenter() {
         listTaskMessages(goalId, { limit: 30 }),
       ]);
       setCollaboratorsByGoal((prev) => ({ ...prev, [goalId]: collaboratorResponse.collaborators }));
+      setInvitesByGoal((prev) => ({ ...prev, [goalId]: inviteResponse.invites }));
       setCoordinatorByGoal((prev) => ({ ...prev, [goalId]: coordinatorResponse }));
       setCostByGoal((prev) => ({ ...prev, [goalId]: costResponse }));
       setGraphByGoal((prev) => ({ ...prev, [goalId]: graphResponse }));
@@ -300,6 +339,75 @@ export default function CommandCenter() {
       // best effort refresh
     } finally {
       setGovernanceLoadingByGoal((prev) => ({ ...prev, [goalId]: false }));
+    }
+  }, []);
+
+  const refreshRuntimeHealth = useCallback(async (goalId: string) => {
+    setRuntimeLoadingByGoal((prev) => ({ ...prev, [goalId]: true }));
+    try {
+      const capability = await getCapabilityGraph(goalId).catch(() => ({ graph: null, nodes: [] }));
+      setCapabilityGraphByGoal((prev) => ({ ...prev, [goalId]: capability }));
+
+      const agentRows = await listTaskAgents(goalId).then((response) => response.agents).catch(() => []);
+      const runtimeEntries = await Promise.all(
+        agentRows.slice(0, 8).map(async (agent) => {
+          const response = await getAgentRuntime(goalId, agent.id).catch(() => null);
+          return response?.runtime ? ([agent.id, response.runtime] as const) : null;
+        })
+      );
+      const runtimeMap: Record<string, AgentRuntimeSnapshot> = {};
+      for (const entry of runtimeEntries) {
+        if (!entry) continue;
+        runtimeMap[entry[0]] = entry[1];
+      }
+      setRuntimeByGoal((prev) => ({ ...prev, [goalId]: runtimeMap }));
+
+      const deliverables = await listGoalDeliverables(goalId, { limit: 10 })
+        .then((response) => response.deliverables)
+        .catch(() => []);
+      const artifactCandidate = deliverables.find((item) => item.type === 'artifact') || deliverables[0];
+      if (artifactCandidate) {
+        const evals = await getArtifactEvaluations(goalId, artifactCandidate.id).catch(() => null);
+        if (evals) {
+          setQualityByGoal((prev) => ({
+            ...prev,
+            [goalId]: {
+              status: evals.qualityGateStatus,
+              count: evals.totals.count,
+              passed: evals.totals.passed,
+            },
+          }));
+        }
+      } else {
+        setQualityByGoal((prev) => ({
+          ...prev,
+          [goalId]: {
+            status: 'pending',
+            count: 0,
+            passed: 0,
+          },
+        }));
+      }
+    } finally {
+      setRuntimeLoadingByGoal((prev) => ({ ...prev, [goalId]: false }));
+    }
+  }, []);
+
+  const refreshAnalytics = useCallback(async () => {
+    setAnalyticsLoading(true);
+    try {
+      const [funnel, retention, errors] = await Promise.all([
+        getAnalyticsFunnel(),
+        getAnalyticsRetention({ windowDays: 7 }),
+        getAnalyticsErrors(),
+      ]);
+      setAnalyticsFunnel(funnel);
+      setAnalyticsRetention(retention);
+      setAnalyticsErrors(errors);
+    } catch {
+      // best effort refresh
+    } finally {
+      setAnalyticsLoading(false);
     }
   }, []);
 
@@ -329,6 +437,14 @@ export default function CommandCenter() {
     () => (selectedGoal ? collaboratorsByGoal[selectedGoal.id] || [] : []),
     [selectedGoal, collaboratorsByGoal]
   );
+  const selectedGoalInvites = useMemo(
+    () => (selectedGoal ? invitesByGoal[selectedGoal.id] || [] : []),
+    [selectedGoal, invitesByGoal]
+  );
+  const selectedGoalDeliverables = useMemo(
+    () => (selectedGoal ? deliverablesByGoal[selectedGoal.id] || [] : []),
+    [selectedGoal, deliverablesByGoal]
+  );
   const selectedGoalCoordinator = useMemo(
     () => (selectedGoal ? coordinatorByGoal[selectedGoal.id] : undefined),
     [selectedGoal, coordinatorByGoal]
@@ -341,6 +457,18 @@ export default function CommandCenter() {
     () => (selectedGoal ? graphByGoal[selectedGoal.id] : undefined),
     [selectedGoal, graphByGoal]
   );
+  const selectedGoalCapability = useMemo(
+    () => (selectedGoal ? capabilityGraphByGoal[selectedGoal.id] : undefined),
+    [selectedGoal, capabilityGraphByGoal]
+  );
+  const selectedGoalRuntime = useMemo(
+    () => (selectedGoal ? runtimeByGoal[selectedGoal.id] || {} : {}),
+    [selectedGoal, runtimeByGoal]
+  );
+  const selectedGoalQuality = useMemo(
+    () => (selectedGoal ? qualityByGoal[selectedGoal.id] : undefined),
+    [selectedGoal, qualityByGoal]
+  );
   const selectedGoalMemory = useMemo(
     () => (selectedGoal ? memoryByGoal[selectedGoal.id] || [] : []),
     [selectedGoal, memoryByGoal]
@@ -351,6 +479,7 @@ export default function CommandCenter() {
   );
   const productivityLoading = Boolean(selectedGoal?.id && productivityLoadingByGoal[selectedGoal.id]);
   const governanceLoading = Boolean(selectedGoal?.id && governanceLoadingByGoal[selectedGoal.id]);
+  const runtimeLoading = Boolean(selectedGoal?.id && runtimeLoadingByGoal[selectedGoal.id]);
 
   const selectedGoalAgentRows = useMemo(() => {
     const cycleCount = selectedGoalIterations.length;
@@ -500,6 +629,9 @@ export default function CommandCenter() {
             detail: absolutePreviewUrl,
             timestamp: new Date().toISOString(),
           });
+          void trackAnalytics([
+            { name: 'deliverable_preview_opened', properties: { goalId, previewId: data.previewId, status: data.status } },
+          ]).catch(() => {});
         },
 
         onHumanTask: (task) => {
@@ -662,6 +794,74 @@ export default function CommandCenter() {
           void refreshGovernance(goalId);
         },
 
+        onNodeStarted: (data) => {
+          addActivity({
+            id: `act_${Date.now()}_node_started`,
+            goalId,
+            goalTitle,
+            type: 'info',
+            milestoneType: 'execute',
+            message: `Node started: ${data.capabilityNodeId || `step_${data.stepNumber}`}`,
+            detail: `${data.action} · evaluators ${(data.evaluators || []).join(', ') || 'readability'}`,
+            timestamp: new Date().toISOString(),
+          });
+        },
+
+        onNodeEvaluated: (data) => {
+          addActivity({
+            id: `act_${Date.now()}_node_eval`,
+            goalId,
+            goalTitle,
+            type: data.passed ? 'success' : 'warning',
+            milestoneType: data.passed ? 'deliver' : 'approval',
+            message: `Node evaluated: ${data.capabilityNodeId || `step_${data.stepNumber}`}`,
+            detail: `score ${Math.round(data.score * 100)} / min ${Math.round(data.minScore * 100)} · ${data.summary || ''}`.trim(),
+            timestamp: new Date().toISOString(),
+          });
+          void refreshRuntimeHealth(goalId);
+        },
+
+        onNodeFailedQualityGate: (data) => {
+          addActivity({
+            id: `act_${Date.now()}_node_qg_fail`,
+            goalId,
+            goalTitle,
+            type: 'warning',
+            milestoneType: 'approval',
+            message: `Quality gate failed for ${data.capabilityNodeId || `step_${data.stepNumber}`}`,
+            detail: `score ${Math.round(data.score * 100)} / min ${Math.round(data.minScore * 100)}${data.summary ? ` · ${data.summary}` : ''}`,
+            timestamp: new Date().toISOString(),
+          });
+          void refreshRuntimeHealth(goalId);
+        },
+
+        onNodeRetried: (data) => {
+          addActivity({
+            id: `act_${Date.now()}_node_retry`,
+            goalId,
+            goalTitle,
+            type: 'warning',
+            milestoneType: 'execute',
+            message: `Node retry queued: ${data.capabilityNodeId || `step_${data.stepNumber}`}`,
+            detail: `attempt ${data.attempt} · ${data.reason}`,
+            timestamp: new Date().toISOString(),
+          });
+        },
+
+        onRuntimePolicyViolation: (data) => {
+          addActivity({
+            id: `act_${Date.now()}_runtime_violation`,
+            goalId,
+            goalTitle,
+            type: 'error',
+            milestoneType: 'system',
+            message: `Runtime policy violation on ${data.capabilityNodeId || `step_${data.stepNumber}`}`,
+            detail: data.reason,
+            timestamp: new Date().toISOString(),
+          });
+          void refreshRuntimeHealth(goalId);
+        },
+
         onComplete: (data) => {
           updateGoal(goalId, {
             status: 'completed',
@@ -681,8 +881,11 @@ export default function CommandCenter() {
             detail: `${data.totalTokens} tokens | ${formatUsd((Number(data.totalCostCents || 0) || 0) / 100)} | ${data.duration}s`,
             timestamp: new Date().toISOString(),
           });
+          void trackAnalytics([{ name: 'goal_completed', properties: { goalId, totalTokens: data.totalTokens } }]).catch(() => {});
+          void refreshAnalytics();
           void refreshProductivity(goalId);
           void refreshGovernance(goalId);
+          void refreshRuntimeHealth(goalId);
           cleanups.current.delete(goalId);
           syncConnectedState();
         },
@@ -703,13 +906,14 @@ export default function CommandCenter() {
             message: `Failed: ${data.error}`,
             timestamp: new Date().toISOString(),
           });
+          void refreshRuntimeHealth(goalId);
         },
       });
 
       cleanups.current.set(goalId, cleanup);
       syncConnectedState();
     },
-    [updateGoal, addActivity, upsertHumanTask, syncConnectedState, refreshComments, scheduleProductivityRefresh, refreshProductivity, refreshGovernance]
+    [updateGoal, addActivity, upsertHumanTask, syncConnectedState, refreshAnalytics, refreshComments, scheduleProductivityRefresh, refreshProductivity, refreshGovernance, refreshRuntimeHealth]
   );
 
   useEffect(() => {
@@ -740,6 +944,7 @@ export default function CommandCenter() {
         const mappedGoals = tasks.map(mapTaskToGoal);
         setGoals(mappedGoals);
         setHumanTasks(humanTaskResponse.humanTasks);
+        void refreshAnalytics();
 
         const statusMap: Record<string, SecretStatusItem> = {};
         for (const entry of secretResponse.secrets) statusMap[entry.provider] = entry;
@@ -752,6 +957,7 @@ export default function CommandCenter() {
           refreshDeliverables(mappedGoals[0].id);
           refreshProductivity(mappedGoals[0].id);
           refreshGovernance(mappedGoals[0].id);
+          refreshRuntimeHealth(mappedGoals[0].id);
         }
 
         mappedGoals
@@ -777,7 +983,7 @@ export default function CommandCenter() {
     return () => {
       cancelled = true;
     };
-  }, [setGoals, setHumanTasks, attachStream, addActivity, refreshComments, refreshDeliverables, refreshProductivity, refreshGovernance]);
+  }, [setGoals, setHumanTasks, attachStream, addActivity, refreshComments, refreshDeliverables, refreshProductivity, refreshGovernance, refreshRuntimeHealth, refreshAnalytics]);
 
   useEffect(() => {
     if (selectedGoal?.id) {
@@ -785,8 +991,16 @@ export default function CommandCenter() {
       refreshDeliverables(selectedGoal.id, deliverablesFilter);
       refreshProductivity(selectedGoal.id);
       refreshGovernance(selectedGoal.id);
+      refreshRuntimeHealth(selectedGoal.id);
     }
-  }, [selectedGoal?.id, refreshComments, refreshDeliverables, deliverablesFilter, refreshProductivity, refreshGovernance]);
+  }, [selectedGoal?.id, refreshComments, refreshDeliverables, deliverablesFilter, refreshProductivity, refreshGovernance, refreshRuntimeHealth]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      void refreshAnalytics();
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [refreshAnalytics]);
 
   useEffect(() => {
     let cancelled = false;
@@ -816,12 +1030,15 @@ export default function CommandCenter() {
     (goalId: string) => {
       setSelectedGoalId(goalId);
       attachStream(goalId);
+      void trackAnalytics([{ name: 'goal_created', properties: { goalId } }, { name: 'goal_stream_connected', properties: { goalId } }]).catch(() => {});
+      void refreshAnalytics();
       refreshComments(goalId);
       refreshDeliverables(goalId, deliverablesFilter);
       refreshProductivity(goalId);
       refreshGovernance(goalId);
+      refreshRuntimeHealth(goalId);
     },
-    [attachStream, refreshComments, refreshDeliverables, deliverablesFilter, refreshProductivity, refreshGovernance]
+    [attachStream, refreshAnalytics, refreshComments, refreshDeliverables, deliverablesFilter, refreshProductivity, refreshGovernance, refreshRuntimeHealth]
   );
 
   const submitComment = useCallback(async () => {
@@ -890,6 +1107,41 @@ export default function CommandCenter() {
     await refreshGovernance(selectedGoal.id);
   }, [selectedGoal, collaboratorDraft, collaboratorRoleDraft, refreshGovernance]);
 
+  const handleCreateInvite = useCallback(async () => {
+    if (!selectedGoal || !collaboratorDraft.trim()) return;
+    const inviteeUserId = collaboratorDraft.trim().toLowerCase();
+    await createTaskCollaboratorInvite(selectedGoal.id, {
+      inviteeUserId,
+      role: collaboratorRoleDraft,
+      note: inviteNoteDraft.trim() || undefined,
+      expiresInHours: 168,
+    });
+    await trackAnalytics([{ name: 'collaborator_invite_created', properties: { goalId: selectedGoal.id, role: collaboratorRoleDraft } }]).catch(() => {});
+    setCollaboratorDraft('');
+    setInviteNoteDraft('');
+    await refreshGovernance(selectedGoal.id);
+  }, [selectedGoal, collaboratorDraft, collaboratorRoleDraft, inviteNoteDraft, refreshGovernance]);
+
+  const handleAcceptInvite = useCallback(
+    async (inviteId: string) => {
+      if (!selectedGoal) return;
+      await acceptTaskCollaboratorInvite(selectedGoal.id, inviteId);
+      await trackAnalytics([{ name: 'collaborator_invite_accepted', properties: { goalId: selectedGoal.id } }]).catch(() => {});
+      await refreshGovernance(selectedGoal.id);
+    },
+    [selectedGoal, refreshGovernance]
+  );
+
+  const handleRevokeInvite = useCallback(
+    async (inviteId: string) => {
+      if (!selectedGoal) return;
+      await revokeTaskCollaboratorInvite(selectedGoal.id, inviteId);
+      await trackAnalytics([{ name: 'collaborator_invite_revoked', properties: { goalId: selectedGoal.id } }]).catch(() => {});
+      await refreshGovernance(selectedGoal.id);
+    },
+    [selectedGoal, refreshGovernance]
+  );
+
   const handleRemoveCollaborator = useCallback(
     async (userId: string) => {
       if (!selectedGoal) return;
@@ -907,6 +1159,50 @@ export default function CommandCenter() {
     await refreshGovernance(selectedGoal.id);
   }, [selectedGoal, refreshGovernance]);
 
+  const handleCompileCapability = useCallback(async () => {
+    if (!selectedGoal) return;
+    await compileCapabilityGraph(selectedGoal.id, {});
+    await trackAnalytics([{ name: 'capability_graph_compiled', properties: { goalId: selectedGoal.id } }]).catch(() => {});
+    await refreshRuntimeHealth(selectedGoal.id);
+  }, [selectedGoal, refreshRuntimeHealth]);
+
+  const handleRetryCapability = useCallback(async () => {
+    if (!selectedGoal) return;
+    const preferred =
+      (selectedGoalCapability?.nodes || []).find((node) => String(node.status || '').toLowerCase() === 'failed') ||
+      (selectedGoalCapability?.nodes || []).find((node) => Boolean(node.lastError)) ||
+      selectedGoalCapability?.nodes?.[0];
+    if (!preferred) return;
+    await retryCapabilityNode(selectedGoal.id, preferred.id || preferred.nodeKey);
+    await trackAnalytics([{ name: 'capability_node_retried', properties: { goalId: selectedGoal.id, nodeKey: preferred.nodeKey } }]).catch(() => {});
+    await refreshRuntimeHealth(selectedGoal.id);
+  }, [selectedGoal, selectedGoalCapability, refreshRuntimeHealth]);
+
+  const handleEnforceRuntimePolicy = useCallback(async () => {
+    if (!selectedGoal || selectedGoalAgentRows.length === 0) return;
+    const agent = selectedGoalAgentRows[0];
+    await upsertAgentRuntimePolicy(selectedGoal.id, agent.id, {
+      status: 'ready',
+      reason: 'Founder enforced runtime guardrails from command center.',
+      resourceBudget: {
+        cpuSeconds: 240,
+        memoryMb: 768,
+        maxWallClockSeconds: 420,
+        maxTokens: 18000,
+      },
+      egressPolicy: {
+        mode: 'allowlist',
+        hosts: ['api.anthropic.com', 'api.openai.com'],
+      },
+      secretScopePolicy: {
+        providers: ['anthropic', 'openai'],
+        mintTtlSeconds: 900,
+      },
+    });
+    await trackAnalytics([{ name: 'runtime_policy_enforced', properties: { goalId: selectedGoal.id, agentId: agent.id } }]).catch(() => {});
+    await refreshRuntimeHealth(selectedGoal.id);
+  }, [selectedGoal, selectedGoalAgentRows, refreshRuntimeHealth]);
+
   const handleSeedMemory = useCallback(async () => {
     if (!selectedGoal) return;
     const agent = selectedGoalAgentRows[0];
@@ -922,6 +1218,27 @@ export default function CommandCenter() {
     });
     await refreshGovernance(selectedGoal.id);
   }, [selectedGoal, selectedGoalAgentRows, refreshGovernance]);
+
+  const handleLoadMoreDeliverables = useCallback(async () => {
+    if (!selectedGoal) return;
+    const cursor = deliverableCursorByGoal[selectedGoal.id];
+    if (!cursor) return;
+    setDeliverablesLoading(true);
+    try {
+      const { deliverables, nextCursor } = await listGoalDeliverables(selectedGoal.id, {
+        type: deliverablesFilter === 'all' ? undefined : deliverablesFilter,
+        limit: 20,
+        cursor,
+      });
+      setDeliverablesByGoal((prev) => ({
+        ...prev,
+        [selectedGoal.id]: [...(prev[selectedGoal.id] || []), ...deliverables],
+      }));
+      setDeliverableCursorByGoal((prev) => ({ ...prev, [selectedGoal.id]: nextCursor }));
+    } finally {
+      setDeliverablesLoading(false);
+    }
+  }, [selectedGoal, deliverableCursorByGoal, deliverablesFilter]);
 
   const handleSendCoordinatorMessage = useCallback(async () => {
     if (!selectedGoal || selectedGoalAgentRows.length === 0) return;
@@ -1058,6 +1375,50 @@ export default function CommandCenter() {
             <div className="flex items-center justify-between mb-2">
               <h2 className="display-face text-lg">Decide</h2>
               <span className="mono-face text-[10px] text-[var(--muted-foreground)]">Founder approvals</span>
+            </div>
+
+            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+              <div className="flex items-center justify-between mb-2">
+                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">
+                  Growth Analytics
+                </p>
+                <span className="mono-face text-[10px] text-[var(--muted-foreground)]">
+                  {analyticsLoading ? 'Refreshing' : 'Live'}
+                </span>
+              </div>
+              {analyticsFunnel ? (
+                <>
+                  <div className="grid grid-cols-3 gap-1.5 mb-2">
+                    <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
+                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Funnel starts</p>
+                      <p className="display-face text-base leading-none">{analyticsFunnel.steps[0]?.count || 0}</p>
+                    </div>
+                    <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
+                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">7d retention</p>
+                      <p className="display-face text-base leading-none">
+                        {Math.round((analyticsRetention?.retentionRatio || 0) * 100)}%
+                      </p>
+                    </div>
+                    <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
+                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Error events</p>
+                      <p className="display-face text-base leading-none">{analyticsErrors?.total || 0}</p>
+                    </div>
+                  </div>
+                  <div className="max-h-[120px] overflow-y-auto space-y-1 pr-1">
+                    {analyticsFunnel.steps.map((step) => (
+                      <div
+                        key={step.name}
+                        className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1 flex items-center justify-between"
+                      >
+                        <span className="text-[10px] text-[var(--foreground-soft)]">{step.name.replaceAll('_', ' ')}</span>
+                        <span className="mono-face text-[10px] text-[var(--foreground)]">{step.count}</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <p className="text-[10px] text-[var(--muted-foreground)]">Analytics data will populate after events are ingested.</p>
+              )}
             </div>
 
             <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
@@ -1218,7 +1579,7 @@ export default function CommandCenter() {
                     <input
                       value={collaboratorDraft}
                       onChange={(event) => setCollaboratorDraft(event.target.value)}
-                      placeholder="teammate@example.com"
+                      placeholder="invitee user id or email"
                       className="flex-1 bg-[var(--background-alt)] border border-[var(--border)] rounded-md px-2 py-1 text-[10px]"
                     />
                     <select
@@ -1236,6 +1597,48 @@ export default function CommandCenter() {
                     >
                       Add
                     </button>
+                    <button
+                      onClick={handleCreateInvite}
+                      disabled={!collaboratorDraft.trim()}
+                      className="text-[10px] px-2 py-1 rounded-md border border-[var(--accent)] disabled:opacity-40"
+                    >
+                      Invite
+                    </button>
+                  </div>
+                  <input
+                    value={inviteNoteDraft}
+                    onChange={(event) => setInviteNoteDraft(event.target.value)}
+                    placeholder="invite note (optional)"
+                    className="w-full mb-1.5 bg-[var(--background-alt)] border border-[var(--border)] rounded-md px-2 py-1 text-[10px]"
+                  />
+                  <div className="max-h-[86px] overflow-y-auto space-y-1 pr-1 mb-1.5">
+                    {selectedGoalInvites.length === 0 ? (
+                      <p className="text-[10px] text-[var(--muted-foreground)]">No pending/recent invites.</p>
+                    ) : (
+                      selectedGoalInvites.map((invite) => (
+                        <div key={invite.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[10px] text-[var(--foreground-soft)] truncate">{invite.inviteeUserId}</span>
+                            <span className="mono-face text-[9px] uppercase text-[var(--muted-foreground)]">{invite.status}</span>
+                          </div>
+                          <div className="flex items-center justify-between gap-1 mt-0.5">
+                            <span className="mono-face text-[9px] uppercase text-[var(--muted-foreground)]">{invite.role}</span>
+                            <div className="flex items-center gap-1">
+                              {invite.status === 'pending' && invite.inviteeUserId === USER_ID ? (
+                                <button onClick={() => handleAcceptInvite(invite.id)} className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)]">
+                                  Accept
+                                </button>
+                              ) : null}
+                              {invite.status === 'pending' ? (
+                                <button onClick={() => handleRevokeInvite(invite.id)} className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)]">
+                                  Revoke
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    )}
                   </div>
                   <div className="max-h-[90px] overflow-y-auto space-y-1 pr-1">
                     {selectedGoalCollaborators.length === 0 ? (
@@ -1269,13 +1672,9 @@ export default function CommandCenter() {
                 <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">
                   Coordinator + DAG
                 </p>
-                <button
-                  onClick={handleGenerateGraph}
-                  disabled={!selectedGoal}
-                  className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)] disabled:opacity-40"
-                >
-                  Generate Graph
-                </button>
+                <span className="mono-face text-[9px] text-[var(--muted-foreground)]">
+                  {runtimeLoading ? 'runtime refresh' : 'live'}
+                </span>
               </div>
               {!selectedGoal ? (
                 <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to inspect coordinator state.</p>
@@ -1284,10 +1683,15 @@ export default function CommandCenter() {
               ) : (
                 <>
                   <p className="text-[10px] text-[var(--foreground-soft)]">
-                    Status: {selectedGoalCoordinator?.status || 'unknown'} · Nodes: {selectedGoalGraph?.nodes.length || 0}
+                    Status: {selectedGoalCoordinator?.status || 'unknown'} · Graph nodes: {selectedGoalGraph?.nodes.length || 0} · Capability nodes:{' '}
+                    {selectedGoalCapability?.nodes.length || 0}
                   </p>
                   <p className="text-[10px] text-[var(--foreground)] line-clamp-2 mt-1">
                     {selectedGoalGraph?.graph?.strategySummary || 'No decomposition graph available yet.'}
+                  </p>
+                  <p className="text-[10px] text-[var(--muted-foreground)] mt-1">
+                    Capability graph v{selectedGoalCapability?.graph?.version || 0} · Quality gates:{' '}
+                    {selectedGoalQuality?.status || 'pending'} ({selectedGoalQuality?.passed || 0}/{selectedGoalQuality?.count || 0})
                   </p>
                   <div className="flex items-center gap-1 mt-1.5">
                     <button
@@ -1304,8 +1708,62 @@ export default function CommandCenter() {
                     >
                       Ping Coordinator
                     </button>
+                    <button
+                      onClick={handleGenerateGraph}
+                      disabled={!selectedGoal}
+                      className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)] disabled:opacity-40"
+                    >
+                      Generate DAG
+                    </button>
+                    <button
+                      onClick={handleCompileCapability}
+                      disabled={!selectedGoal}
+                      className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--accent)] disabled:opacity-40"
+                    >
+                      Compile Capability
+                    </button>
+                    <button
+                      onClick={handleRetryCapability}
+                      disabled={!selectedGoal || (selectedGoalCapability?.nodes.length || 0) === 0}
+                      className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)] disabled:opacity-40"
+                    >
+                      Retry Node
+                    </button>
+                    <button
+                      onClick={handleEnforceRuntimePolicy}
+                      disabled={!selectedGoal || selectedGoalAgentRows.length === 0}
+                      className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)] disabled:opacity-40"
+                    >
+                      Enforce Runtime
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 mt-1.5">
+                    <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Runtime instances</p>
+                      <p className="text-[10px] text-[var(--foreground-soft)]">
+                        {Object.keys(selectedGoalRuntime).length} total ·{' '}
+                        {Object.values(selectedGoalRuntime).filter((runtime) => String(runtime.status).toLowerCase() === 'ready').length} ready
+                      </p>
+                    </div>
+                    <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Capability quality</p>
+                      <p className="text-[10px] text-[var(--foreground-soft)]">
+                        {(selectedGoalCapability?.nodes || []).filter((node) => String(node.status || '').toLowerCase() === 'completed').length} completed ·{' '}
+                        {(selectedGoalCapability?.nodes || []).filter((node) => String(node.status || '').toLowerCase() === 'failed').length} failed
+                      </p>
+                    </div>
                   </div>
                   <div className="max-h-[90px] overflow-y-auto space-y-1 pr-1 mt-1.5">
+                    {(selectedGoalCapability?.nodes || []).slice(0, 4).map((node) => (
+                      <div key={node.id || node.nodeKey} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                        <div className="flex items-center justify-between">
+                          <p className="mono-face text-[9px] uppercase text-[var(--muted-foreground)]">{node.nodeKey}</p>
+                          <p className="mono-face text-[9px] text-[var(--muted-foreground)]">{node.status || 'pending'}</p>
+                        </div>
+                        <p className="text-[10px] text-[var(--foreground-soft)] line-clamp-2">{node.description}</p>
+                        <p className="mono-face text-[9px] text-[var(--muted-foreground)]">retries {node.retryCount || 0}</p>
+                      </div>
+                    ))}
                     {(selectedGoalCoordinator?.events || []).slice(0, 5).map((event) => (
                       <div key={event.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
                         <div className="flex items-center justify-between">
@@ -1492,16 +1950,30 @@ export default function CommandCenter() {
               <div className="max-h-[140px] overflow-y-auto space-y-1 pr-1">
                 {deliverablesLoading ? (
                   <p className="text-[10px] text-[var(--muted-foreground)]">Loading deliverables...</p>
-                ) : (selectedGoal ? deliverablesByGoal[selectedGoal.id] || [] : []).length === 0 ? (
+                ) : selectedGoalDeliverables.length === 0 ? (
                   <p className="text-[10px] text-[var(--muted-foreground)]">No deliverables yet.</p>
                 ) : (
-                  (selectedGoal ? deliverablesByGoal[selectedGoal.id] || [] : []).map((item) => (
+                  selectedGoalDeliverables.map((item, index) => (
                     <a
                       key={item.id}
                       href={item.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="block text-[10px] border border-[var(--border)] rounded-md p-1.5 hover:border-[var(--accent)]"
+                      tabIndex={focusedDeliverableIndex === index ? 0 : -1}
+                      onFocus={() => setFocusedDeliverableIndex(index)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'ArrowDown') {
+                          event.preventDefault();
+                          setFocusedDeliverableIndex((prev) => Math.min(prev + 1, selectedGoalDeliverables.length - 1));
+                        }
+                        if (event.key === 'ArrowUp') {
+                          event.preventDefault();
+                          setFocusedDeliverableIndex((prev) => Math.max(prev - 1, 0));
+                        }
+                      }}
+                      className={`block text-[10px] border rounded-md p-1.5 hover:border-[var(--accent)] ${
+                        focusedDeliverableIndex === index ? 'border-[var(--accent)]' : 'border-[var(--border)]'
+                      }`}
                     >
                       <p className="mono-face uppercase text-[var(--muted-foreground)]">{item.type}</p>
                       <p className="text-[var(--foreground)] truncate">{item.filename}</p>
@@ -1509,6 +1981,14 @@ export default function CommandCenter() {
                   ))
                 )}
               </div>
+              {selectedGoal && deliverableCursorByGoal[selectedGoal.id] ? (
+                <button
+                  onClick={handleLoadMoreDeliverables}
+                  className="mt-1 text-[10px] px-2 py-1 rounded-md border border-[var(--border)]"
+                >
+                  Load More
+                </button>
+              ) : null}
             </div>
 
             <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">

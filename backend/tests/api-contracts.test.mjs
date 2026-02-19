@@ -8,6 +8,8 @@ const migration005 = readFileSync(new URL('../migrations/005_interactive_loop.sq
 const migration006 = readFileSync(new URL('../migrations/006_launch_hardening.sql', import.meta.url), 'utf8');
 const migration007 = readFileSync(new URL('../migrations/007_agent_force.sql', import.meta.url), 'utf8');
 const migration008 = readFileSync(new URL('../migrations/008_agent_os_runtime.sql', import.meta.url), 'utf8');
+const migration009 = readFileSync(new URL('../migrations/009_analytics_read_models.sql', import.meta.url), 'utf8');
+const migration010 = readFileSync(new URL('../migrations/010_task_collab_invites.sql', import.meta.url), 'utf8');
 
 test('deliverables and sandbox APIs are wired', () => {
   assert.ok(indexSource.includes('handleListTaskDeliverables('));
@@ -24,6 +26,9 @@ test('task collaboration and interactive loop routes are present', () => {
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/objective$/)'));
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/collaborators$/)'));
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/collaborators\\/[^/]+$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/collaborators\\/invites$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/collaborators\\/invites\\/[^/]+\\/accept$/)'));
+  assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/collaborators\\/invites\\/[^/]+\\/revoke$/)'));
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/graph$/)'));
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/graph\\/decompose$/)'));
   assert.ok(indexSource.includes('path.match(/^\\/api\\/tasks\\/[\\w-]+\\/memory$/)'));
@@ -36,6 +41,9 @@ test('task collaboration and interactive loop routes are present', () => {
 test('synthetic alert and analytics endpoints are present', () => {
   assert.match(indexSource, /\/api\/ops\/synthetic-failure/);
   assert.match(indexSource, /\/api\/analytics\/events/);
+  assert.match(indexSource, /\/api\/analytics\/funnel/);
+  assert.match(indexSource, /\/api\/analytics\/retention/);
+  assert.match(indexSource, /\/api\/analytics\/errors/);
   assert.match(indexSource, /OPS_TRIGGER_TOKEN/);
 });
 
@@ -66,6 +74,16 @@ test('agent os runtime schema exists', () => {
   assert.match(migration008, /CREATE TABLE IF NOT EXISTS coordinator_events/);
   assert.match(migration008, /CREATE TABLE IF NOT EXISTS task_cost_events/);
   assert.match(migration008, /CREATE TABLE IF NOT EXISTS secret_audit_events/);
+});
+
+test('analytics read model schema exists', () => {
+  assert.match(migration009, /CREATE VIEW IF NOT EXISTS analytics_funnel_events/);
+  assert.match(migration009, /CREATE VIEW IF NOT EXISTS analytics_error_events/);
+});
+
+test('task collaborator invite schema exists', () => {
+  assert.match(migration010, /CREATE TABLE IF NOT EXISTS task_collaborator_invites/);
+  assert.match(migration010, /idx_task_collab_invites_pending_unique/);
 });
 
 test('orchestrator emits required runtime events', () => {

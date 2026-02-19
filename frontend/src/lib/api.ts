@@ -177,6 +177,42 @@ export interface TaskCollaborator {
   createdAt: string;
 }
 
+export interface TaskCollaboratorInvite {
+  id: string;
+  taskId: string;
+  invitedByUserId: string;
+  inviteeUserId: string;
+  role: 'viewer' | 'editor';
+  status: 'pending' | 'accepted' | 'revoked' | 'expired';
+  note?: string | null;
+  createdAt: string;
+  expiresAt?: string | null;
+  respondedAt?: string | null;
+}
+
+export interface AnalyticsFunnelResponse {
+  from: string;
+  to: string;
+  steps: Array<{ name: string; count: number }>;
+}
+
+export interface AnalyticsRetentionResponse {
+  from: string;
+  to: string;
+  windowDays: number;
+  firstSeenAt: string | null;
+  activeEventCount: number;
+  returnedEventCount: number;
+  retentionRatio: number;
+}
+
+export interface AnalyticsErrorsResponse {
+  from: string;
+  to: string;
+  total: number;
+  byEvent: Array<{ name: string; count: number }>;
+}
+
 export interface TaskGraphNode {
   id?: string;
   nodeId: string;
@@ -265,6 +301,82 @@ export interface TaskCostSummary {
   byAgentRole: Record<string, { tokens: number; costCents: number }>;
 }
 
+export interface CapabilityGraphRun {
+  id: string;
+  taskId: string;
+  userId: string;
+  version: number;
+  status: string;
+  sourcePlanHash?: string | null;
+  objective: Record<string, unknown>;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CapabilityGraphNode {
+  id?: string;
+  nodeOrder: number;
+  nodeKey: string;
+  action: string;
+  description: string;
+  dependencies: string[];
+  evaluatorPolicy: Record<string, unknown>;
+  runtimePolicyRef?: string | null;
+  status?: string;
+  retryCount?: number;
+  lastError?: string | null;
+  outputSummary?: string | null;
+  metadata?: Record<string, unknown>;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ArtifactEvaluationResult {
+  id: string;
+  taskId: string;
+  artifactId: string;
+  graphNodeId?: string | null;
+  evaluatorName: string;
+  score: number;
+  passed: boolean;
+  summary?: string | null;
+  details: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface AgentRuntimePolicyRecord {
+  id: string;
+  policyVersion: number;
+  policy: Record<string, unknown>;
+  enforcedAt?: string | null;
+  createdAt: string;
+}
+
+export interface AgentRuntimeAuditEvent {
+  id: string;
+  eventType: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface AgentRuntimeSnapshot {
+  id?: string | null;
+  taskId: string;
+  userId: string;
+  agentId: string;
+  sandboxNamespace: string;
+  filesystemRoot?: string | null;
+  status: string;
+  resourceBudget: Record<string, unknown>;
+  egressPolicy: Record<string, unknown>;
+  secretScopePolicy: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+  lastHeartbeatAt?: string | null;
+}
+
 export interface SecretAuditEvent {
   id: string;
   provider: SecretProvider;
@@ -299,6 +411,32 @@ export async function addTaskCollaborator(
 export async function removeTaskCollaborator(goalId: string, userId: string): Promise<{ taskId: string; userId: string; removed: boolean }> {
   return request(`/api/tasks/${goalId}/collaborators/${encodeURIComponent(userId)}`, {
     method: 'DELETE',
+  });
+}
+
+export async function listTaskCollaboratorInvites(goalId: string): Promise<{ invites: TaskCollaboratorInvite[] }> {
+  return request(`/api/tasks/${goalId}/collaborators/invites`);
+}
+
+export async function createTaskCollaboratorInvite(
+  goalId: string,
+  payload: { inviteeUserId: string; role: 'viewer' | 'editor'; note?: string; expiresInHours?: number }
+): Promise<TaskCollaboratorInvite> {
+  return request(`/api/tasks/${goalId}/collaborators/invites`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function acceptTaskCollaboratorInvite(goalId: string, inviteId: string) {
+  return request(`/api/tasks/${goalId}/collaborators/invites/${encodeURIComponent(inviteId)}/accept`, {
+    method: 'POST',
+  });
+}
+
+export async function revokeTaskCollaboratorInvite(goalId: string, inviteId: string) {
+  return request(`/api/tasks/${goalId}/collaborators/invites/${encodeURIComponent(inviteId)}/revoke`, {
+    method: 'POST',
   });
 }
 
@@ -381,6 +519,81 @@ export async function getTaskCoordinator(goalId: string): Promise<TaskCoordinato
 
 export async function getTaskCosts(goalId: string): Promise<{ summary: TaskCostSummary; events: TaskCostEvent[] }> {
   return request(`/api/tasks/${goalId}/costs`);
+}
+
+export async function getCapabilityGraph(
+  goalId: string
+): Promise<{ graph: CapabilityGraphRun | null; nodes: CapabilityGraphNode[] }> {
+  return request(`/api/tasks/${goalId}/capability-graph`);
+}
+
+export async function compileCapabilityGraph(
+  goalId: string,
+  payload: {
+    objective?: Record<string, unknown>;
+    metadata?: Record<string, unknown>;
+    nodes?: Array<{
+      nodeKey?: string;
+      action?: string;
+      description?: string;
+      dependencies?: string[];
+      evaluatorPolicy?: Record<string, unknown>;
+      runtimePolicyRef?: string;
+      metadata?: Record<string, unknown>;
+    }>;
+  } = {}
+): Promise<{ graph: CapabilityGraphRun; nodes: CapabilityGraphNode[] }> {
+  return request(`/api/tasks/${goalId}/capability-graph/compile`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function retryCapabilityNode(
+  goalId: string,
+  nodeId: string
+): Promise<{ id: string; nodeKey: string; status: string; retryCount: number; updatedAt: string }> {
+  return request(`/api/tasks/${goalId}/capability-graph/${encodeURIComponent(nodeId)}/retry`, {
+    method: 'POST',
+  });
+}
+
+export async function getArtifactEvaluations(
+  goalId: string,
+  artifactId: string
+): Promise<{
+  taskId: string;
+  artifactId: string;
+  qualityGateStatus: 'pending' | 'pass' | 'partial' | 'fail' | string;
+  evaluations: ArtifactEvaluationResult[];
+  totals: { count: number; passed: number; failed: number };
+}> {
+  return request(`/api/tasks/${goalId}/artifacts/${encodeURIComponent(artifactId)}/evaluations`);
+}
+
+export async function getAgentRuntime(
+  goalId: string,
+  agentId: string
+): Promise<{ runtime: AgentRuntimeSnapshot; policies: AgentRuntimePolicyRecord[]; auditEvents: AgentRuntimeAuditEvent[] }> {
+  return request(`/api/tasks/${goalId}/agents/${encodeURIComponent(agentId)}/runtime`);
+}
+
+export async function upsertAgentRuntimePolicy(
+  goalId: string,
+  agentId: string,
+  payload: {
+    status?: string;
+    reason?: string;
+    policy?: Record<string, unknown>;
+    resourceBudget?: Record<string, unknown>;
+    egressPolicy?: Record<string, unknown>;
+    secretScopePolicy?: Record<string, unknown>;
+  } = {}
+): Promise<{ runtimeInstanceId: string; policyId: string; policyVersion: number; status: string; enforcedAt: string }> {
+  return request(`/api/tasks/${goalId}/agents/${encodeURIComponent(agentId)}/runtime/policy`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function listGoals(limit = 50): Promise<{ tasks: GoalListItem[] }> {
@@ -492,6 +705,33 @@ export async function trackAnalytics(events: Array<{ name: string; properties?: 
     method: 'POST',
     body: JSON.stringify({ events }),
   });
+}
+
+export async function getAnalyticsFunnel(options: { from?: string; to?: string } = {}): Promise<AnalyticsFunnelResponse> {
+  const params = new URLSearchParams();
+  if (options.from) params.set('from', options.from);
+  if (options.to) params.set('to', options.to);
+  const query = params.toString() ? `?${params.toString()}` : '';
+  return request(`/api/analytics/funnel${query}`);
+}
+
+export async function getAnalyticsRetention(
+  options: { from?: string; to?: string; windowDays?: number } = {}
+): Promise<AnalyticsRetentionResponse> {
+  const params = new URLSearchParams();
+  if (options.from) params.set('from', options.from);
+  if (options.to) params.set('to', options.to);
+  if (options.windowDays) params.set('windowDays', String(options.windowDays));
+  const query = params.toString() ? `?${params.toString()}` : '';
+  return request(`/api/analytics/retention${query}`);
+}
+
+export async function getAnalyticsErrors(options: { from?: string; to?: string } = {}): Promise<AnalyticsErrorsResponse> {
+  const params = new URLSearchParams();
+  if (options.from) params.set('from', options.from);
+  if (options.to) params.set('to', options.to);
+  const query = params.toString() ? `?${params.toString()}` : '';
+  return request(`/api/analytics/errors${query}`);
 }
 
 export interface SecretStatusItem {
@@ -620,6 +860,51 @@ interface StreamHandlers {
     recommended?: string;
     options?: Array<{ id: string; label: string; tradeoff: string }>;
     [key: string]: unknown;
+  }) => void;
+  onNodeStarted?: (data: {
+    stepNumber: number;
+    totalSteps?: number;
+    action: string;
+    capabilityNodeId?: string | null;
+    runtimePolicyId?: string | null;
+    evaluators?: string[];
+    cycle?: number;
+  }) => void;
+  onNodeEvaluated?: (data: {
+    stepNumber: number;
+    action: string;
+    capabilityNodeId?: string | null;
+    runtimePolicyId?: string | null;
+    score: number;
+    minScore: number;
+    passed: boolean;
+    evaluators?: string[];
+    summary?: string;
+  }) => void;
+  onNodeFailedQualityGate?: (data: {
+    stepNumber: number;
+    action: string;
+    capabilityNodeId?: string | null;
+    score: number;
+    minScore: number;
+    evaluators?: string[];
+    summary?: string;
+    attempt?: number;
+    maxAttempts?: number;
+  }) => void;
+  onNodeRetried?: (data: {
+    stepNumber: number;
+    action: string;
+    capabilityNodeId?: string | null;
+    attempt: number;
+    reason: string;
+  }) => void;
+  onRuntimePolicyViolation?: (data: {
+    stepNumber: number;
+    action: string;
+    capabilityNodeId?: string | null;
+    runtimePolicyId?: string | null;
+    reason: string;
   }) => void;
   onComplete?: (data: {
     status: string;
@@ -776,6 +1061,52 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     eventSource.addEventListener('coordinator_escalation', (e) => {
       const data = parseEventData(e.data, { status: 'BLOCKED' });
       if (remember('coordinator_escalation', data)) handlers.onCoordinatorEscalation?.(data);
+    });
+
+    eventSource.addEventListener('node_started', (e) => {
+      const data = parseEventData(e.data, { stepNumber: 0, action: 'generate' });
+      if (remember('node_started', data)) handlers.onNodeStarted?.(data);
+    });
+
+    eventSource.addEventListener('node_evaluated', (e) => {
+      const data = parseEventData(e.data, {
+        stepNumber: 0,
+        action: 'generate',
+        score: 0,
+        minScore: 0,
+        passed: false,
+      });
+      if (remember('node_evaluated', data)) handlers.onNodeEvaluated?.(data);
+    });
+
+    eventSource.addEventListener('node_failed_quality_gate', (e) => {
+      const data = parseEventData(e.data, {
+        stepNumber: 0,
+        action: 'generate',
+        score: 0,
+        minScore: 0,
+        summary: 'Quality gate failed',
+      });
+      if (remember('node_failed_quality_gate', data)) handlers.onNodeFailedQualityGate?.(data);
+    });
+
+    eventSource.addEventListener('node_retried', (e) => {
+      const data = parseEventData(e.data, {
+        stepNumber: 0,
+        action: 'generate',
+        attempt: 1,
+        reason: 'retry',
+      });
+      if (remember('node_retried', data)) handlers.onNodeRetried?.(data);
+    });
+
+    eventSource.addEventListener('runtime_policy_violation', (e) => {
+      const data = parseEventData(e.data, {
+        stepNumber: 0,
+        action: 'generate',
+        reason: 'Runtime policy violation',
+      });
+      if (remember('runtime_policy_violation', data)) handlers.onRuntimePolicyViolation?.(data);
     });
 
     eventSource.addEventListener('complete', (e) => {

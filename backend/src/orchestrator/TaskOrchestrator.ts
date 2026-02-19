@@ -66,6 +66,13 @@ interface Step {
   description: string;
   dependencies: number[];
   estimatedTokens: number;
+  capabilityNodeId?: string;
+  runtimePolicyId?: string;
+  evaluatorPolicy?: {
+    evaluators?: string[];
+    minScore?: number;
+    maxRetries?: number;
+  };
 }
 
 interface Artifact {
@@ -386,6 +393,16 @@ export class TaskOrchestrator extends DurableObject {
           this.state!.activePhase = phase;
           this.state!.checkpointState = 'running';
           this.state!.currentStep = step.stepNumber;
+
+          this.broadcast('node_started', {
+            stepNumber: step.stepNumber,
+            totalSteps: this.state!.totalSteps,
+            action: step.action,
+            capabilityNodeId: step.capabilityNodeId || null,
+            runtimePolicyId: step.runtimePolicyId || null,
+            evaluators: step.evaluatorPolicy?.evaluators || ['readability'],
+            cycle,
+          });
 
           this.broadcast('step', {
             stepNumber: step.stepNumber,
@@ -985,6 +1002,65 @@ Rules:
         .run()
         .catch(() => null);
 
+      const runtimeInstanceId = `rti_${crypto.randomUUID().slice(0, 12)}`;
+      const runtimePolicyId = `rtp_${crypto.randomUUID().slice(0, 12)}`;
+      const runtimePolicy = {
+        role,
+        resourceBudget: {
+          cpuSeconds: 180,
+          memoryMb: 512,
+          maxWallClockSeconds: 300,
+          maxTokens: 12000,
+        },
+        egressPolicy: {
+          mode: 'allowlist',
+          hosts: [],
+        },
+        secretScopePolicy: {
+          providers: [],
+          mintTtlSeconds: 600,
+        },
+        generatedBy: 'orchestrator_bootstrap',
+      };
+
+      await this.appEnv.DB.prepare(
+        `INSERT INTO agent_runtime_instances (id, task_id, user_id, agent_id, sandbox_namespace, filesystem_root, status, resource_budget_json, egress_policy_json, secret_scope_json, last_heartbeat_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          runtimeInstanceId,
+          this.state.taskId,
+          this.state.userId,
+          agentId,
+          namespace,
+          `/sandboxes/${this.state.taskId}/${agentId}`,
+          JSON.stringify(runtimePolicy.resourceBudget),
+          JSON.stringify(runtimePolicy.egressPolicy),
+          JSON.stringify(runtimePolicy.secretScopePolicy),
+          now,
+          now,
+          now
+        )
+        .run()
+        .catch(() => null);
+
+      await this.appEnv.DB.prepare(
+        `INSERT INTO agent_runtime_policies (id, runtime_instance_id, task_id, user_id, agent_id, policy_version, policy_json, enforced_at, created_at)
+         VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`
+      )
+        .bind(
+          runtimePolicyId,
+          runtimeInstanceId,
+          this.state.taskId,
+          this.state.userId,
+          agentId,
+          JSON.stringify(runtimePolicy),
+          now,
+          now
+        )
+        .run()
+        .catch(() => null);
+
       await this.appEnv.DB.prepare(
         `INSERT INTO agent_memory_entries (id, task_id, user_id, agent_id, memory_key, value_json, scope, updated_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?, 'task', ?, ?)
@@ -1124,22 +1200,179 @@ Respond ONLY with JSON:
     if (!Array.isArray(parsed.steps) || parsed.steps.length === 0) {
       throw new Error('Planning response did not include valid steps');
     }
+    const normalizedSteps = parsed.steps
+      .map((rawStep, index) => {
+        const candidate = (rawStep || {}) as Partial<Step> & { evaluatorPolicy?: Record<string, unknown> };
+        const action = typeof candidate.action === 'string' ? candidate.action.trim().toLowerCase() : 'generate';
+        const fallbackNodeId = `node_${index + 1}_${action}`;
+        const evaluatorPolicyRaw =
+          candidate.evaluatorPolicy && typeof candidate.evaluatorPolicy === 'object'
+            ? candidate.evaluatorPolicy
+            : undefined;
+        const evaluatorPolicy = {
+          evaluators: Array.isArray(evaluatorPolicyRaw?.evaluators)
+            ? evaluatorPolicyRaw?.evaluators.filter((value): value is string => typeof value === 'string')
+            : ['readability'],
+          minScore:
+            typeof evaluatorPolicyRaw?.minScore === 'number' && Number.isFinite(evaluatorPolicyRaw.minScore)
+              ? Math.max(0, Math.min(1, evaluatorPolicyRaw.minScore))
+              : 0.72,
+          maxRetries:
+            typeof evaluatorPolicyRaw?.maxRetries === 'number' && Number.isFinite(evaluatorPolicyRaw.maxRetries)
+              ? Math.min(Math.max(Math.round(evaluatorPolicyRaw.maxRetries), 1), 5)
+              : 2,
+        };
 
-    return parsed as NonNullable<TaskState['plan']>;
+        return {
+          stepNumber:
+            typeof candidate.stepNumber === 'number' && Number.isFinite(candidate.stepNumber)
+              ? Math.max(1, Math.round(candidate.stepNumber))
+              : index + 1,
+          action,
+          description:
+            typeof candidate.description === 'string' && candidate.description.trim()
+              ? candidate.description.trim().slice(0, 500)
+              : `Execute ${action} for cycle ${cycle}.`,
+          dependencies: Array.isArray(candidate.dependencies)
+            ? candidate.dependencies
+                .map((dependency) => Number(dependency))
+                .filter((dependency) => Number.isFinite(dependency) && dependency > 0)
+            : [],
+          estimatedTokens:
+            typeof candidate.estimatedTokens === 'number' && Number.isFinite(candidate.estimatedTokens)
+              ? Math.min(Math.max(Math.round(candidate.estimatedTokens), 200), 12000)
+              : 1400,
+          capabilityNodeId:
+            typeof candidate.capabilityNodeId === 'string' && candidate.capabilityNodeId.trim()
+              ? candidate.capabilityNodeId.trim().slice(0, 120)
+              : fallbackNodeId,
+          runtimePolicyId:
+            typeof candidate.runtimePolicyId === 'string' && candidate.runtimePolicyId.trim()
+              ? candidate.runtimePolicyId.trim().slice(0, 120)
+              : undefined,
+          evaluatorPolicy,
+        } satisfies Step;
+      })
+      .sort((a, b) => a.stepNumber - b.stepNumber);
+
+    return {
+      objective:
+        typeof parsed.objective === 'string' && parsed.objective.trim()
+          ? parsed.objective.trim().slice(0, 240)
+          : this.state?.instruction.slice(0, 240) || 'Execute objective',
+      approach:
+        typeof parsed.approach === 'string' && parsed.approach.trim()
+          ? parsed.approach.trim().slice(0, 500)
+          : 'Objective-driven execution with quality-gated iterations.',
+      requiredTools: Array.isArray(parsed.requiredTools)
+        ? parsed.requiredTools.filter((tool): tool is string => typeof tool === 'string').slice(0, 40)
+        : [],
+      steps: normalizedSteps,
+    };
   }
 
   private async executeStepWithRetry(
     step: Step,
     cycle: number
-  ): Promise<{ success: boolean; tokensUsed: number; message: string; artifact?: Artifact; error?: string }> {
-    const attempts = 3;
+  ): Promise<{
+    success: boolean;
+    tokensUsed: number;
+    message: string;
+    artifact?: Artifact;
+    error?: string;
+    evaluatorScore?: number;
+    qualityGatePassed?: boolean;
+  }> {
+    const maxRetries = Math.min(Math.max(step.evaluatorPolicy?.maxRetries || 2, 0), 5);
+    const attempts = maxRetries + 1;
     let lastFailure: { message: string; error?: string } | null = null;
     let repeatedFailureCount = 0;
     let previousError = '';
 
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      const runtimePolicy = await this.ensureRuntimePolicy(step);
+      if (!runtimePolicy.ok) {
+        const reason = runtimePolicy.reason || 'Runtime policy missing for assigned capability node.';
+        this.broadcast('runtime_policy_violation', {
+          stepNumber: step.stepNumber,
+          action: step.action,
+          capabilityNodeId: step.capabilityNodeId || null,
+          runtimePolicyId: step.runtimePolicyId || null,
+          reason,
+        });
+        await this.logMetric('runtime_policy_violation_count', 1, {
+          stepNumber: step.stepNumber,
+          action: step.action,
+          reason,
+        });
+        return {
+          success: false,
+          tokensUsed: 0,
+          message: 'Runtime policy violation',
+          error: reason,
+          evaluatorScore: 0,
+          qualityGatePassed: false,
+        };
+      }
+
+      if (runtimePolicy.runtimePolicyId && !step.runtimePolicyId) {
+        step.runtimePolicyId = runtimePolicy.runtimePolicyId;
+      }
+
       const result = await this.executeStep(step);
       if (result.success) {
+        const gate = this.evaluateQualityGate(step, result);
+        await this.recordArtifactEvaluation(step, result, gate, cycle);
+
+        if (!gate.passed) {
+          const gateMessage = `Quality gate failed for step ${step.stepNumber}: score ${gate.score.toFixed(2)} < ${gate.minScore.toFixed(2)}`;
+          lastFailure = { message: gateMessage, error: gateMessage };
+          this.broadcast('node_failed_quality_gate', {
+            stepNumber: step.stepNumber,
+            action: step.action,
+            capabilityNodeId: step.capabilityNodeId || null,
+            score: gate.score,
+            minScore: gate.minScore,
+            evaluators: gate.evaluators,
+            attempt,
+            maxAttempts: attempts,
+            summary: gate.summary,
+          });
+          await this.logMetric('node_quality_gate_failed', 1, {
+            stepNumber: step.stepNumber,
+            action: step.action,
+            score: gate.score,
+            minScore: gate.minScore,
+            attempt,
+          });
+
+          if (attempt < attempts) {
+            this.broadcast('node_retried', {
+              stepNumber: step.stepNumber,
+              action: step.action,
+              capabilityNodeId: step.capabilityNodeId || null,
+              attempt: attempt + 1,
+              reason: 'quality_gate_failed',
+            });
+            await this.sleep(350 * attempt);
+            continue;
+          }
+
+          break;
+        }
+
+        this.broadcast('node_evaluated', {
+          stepNumber: step.stepNumber,
+          action: step.action,
+          capabilityNodeId: step.capabilityNodeId || null,
+          runtimePolicyId: step.runtimePolicyId || null,
+          score: gate.score,
+          minScore: gate.minScore,
+          passed: true,
+          evaluators: gate.evaluators,
+          summary: gate.summary,
+        });
+
         if (attempt > 1) {
           await this.emitCoordinatorStatus('running', `Recovered step ${step.stepNumber} on retry ${attempt}.`, {
             cycle,
@@ -1147,7 +1380,11 @@ Respond ONLY with JSON:
             attempts: attempt,
           });
         }
-        return result;
+        return {
+          ...result,
+          evaluatorScore: gate.score,
+          qualityGatePassed: true,
+        };
       }
 
       const errorMessage = result.error || result.message || 'Unknown step execution failure';
@@ -1167,6 +1404,13 @@ Respond ONLY with JSON:
       });
 
       if (attempt < attempts) {
+        this.broadcast('node_retried', {
+          stepNumber: step.stepNumber,
+          action: step.action,
+          capabilityNodeId: step.capabilityNodeId || null,
+          attempt: attempt + 1,
+          reason: 'execution_failure',
+        });
         await this.sleep(350 * attempt);
       }
     }
@@ -1185,7 +1429,146 @@ Respond ONLY with JSON:
       tokensUsed: 0,
       message: lastFailure?.message || 'Step failed after retries',
       error: `Step ${step.stepNumber} failed after ${attempts} attempts: ${lastFailure?.error || 'unknown error'}`,
+      evaluatorScore: 0,
+      qualityGatePassed: false,
     };
+  }
+
+  private async ensureRuntimePolicy(
+    step: Step
+  ): Promise<{ ok: true; runtimePolicyId?: string } | { ok: false; reason: string }> {
+    if (!this.state) return { ok: false, reason: 'Task state is unavailable.' };
+    if (!this.state.requirements.agentSquad?.enabled) return { ok: true };
+
+    const role = this.agentRoleForAction(step.action);
+    const row = await this.appEnv.DB.prepare(
+      `SELECT rp.id as policy_id
+       FROM task_agents ta
+       LEFT JOIN agent_runtime_instances ri
+         ON ri.task_id = ta.task_id
+        AND ri.agent_id = ta.id
+       LEFT JOIN agent_runtime_policies rp
+         ON rp.runtime_instance_id = ri.id
+       WHERE ta.task_id = ? AND ta.role = ?
+       ORDER BY rp.policy_version DESC, rp.created_at DESC
+       LIMIT 1`
+    )
+      .bind(this.state.taskId, role)
+      .first<{ policy_id: string | null }>()
+      .catch(() => null);
+
+    if (!row?.policy_id) {
+      return {
+        ok: false,
+        reason: `No runtime policy is enforced for role "${role}" (action "${step.action}").`,
+      };
+    }
+
+    if (step.runtimePolicyId && step.runtimePolicyId !== row.policy_id) {
+      return {
+        ok: false,
+        reason: `Step expects runtime policy "${step.runtimePolicyId}" but active policy is "${row.policy_id}".`,
+      };
+    }
+
+    return { ok: true, runtimePolicyId: row.policy_id };
+  }
+
+  private evaluateQualityGate(
+    step: Step,
+    result: { success: boolean; message: string; artifact?: Artifact }
+  ): {
+    score: number;
+    minScore: number;
+    passed: boolean;
+    evaluators: string[];
+    summary: string;
+  } {
+    const policy = step.evaluatorPolicy || {};
+    const evaluators = Array.isArray(policy.evaluators)
+      ? policy.evaluators.filter((value): value is string => typeof value === 'string')
+      : ['readability'];
+    const minScore =
+      typeof policy.minScore === 'number' && Number.isFinite(policy.minScore)
+        ? Math.max(0, Math.min(1, policy.minScore))
+        : 0.72;
+
+    let score = result.success ? 0.7 : 0.1;
+    if (result.artifact) score += 0.15;
+    if (step.action === 'build_frontend' || step.action === 'build_presentation') score += 0.06;
+    if (step.action === 'deep_research' || step.action === 'analyze') score += 0.05;
+    if ((result.message || '').toLowerCase().includes('failed')) score -= 0.2;
+    score = Math.max(0, Math.min(1, score));
+
+    const passed = result.success && score >= minScore;
+    return {
+      score,
+      minScore,
+      passed,
+      evaluators,
+      summary: passed
+        ? `Quality gate passed (${score.toFixed(2)} >= ${minScore.toFixed(2)}).`
+        : `Quality gate failed (${score.toFixed(2)} < ${minScore.toFixed(2)}).`,
+    };
+  }
+
+  private async recordArtifactEvaluation(
+    step: Step,
+    result: { artifact?: Artifact; message: string },
+    gate: { score: number; passed: boolean; evaluators: string[]; minScore: number; summary: string },
+    cycle: number
+  ): Promise<void> {
+    if (!this.state?.taskId || !result.artifact) return;
+
+    const now = new Date().toISOString();
+    for (const evaluator of gate.evaluators) {
+      await this.appEnv.DB.prepare(
+        `INSERT INTO artifact_evaluations (id, task_id, artifact_id, graph_node_id, evaluator_name, score, passed, summary, details_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          `aev_${crypto.randomUUID().slice(0, 12)}`,
+          this.state.taskId,
+          result.artifact.id,
+          step.capabilityNodeId || null,
+          evaluator,
+          gate.score,
+          gate.passed ? 1 : 0,
+          gate.summary,
+          JSON.stringify({
+            cycle,
+            stepNumber: step.stepNumber,
+            action: step.action,
+            minScore: gate.minScore,
+            message: result.message.slice(0, 240),
+          }),
+          now
+        )
+        .run()
+        .catch(() => null);
+    }
+
+    await this.appEnv.DB.prepare(
+      `INSERT INTO artifact_provenance (id, task_id, artifact_id, source_type, source_id, lineage_json, integrity_hash, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        `apv_${crypto.randomUUID().slice(0, 12)}`,
+        this.state.taskId,
+        result.artifact.id,
+        'orchestrator_step',
+        step.capabilityNodeId || `step_${step.stepNumber}`,
+        JSON.stringify({
+          action: step.action,
+          stepNumber: step.stepNumber,
+          cycle,
+          runtimePolicyId: step.runtimePolicyId || null,
+        }),
+        this.fingerprint(`${this.state.taskId}:${result.artifact.id}:${step.stepNumber}:${cycle}:${result.message}`),
+        now
+      )
+      .run()
+      .catch(() => null);
   }
 
   private async executeStep(
@@ -1893,6 +2276,15 @@ Respond ONLY with JSON in this exact format:
     const deduped = new Set<string>();
     for (const match of matches) deduped.add(match.replace(/[.,;]+$/, ''));
     return [...deduped];
+  }
+
+  private fingerprint(input: string): string {
+    let hash = 2166136261;
+    for (let i = 0; i < input.length; i += 1) {
+      hash ^= input.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return `fnv1a_${(hash >>> 0).toString(16).padStart(8, '0')}`;
   }
 
   private stripHtml(raw: string): string {

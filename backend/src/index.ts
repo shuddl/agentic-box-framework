@@ -18,6 +18,7 @@ interface RequestContext {
 type CheckpointMode = 'phase' | 'milestone';
 type CommentIntent = 'note' | 'change_request';
 type TaskAccessRole = 'owner' | 'editor' | 'viewer';
+type CollaboratorInviteStatus = 'pending' | 'accepted' | 'revoked' | 'expired';
 
 interface AuthResult {
   ok: boolean;
@@ -29,6 +30,13 @@ interface AuthResult {
 const GOAL_TYPES: GoalType[] = ['build', 'grow', 'operate', 'custom'];
 const CHECKPOINT_MODES: CheckpointMode[] = ['phase', 'milestone'];
 const SECRET_PROVIDERS = ['anthropic', 'openai', 'github', 'stripe', 'resend'] as const;
+const ANALYTICS_FUNNEL_STEPS = [
+  'goal_created',
+  'goal_stream_connected',
+  'deliverable_preview_opened',
+  'human_task_completed',
+  'goal_completed',
+] as const;
 type SecretProvider = (typeof SECRET_PROVIDERS)[number];
 const TASK_ROLE_RANK: Record<TaskAccessRole, number> = {
   owner: 3,
@@ -98,6 +106,18 @@ export default {
       if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators$/) && request.method === 'POST') {
         return handleAddTaskCollaborator(request, path.split('/')[3], env, requestContext);
       }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites$/) && request.method === 'GET') {
+        return handleListTaskCollaboratorInvites(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites$/) && request.method === 'POST') {
+        return handleCreateTaskCollaboratorInvite(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites\/[^/]+\/accept$/) && request.method === 'POST') {
+        return handleAcceptTaskCollaboratorInvite(request, path.split('/')[3], decodeURIComponent(path.split('/')[6]), env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites\/[^/]+\/revoke$/) && request.method === 'POST') {
+        return handleRevokeTaskCollaboratorInvite(request, path.split('/')[3], decodeURIComponent(path.split('/')[6]), env, requestContext);
+      }
       if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/[^/]+$/) && request.method === 'DELETE') {
         return handleRemoveTaskCollaborator(request, path.split('/')[3], decodeURIComponent(path.split('/')[5]), env, requestContext);
       }
@@ -106,6 +126,48 @@ export default {
       }
       if (path.match(/^\/api\/tasks\/[\w-]+\/graph\/decompose$/) && request.method === 'POST') {
         return handleDecomposeTaskGraph(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/capability-graph$/) && request.method === 'GET') {
+        return handleGetCapabilityGraph(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/capability-graph\/compile$/) && request.method === 'POST') {
+        return handleCompileCapabilityGraph(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/capability-graph\/[^/]+\/retry$/) && request.method === 'POST') {
+        return handleRetryCapabilityNode(
+          request,
+          path.split('/')[3],
+          decodeURIComponent(path.split('/')[5]),
+          env,
+          requestContext
+        );
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/artifacts\/[^/]+\/evaluations$/) && request.method === 'GET') {
+        return handleGetArtifactEvaluations(
+          request,
+          path.split('/')[3],
+          decodeURIComponent(path.split('/')[5]),
+          env,
+          requestContext
+        );
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/agents\/[^/]+\/runtime$/) && request.method === 'GET') {
+        return handleGetAgentRuntime(
+          request,
+          path.split('/')[3],
+          decodeURIComponent(path.split('/')[5]),
+          env,
+          requestContext
+        );
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/agents\/[^/]+\/runtime\/policy$/) && request.method === 'POST') {
+        return handleUpsertAgentRuntimePolicy(
+          request,
+          path.split('/')[3],
+          decodeURIComponent(path.split('/')[5]),
+          env,
+          requestContext
+        );
       }
       if (path.match(/^\/api\/tasks\/[\w-]+\/memory$/) && request.method === 'GET') {
         return handleListTaskAgentMemory(request, path.split('/')[3], env, requestContext);
@@ -188,6 +250,15 @@ export default {
       }
       if (path === '/api/analytics/events' && request.method === 'POST') {
         return handleAnalyticsEvents(request, env, requestContext);
+      }
+      if (path === '/api/analytics/funnel' && request.method === 'GET') {
+        return handleAnalyticsFunnel(request, env, requestContext);
+      }
+      if (path === '/api/analytics/retention' && request.method === 'GET') {
+        return handleAnalyticsRetention(request, env, requestContext);
+      }
+      if (path === '/api/analytics/errors' && request.method === 'GET') {
+        return handleAnalyticsErrors(request, env, requestContext);
       }
 
       if (path.match(/^\/preview\/[\w-]+/)) {
@@ -1332,6 +1403,707 @@ async function handleDecomposeTaskGraph(
   });
 }
 
+async function handleGetCapabilityGraph(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'viewer');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const graphRun = await env.DB.prepare(
+    `SELECT id, task_id, user_id, version, status, source_plan_hash, objective_json, metadata_json, created_at, updated_at
+     FROM capability_graph_runs
+     WHERE task_id = ?
+     ORDER BY version DESC, created_at DESC
+     LIMIT 1`
+  )
+    .bind(taskId)
+    .first<{
+      id: string;
+      task_id: string;
+      user_id: string;
+      version: number;
+      status: string;
+      source_plan_hash: string | null;
+      objective_json: string;
+      metadata_json: string;
+      created_at: string;
+      updated_at: string;
+    }>()
+    .catch(() => null);
+
+  if (!graphRun) {
+    return json(request, env, { graph: null, nodes: [] });
+  }
+
+  const nodeRows = await env.DB.prepare(
+    `SELECT id, node_order, node_key, action, description, dependencies_json, evaluator_policy_json, runtime_policy_ref, status, retry_count, last_error, output_summary, metadata_json, created_at, updated_at
+     FROM capability_graph_nodes
+     WHERE graph_run_id = ?
+     ORDER BY node_order ASC`
+  )
+    .bind(graphRun.id)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  return json(request, env, {
+    graph: {
+      id: graphRun.id,
+      taskId: graphRun.task_id,
+      userId: graphRun.user_id,
+      version: Number(graphRun.version || 1),
+      status: graphRun.status || 'compiled',
+      sourcePlanHash: graphRun.source_plan_hash,
+      objective: parseJson(graphRun.objective_json || '{}', {}),
+      metadata: parseJson(graphRun.metadata_json || '{}', {}),
+      createdAt: graphRun.created_at,
+      updatedAt: graphRun.updated_at,
+    },
+    nodes: nodeRows.results.map((row) => ({
+      id: row.id,
+      nodeOrder: Number(row.node_order || 0),
+      nodeKey: String(row.node_key || ''),
+      action: String(row.action || 'generate'),
+      description: String(row.description || ''),
+      dependencies: parseJson((row.dependencies_json as string) || '[]', []),
+      evaluatorPolicy: parseJson((row.evaluator_policy_json as string) || '{}', {}),
+      runtimePolicyRef: row.runtime_policy_ref || null,
+      status: row.status || 'pending',
+      retryCount: Number(row.retry_count || 0),
+      lastError: row.last_error || null,
+      outputSummary: row.output_summary || null,
+      metadata: parseJson((row.metadata_json as string) || '{}', {}),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    })),
+  });
+}
+
+async function handleCompileCapabilityGraph(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'editor');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const body = await readJsonBody<{
+    objective?: Record<string, unknown>;
+    metadata?: Record<string, unknown>;
+    nodes?: Array<{
+      nodeKey?: string;
+      action?: string;
+      description?: string;
+      dependencies?: string[];
+      evaluatorPolicy?: Record<string, unknown>;
+      runtimePolicyRef?: string;
+      metadata?: Record<string, unknown>;
+    }>;
+  }>(request);
+
+  const task = await env.DB.prepare(
+    'SELECT id, user_id, title, description, requirements_json FROM tasks WHERE id = ? LIMIT 1'
+  )
+    .bind(taskId)
+    .first<{ id: string; user_id: string; title: string; description: string; requirements_json: string }>();
+  if (!task) return json(request, env, { error: 'Task not found' }, 404);
+
+  const requirements = parseJson<{ objective?: Record<string, unknown> }>(task.requirements_json || '{}', {});
+  const objective = body.objective || requirements.objective || {};
+
+  let source = 'request_payload';
+  let normalizedNodes: CapabilityGraphNodeRecord[] = [];
+
+  if (Array.isArray(body.nodes) && body.nodes.length > 0) {
+    normalizedNodes = body.nodes
+      .map((node, index) => normalizeCapabilityGraphNode(node, index))
+      .filter((node): node is CapabilityGraphNodeRecord => node !== null);
+  } else {
+    const latestTaskGraph = await env.DB.prepare(
+      `SELECT id
+       FROM task_graphs
+       WHERE task_id = ?
+       ORDER BY version DESC, created_at DESC
+       LIMIT 1`
+    )
+      .bind(taskId)
+      .first<{ id: string }>()
+      .catch(() => null);
+
+    if (latestTaskGraph?.id) {
+      const graphNodeRows = await env.DB.prepare(
+        `SELECT node_id, assigned_agent, objective, dependencies_json, metadata_json
+         FROM task_graph_nodes
+         WHERE graph_id = ?
+         ORDER BY created_at ASC`
+      )
+        .bind(latestTaskGraph.id)
+        .all()
+        .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+      normalizedNodes = graphNodeRows.results
+        .map((row, index) =>
+          normalizeCapabilityGraphNode(
+            {
+              nodeKey: String(row.node_id || `node_${index + 1}`),
+              action: inferCapabilityActionFromTaskAgent(String(row.assigned_agent || 'builder')),
+              description: String(row.objective || `Execute node ${index + 1}`),
+              dependencies: parseJson((row.dependencies_json as string) || '[]', []),
+              runtimePolicyRef: String(row.assigned_agent || 'builder'),
+              metadata: parseJson((row.metadata_json as string) || '{}', {}),
+            },
+            index
+          )
+        )
+        .filter((node): node is CapabilityGraphNodeRecord => node !== null);
+
+      source = normalizedNodes.length > 0 ? 'task_graph_nodes' : source;
+    }
+
+    if (normalizedNodes.length === 0) {
+      const fallbackNodes = buildDefaultTaskGraphNodes(task.description, task.title, objective);
+      normalizedNodes = fallbackNodes
+        .map((node, index) =>
+          normalizeCapabilityGraphNode(
+            {
+              nodeKey: node.nodeId,
+              action: inferCapabilityActionFromTaskAgent(node.assignedAgent),
+              description: node.objective,
+              dependencies: node.dependencies,
+              runtimePolicyRef: node.assignedAgent,
+              metadata: node.metadata,
+            },
+            index
+          )
+        )
+        .filter((node): node is CapabilityGraphNodeRecord => node !== null);
+      source = 'default_graph_fallback';
+    }
+  }
+
+  const validation = validateCapabilityGraphNodes(normalizedNodes);
+  if (!validation.valid) {
+    return json(request, env, { error: validation.error || 'Invalid capability graph' }, 400);
+  }
+
+  const maxVersionRow = await env.DB.prepare(
+    'SELECT COALESCE(MAX(version), 0) as maxVersion FROM capability_graph_runs WHERE task_id = ?'
+  )
+    .bind(taskId)
+    .first<{ maxVersion: number }>();
+  const nextVersion = Number(maxVersionRow?.maxVersion || 0) + 1;
+  const now = new Date().toISOString();
+  const graphRunId = `cgr_${crypto.randomUUID().slice(0, 12)}`;
+  const sourcePlanHash = deterministicHash(JSON.stringify({ objective, nodes: normalizedNodes }));
+
+  await env.DB.prepare(
+    `INSERT INTO capability_graph_runs (id, task_id, user_id, version, status, source_plan_hash, objective_json, metadata_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'compiled', ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      graphRunId,
+      taskId,
+      task.user_id,
+      nextVersion,
+      sourcePlanHash,
+      JSON.stringify(objective),
+      JSON.stringify({
+        source,
+        compiledBy: requestContext.userId,
+        ...((body.metadata as Record<string, unknown>) || {}),
+      }),
+      now,
+      now
+    )
+    .run();
+
+  for (let i = 0; i < normalizedNodes.length; i += 1) {
+    const node = normalizedNodes[i];
+    await env.DB.prepare(
+      `INSERT INTO capability_graph_nodes (id, graph_run_id, task_id, node_order, node_key, action, description, dependencies_json, evaluator_policy_json, runtime_policy_ref, status, retry_count, last_error, output_summary, metadata_json, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, NULL, NULL, ?, ?, ?)`
+    )
+      .bind(
+        `cgn_${crypto.randomUUID().slice(0, 12)}`,
+        graphRunId,
+        taskId,
+        i + 1,
+        node.nodeKey,
+        node.action,
+        node.description,
+        JSON.stringify(node.dependencies),
+        JSON.stringify(node.evaluatorPolicy),
+        node.runtimePolicyRef || null,
+        JSON.stringify(node.metadata || {}),
+        now,
+        now
+      )
+      .run();
+  }
+
+  await env.DB.prepare(
+    `INSERT INTO coordinator_events (id, task_id, user_id, event_type, severity, summary, payload_json, created_at)
+     VALUES (?, ?, ?, 'capability_graph_compiled', 'info', ?, ?, ?)`
+  )
+    .bind(
+      `coe_${crypto.randomUUID().slice(0, 12)}`,
+      taskId,
+      task.user_id,
+      `Capability graph compiled with ${normalizedNodes.length} nodes.`,
+      JSON.stringify({ graphRunId, version: nextVersion, source }),
+      now
+    )
+    .run()
+    .catch(() => null);
+
+  return json(
+    request,
+    env,
+    {
+      graph: {
+        id: graphRunId,
+        taskId,
+        userId: task.user_id,
+        version: nextVersion,
+        status: 'compiled',
+        sourcePlanHash,
+        objective,
+        metadata: {
+          source,
+          compiledBy: requestContext.userId,
+          ...((body.metadata as Record<string, unknown>) || {}),
+        },
+        createdAt: now,
+        updatedAt: now,
+      },
+      nodes: normalizedNodes.map((node, index) => ({
+        nodeOrder: index + 1,
+        ...node,
+      })),
+    },
+    201
+  );
+}
+
+async function handleRetryCapabilityNode(
+  request: Request,
+  taskId: string,
+  nodeId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'editor');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const latestRun = await env.DB.prepare(
+    `SELECT id
+     FROM capability_graph_runs
+     WHERE task_id = ?
+     ORDER BY version DESC, created_at DESC
+     LIMIT 1`
+  )
+    .bind(taskId)
+    .first<{ id: string }>();
+  if (!latestRun) return json(request, env, { error: 'Capability graph not found' }, 404);
+
+  const node = await env.DB.prepare(
+    `SELECT id, node_key, retry_count, status
+     FROM capability_graph_nodes
+     WHERE graph_run_id = ?
+       AND (id = ? OR node_key = ?)
+     LIMIT 1`
+  )
+    .bind(latestRun.id, nodeId, nodeId)
+    .first<{ id: string; node_key: string; retry_count: number; status: string }>();
+  if (!node) return json(request, env, { error: 'Capability node not found' }, 404);
+
+  const nextRetryCount = Number(node.retry_count || 0) + 1;
+  if (nextRetryCount > 12) {
+    return json(request, env, { error: 'Retry budget exhausted for this node' }, 409);
+  }
+
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    `UPDATE capability_graph_nodes
+     SET status = 'pending',
+         retry_count = ?,
+         last_error = NULL,
+         updated_at = ?
+     WHERE id = ?`
+  )
+    .bind(nextRetryCount, now, node.id)
+    .run();
+
+  await env.DB.prepare(
+    `INSERT INTO coordinator_events (id, task_id, user_id, event_type, severity, summary, payload_json, created_at)
+     VALUES (?, ?, ?, 'capability_node_retry', 'info', ?, ?, ?)`
+  )
+    .bind(
+      `coe_${crypto.randomUUID().slice(0, 12)}`,
+      taskId,
+      requestContext.userId,
+      `Capability node retry queued for ${node.node_key}.`,
+      JSON.stringify({ nodeId: node.id, nodeKey: node.node_key, retryCount: nextRetryCount }),
+      now
+    )
+    .run()
+    .catch(() => null);
+
+  return json(request, env, {
+    id: node.id,
+    nodeKey: node.node_key,
+    status: 'pending',
+    retryCount: nextRetryCount,
+    updatedAt: now,
+  });
+}
+
+async function handleGetArtifactEvaluations(
+  request: Request,
+  taskId: string,
+  artifactId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'viewer');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const rows = await env.DB.prepare(
+    `SELECT id, graph_node_id, evaluator_name, score, passed, summary, details_json, created_at
+     FROM artifact_evaluations
+     WHERE task_id = ? AND artifact_id = ?
+     ORDER BY created_at DESC
+     LIMIT 200`
+  )
+    .bind(taskId, artifactId)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  const evaluations = rows.results.map((row) => ({
+    id: row.id,
+    taskId,
+    artifactId,
+    graphNodeId: row.graph_node_id || null,
+    evaluatorName: row.evaluator_name,
+    score: Number(row.score || 0),
+    passed: Number(row.passed || 0) === 1,
+    summary: row.summary || null,
+    details: parseJson((row.details_json as string) || '{}', {}),
+    createdAt: row.created_at,
+  }));
+  const passedCount = evaluations.filter((evaluation) => evaluation.passed).length;
+  const status =
+    evaluations.length === 0 ? 'pending' : passedCount === evaluations.length ? 'pass' : passedCount > 0 ? 'partial' : 'fail';
+
+  return json(request, env, {
+    taskId,
+    artifactId,
+    qualityGateStatus: status,
+    evaluations,
+    totals: {
+      count: evaluations.length,
+      passed: passedCount,
+      failed: Math.max(0, evaluations.length - passedCount),
+    },
+  });
+}
+
+async function handleGetAgentRuntime(
+  request: Request,
+  taskId: string,
+  agentId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'viewer');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const agent = await env.DB.prepare(
+    `SELECT id, user_id, status, sandbox_namespace, metadata_json, created_at, updated_at
+     FROM task_agents
+     WHERE task_id = ? AND id = ?
+     LIMIT 1`
+  )
+    .bind(taskId, agentId)
+    .first<{
+      id: string;
+      user_id: string;
+      status: string;
+      sandbox_namespace: string;
+      metadata_json: string;
+      created_at: string;
+      updated_at: string;
+    }>();
+  if (!agent) return json(request, env, { error: 'Task agent not found' }, 404);
+
+  const runtime = await env.DB.prepare(
+    `SELECT id, task_id, user_id, agent_id, sandbox_namespace, filesystem_root, status, resource_budget_json, egress_policy_json, secret_scope_json, last_heartbeat_at, created_at, updated_at
+     FROM agent_runtime_instances
+     WHERE task_id = ? AND agent_id = ?
+     ORDER BY updated_at DESC
+     LIMIT 1`
+  )
+    .bind(taskId, agentId)
+    .first<{
+      id: string;
+      task_id: string;
+      user_id: string;
+      agent_id: string;
+      sandbox_namespace: string;
+      filesystem_root: string;
+      status: string;
+      resource_budget_json: string;
+      egress_policy_json: string;
+      secret_scope_json: string;
+      last_heartbeat_at: string | null;
+      created_at: string;
+      updated_at: string;
+    }>()
+    .catch(() => null);
+
+  if (!runtime) {
+    return json(request, env, {
+      runtime: {
+        id: null,
+        taskId,
+        userId: agent.user_id,
+        agentId: agent.id,
+        sandboxNamespace: agent.sandbox_namespace,
+        filesystemRoot: null,
+        status: agent.status || 'unknown',
+        resourceBudget: {},
+        egressPolicy: {},
+        secretScopePolicy: {},
+        metadata: parseJson(agent.metadata_json || '{}', {}),
+        createdAt: agent.created_at,
+        updatedAt: agent.updated_at,
+        lastHeartbeatAt: null,
+      },
+      policies: [],
+      auditEvents: [],
+    });
+  }
+
+  const policyRows = await env.DB.prepare(
+    `SELECT id, policy_version, policy_json, enforced_at, created_at
+     FROM agent_runtime_policies
+     WHERE runtime_instance_id = ?
+     ORDER BY policy_version DESC
+     LIMIT 20`
+  )
+    .bind(runtime.id)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  const auditRows = await env.DB.prepare(
+    `SELECT id, event_type, payload_json, created_at
+     FROM runtime_policy_audit_events
+     WHERE runtime_instance_id = ?
+     ORDER BY created_at DESC
+     LIMIT 40`
+  )
+    .bind(runtime.id)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  return json(request, env, {
+    runtime: {
+      id: runtime.id,
+      taskId: runtime.task_id,
+      userId: runtime.user_id,
+      agentId: runtime.agent_id,
+      sandboxNamespace: runtime.sandbox_namespace,
+      filesystemRoot: runtime.filesystem_root,
+      status: runtime.status,
+      resourceBudget: parseJson(runtime.resource_budget_json || '{}', {}),
+      egressPolicy: parseJson(runtime.egress_policy_json || '{}', {}),
+      secretScopePolicy: parseJson(runtime.secret_scope_json || '{}', {}),
+      createdAt: runtime.created_at,
+      updatedAt: runtime.updated_at,
+      lastHeartbeatAt: runtime.last_heartbeat_at,
+    },
+    policies: policyRows.results.map((row) => ({
+      id: row.id,
+      policyVersion: Number(row.policy_version || 1),
+      policy: parseJson((row.policy_json as string) || '{}', {}),
+      enforcedAt: row.enforced_at || null,
+      createdAt: row.created_at,
+    })),
+    auditEvents: auditRows.results.map((row) => ({
+      id: row.id,
+      eventType: row.event_type,
+      payload: parseJson((row.payload_json as string) || '{}', {}),
+      createdAt: row.created_at,
+    })),
+  });
+}
+
+async function handleUpsertAgentRuntimePolicy(
+  request: Request,
+  taskId: string,
+  agentId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'editor');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const body = await readJsonBody<{
+    status?: string;
+    reason?: string;
+    policy?: Record<string, unknown>;
+    resourceBudget?: Record<string, unknown>;
+    egressPolicy?: Record<string, unknown>;
+    secretScopePolicy?: Record<string, unknown>;
+  }>(request);
+
+  const agent = await env.DB.prepare(
+    `SELECT id, user_id, role, sandbox_namespace
+     FROM task_agents
+     WHERE task_id = ? AND id = ?
+     LIMIT 1`
+  )
+    .bind(taskId, agentId)
+    .first<{ id: string; user_id: string; role: string; sandbox_namespace: string }>();
+  if (!agent) return json(request, env, { error: 'Task agent not found' }, 404);
+
+  const now = new Date().toISOString();
+  const resourceBudget = sanitizePolicyObject(body.resourceBudget, {
+    cpuSeconds: 180,
+    memoryMb: 512,
+    maxWallClockSeconds: 300,
+    maxTokens: 12000,
+  });
+  const egressPolicy = sanitizePolicyObject(body.egressPolicy, {
+    mode: 'allowlist',
+    hosts: [],
+  });
+  const secretScopePolicy = sanitizePolicyObject(body.secretScopePolicy, {
+    providers: [],
+    mintTtlSeconds: 600,
+  });
+
+  let runtime = await env.DB.prepare(
+    `SELECT id
+     FROM agent_runtime_instances
+     WHERE task_id = ? AND agent_id = ?
+     ORDER BY updated_at DESC
+     LIMIT 1`
+  )
+    .bind(taskId, agentId)
+    .first<{ id: string }>()
+    .catch(() => null);
+
+  if (!runtime) {
+    runtime = { id: `rti_${crypto.randomUUID().slice(0, 12)}` };
+    await env.DB.prepare(
+      `INSERT INTO agent_runtime_instances (id, task_id, user_id, agent_id, sandbox_namespace, filesystem_root, status, resource_budget_json, egress_policy_json, secret_scope_json, last_heartbeat_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        runtime.id,
+        taskId,
+        agent.user_id,
+        agent.id,
+        agent.sandbox_namespace,
+        `/sandboxes/${taskId}/${agentId}`,
+        (body.status || 'ready').slice(0, 32),
+        JSON.stringify(resourceBudget),
+        JSON.stringify(egressPolicy),
+        JSON.stringify(secretScopePolicy),
+        now,
+        now,
+        now
+      )
+      .run();
+  } else {
+    await env.DB.prepare(
+      `UPDATE agent_runtime_instances
+       SET status = ?,
+           resource_budget_json = ?,
+           egress_policy_json = ?,
+           secret_scope_json = ?,
+           last_heartbeat_at = ?,
+           updated_at = ?
+       WHERE id = ?`
+    )
+      .bind(
+        (body.status || 'ready').slice(0, 32),
+        JSON.stringify(resourceBudget),
+        JSON.stringify(egressPolicy),
+        JSON.stringify(secretScopePolicy),
+        now,
+        now,
+        runtime.id
+      )
+      .run();
+  }
+
+  const maxVersionRow = await env.DB.prepare(
+    'SELECT COALESCE(MAX(policy_version), 0) as maxVersion FROM agent_runtime_policies WHERE runtime_instance_id = ?'
+  )
+    .bind(runtime.id)
+    .first<{ maxVersion: number }>();
+  const policyVersion = Number(maxVersionRow?.maxVersion || 0) + 1;
+  const policyId = `rtp_${crypto.randomUUID().slice(0, 12)}`;
+  const policy = sanitizePolicyObject(body.policy, {
+    role: agent.role,
+    resourceBudget,
+    egressPolicy,
+    secretScopePolicy,
+    reason: (body.reason || 'Policy updated via API').slice(0, 300),
+    updatedBy: requestContext.userId,
+  });
+
+  await env.DB.prepare(
+    `INSERT INTO agent_runtime_policies (id, runtime_instance_id, task_id, user_id, agent_id, policy_version, policy_json, enforced_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(policyId, runtime.id, taskId, agent.user_id, agent.id, policyVersion, JSON.stringify(policy), now, now)
+    .run();
+
+  await env.DB.prepare(
+    `INSERT INTO runtime_policy_audit_events (id, runtime_instance_id, task_id, user_id, event_type, payload_json, created_at)
+     VALUES (?, ?, ?, ?, 'policy_upserted', ?, ?)`
+  )
+    .bind(
+      `rpa_${crypto.randomUUID().slice(0, 12)}`,
+      runtime.id,
+      taskId,
+      requestContext.userId,
+      JSON.stringify({
+        policyId,
+        policyVersion,
+        status: (body.status || 'ready').slice(0, 32),
+        reason: (body.reason || 'Policy updated via API').slice(0, 300),
+      }),
+      now
+    )
+    .run();
+
+  await logMetric(env, 'runtime_policy_upsert_count', 1, {
+    taskId,
+    agentId,
+    policyVersion,
+  });
+
+  return json(
+    request,
+    env,
+    {
+      runtimeInstanceId: runtime.id,
+      policyId,
+      policyVersion,
+      status: (body.status || 'ready').slice(0, 32),
+      enforcedAt: now,
+    },
+    201
+  );
+}
+
 async function handleListTaskAgentMemory(
   request: Request,
   taskId: string,
@@ -1853,6 +2625,129 @@ async function handleAnalyticsEvents(
   return json(request, env, { accepted: events.length });
 }
 
+async function handleAnalyticsFunnel(
+  request: Request,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const window = resolveAnalyticsWindow(request);
+  if (!window.ok) return json(request, env, { error: window.error }, 400);
+
+  const steps: Array<{ name: string; count: number }> = [];
+  for (const step of ANALYTICS_FUNNEL_STEPS) {
+    const row = await env.DB.prepare(
+      `SELECT COUNT(*) AS count
+       FROM analytics_events
+       WHERE user_id = ? AND event_name = ? AND created_at >= ? AND created_at <= ?`
+    )
+      .bind(requestContext.userId, step, window.from, window.to)
+      .first<{ count: number }>();
+    steps.push({ name: step, count: Number(row?.count || 0) });
+  }
+
+  return json(request, env, {
+    from: window.from,
+    to: window.to,
+    steps,
+  });
+}
+
+async function handleAnalyticsRetention(
+  request: Request,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const window = resolveAnalyticsWindow(request);
+  if (!window.ok) return json(request, env, { error: window.error }, 400);
+
+  const params = new URL(request.url).searchParams;
+  const rawDays = parseInt(params.get('windowDays') || '7', 10);
+  const windowDays = Number.isNaN(rawDays) ? 7 : Math.min(Math.max(rawDays, 1), 60);
+  const returnedAfter = new Date(new Date(window.from).getTime() + windowDays * 24 * 60 * 60 * 1000).toISOString();
+
+  const firstSeen = await env.DB.prepare(
+    `SELECT MIN(created_at) AS first_seen
+     FROM analytics_events
+     WHERE user_id = ?`
+  )
+    .bind(requestContext.userId)
+    .first<{ first_seen: string | null }>();
+
+  const activityInRange = await env.DB.prepare(
+    `SELECT COUNT(*) AS count
+     FROM analytics_events
+     WHERE user_id = ? AND created_at >= ? AND created_at <= ?`
+  )
+    .bind(requestContext.userId, window.from, window.to)
+    .first<{ count: number }>();
+
+  const returned = await env.DB.prepare(
+    `SELECT COUNT(*) AS count
+     FROM analytics_events
+     WHERE user_id = ? AND created_at >= ? AND created_at <= ?`
+  )
+    .bind(requestContext.userId, returnedAfter, window.to)
+    .first<{ count: number }>();
+
+  const activeCount = Number(activityInRange?.count || 0);
+  const returnedCount = Number(returned?.count || 0);
+  const retentionRatio = activeCount > 0 ? Number((returnedCount / activeCount).toFixed(4)) : 0;
+
+  return json(request, env, {
+    from: window.from,
+    to: window.to,
+    windowDays,
+    firstSeenAt: firstSeen?.first_seen || null,
+    activeEventCount: activeCount,
+    returnedEventCount: returnedCount,
+    retentionRatio,
+  });
+}
+
+async function handleAnalyticsErrors(
+  request: Request,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const window = resolveAnalyticsWindow(request);
+  if (!window.ok) return json(request, env, { error: window.error }, 400);
+
+  const rows = await env.DB.prepare(
+    `SELECT event_name, COUNT(*) AS count
+     FROM analytics_events
+     WHERE user_id = ?
+       AND created_at >= ?
+       AND created_at <= ?
+       AND (event_name LIKE 'error_%' OR event_name LIKE '%_error' OR event_name = 'request_error')
+     GROUP BY event_name
+     ORDER BY count DESC
+     LIMIT 30`
+  )
+    .bind(requestContext.userId, window.from, window.to)
+    .all<{ event_name: string; count: number }>();
+
+  const totals = await env.DB.prepare(
+    `SELECT COUNT(*) AS count
+     FROM analytics_events
+     WHERE user_id = ?
+       AND created_at >= ?
+       AND created_at <= ?
+       AND (event_name LIKE 'error_%' OR event_name LIKE '%_error' OR event_name = 'request_error')`
+  )
+    .bind(requestContext.userId, window.from, window.to)
+    .first<{ count: number }>();
+
+  return json(request, env, {
+    from: window.from,
+    to: window.to,
+    total: Number(totals?.count || 0),
+    byEvent: rows.results.map((row) => ({
+      name: row.event_name,
+      count: Number(row.count || 0),
+    })),
+  });
+}
+
 async function handleListTaskAgents(
   request: Request,
   taskId: string,
@@ -1995,6 +2890,187 @@ async function handleRemoveTaskCollaborator(
     .run();
 
   return json(request, env, { taskId, userId: collaboratorId, removed: true });
+}
+
+async function handleListTaskCollaboratorInvites(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'editor');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const rows = await env.DB.prepare(
+    `SELECT id, task_id, invited_by_user_id, invitee_user_id, role, status, note, created_at, expires_at, responded_at
+     FROM task_collaborator_invites
+     WHERE task_id = ?
+     ORDER BY created_at DESC
+     LIMIT 200`
+  )
+    .bind(taskId)
+    .all()
+    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
+
+  return json(request, env, {
+    invites: rows.results.map((row) => ({
+      id: row.id,
+      taskId: row.task_id,
+      invitedByUserId: row.invited_by_user_id,
+      inviteeUserId: row.invitee_user_id,
+      role: row.role,
+      status: row.status,
+      note: row.note,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+      respondedAt: row.responded_at,
+    })),
+  });
+}
+
+async function handleCreateTaskCollaboratorInvite(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'owner');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const body = await readJsonBody<{ inviteeUserId?: string; role?: 'viewer' | 'editor'; note?: string; expiresInHours?: number }>(
+    request
+  );
+  const inviteeUserId = (body.inviteeUserId || '').trim().toLowerCase();
+  const role = body.role === 'editor' ? 'editor' : 'viewer';
+  const note = (body.note || '').trim().slice(0, 300);
+  if (!inviteeUserId) return json(request, env, { error: 'inviteeUserId is required' }, 400);
+  if (inviteeUserId === requestContext.userId.toLowerCase()) {
+    return json(request, env, { error: 'Cannot invite yourself' }, 400);
+  }
+
+  const existingAccess = await resolveTaskAccess(env, taskId, inviteeUserId);
+  if (existingAccess) {
+    return json(request, env, { error: 'User already has collaborator access' }, 409);
+  }
+
+  const inviteId = `tin_${crypto.randomUUID().slice(0, 12)}`;
+  const now = new Date();
+  const expiresHours = Math.min(Math.max(Math.floor(Number(body.expiresInHours || 168)), 1), 24 * 30);
+  const expiresAt = new Date(now.getTime() + expiresHours * 60 * 60 * 1000).toISOString();
+
+  await env.DB.prepare(
+    `INSERT INTO task_collaborator_invites
+      (id, task_id, invited_by_user_id, invitee_user_id, role, status, note, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+     ON CONFLICT(task_id, invitee_user_id) WHERE status = 'pending'
+     DO UPDATE SET role = excluded.role, note = excluded.note, expires_at = excluded.expires_at, created_at = excluded.created_at, invited_by_user_id = excluded.invited_by_user_id`
+  )
+    .bind(inviteId, taskId, requestContext.userId, inviteeUserId, role, note || null, now.toISOString(), expiresAt)
+    .run();
+
+  return json(
+    request,
+    env,
+    {
+      id: inviteId,
+      taskId,
+      invitedByUserId: requestContext.userId,
+      inviteeUserId,
+      role,
+      status: 'pending',
+      note: note || null,
+      createdAt: now.toISOString(),
+      expiresAt,
+    },
+    201
+  );
+}
+
+async function handleAcceptTaskCollaboratorInvite(
+  request: Request,
+  taskId: string,
+  inviteId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const invite = await env.DB.prepare(
+    `SELECT id, task_id, invitee_user_id, role, status, expires_at
+     FROM task_collaborator_invites
+     WHERE id = ? AND task_id = ?
+     LIMIT 1`
+  )
+    .bind(inviteId, taskId)
+    .first<{
+      id: string;
+      task_id: string;
+      invitee_user_id: string;
+      role: 'viewer' | 'editor';
+      status: CollaboratorInviteStatus;
+      expires_at: string | null;
+    }>();
+
+  if (!invite) return json(request, env, { error: 'Invite not found' }, 404);
+  if (invite.invitee_user_id !== requestContext.userId.toLowerCase()) {
+    return json(request, env, { error: 'Only the invited user can accept this invite' }, 403);
+  }
+  if (invite.status !== 'pending') return json(request, env, { error: `Invite is already ${invite.status}` }, 409);
+  if (invite.expires_at && new Date(invite.expires_at).getTime() < Date.now()) {
+    await env.DB.prepare(
+      'UPDATE task_collaborator_invites SET status = ?, responded_at = ? WHERE id = ?'
+    )
+      .bind('expired', new Date().toISOString(), inviteId)
+      .run();
+    return json(request, env, { error: 'Invite has expired' }, 410);
+  }
+
+  const now = new Date().toISOString();
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO task_collaborators (id, task_id, user_id, role, created_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(task_id, user_id) DO UPDATE SET role = excluded.role`
+    ).bind(`col_${crypto.randomUUID().slice(0, 12)}`, taskId, invite.invitee_user_id, invite.role, now),
+    env.DB.prepare(
+      'UPDATE task_collaborator_invites SET status = ?, responded_at = ? WHERE id = ?'
+    ).bind('accepted', now, inviteId),
+  ]);
+
+  return json(request, env, {
+    inviteId,
+    taskId,
+    userId: invite.invitee_user_id,
+    role: invite.role,
+    accepted: true,
+    acceptedAt: now,
+  });
+}
+
+async function handleRevokeTaskCollaboratorInvite(
+  request: Request,
+  taskId: string,
+  inviteId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await requireTaskAccessRole(env, taskId, requestContext.userId, 'owner');
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const invite = await env.DB.prepare(
+    'SELECT status FROM task_collaborator_invites WHERE id = ? AND task_id = ? LIMIT 1'
+  )
+    .bind(inviteId, taskId)
+    .first<{ status: CollaboratorInviteStatus }>();
+  if (!invite) return json(request, env, { error: 'Invite not found' }, 404);
+  if (invite.status !== 'pending') return json(request, env, { error: `Invite is already ${invite.status}` }, 409);
+
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    'UPDATE task_collaborator_invites SET status = ?, responded_at = ? WHERE id = ?'
+  )
+    .bind('revoked', now, inviteId)
+    .run();
+
+  return json(request, env, { inviteId, taskId, revoked: true, revokedAt: now });
 }
 
 async function handleServePreview(path: string, env: Env): Promise<Response> {
@@ -2237,6 +3313,23 @@ function API_BASE_FROM_REQUEST(request: Request): string {
   return `${url.protocol}//${url.host}`;
 }
 
+function resolveAnalyticsWindow(
+  request: Request
+): { ok: true; from: string; to: string } | { ok: false; error: string } {
+  const params = new URL(request.url).searchParams;
+  const fromRaw = params.get('from');
+  const toRaw = params.get('to');
+  const to = toRaw ? new Date(toRaw) : new Date();
+  const from = fromRaw ? new Date(fromRaw) : new Date(to.getTime() - 7 * 24 * 60 * 60 * 1000);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+    return { ok: false, error: 'from/to must be valid ISO timestamps' };
+  }
+  if (from.getTime() > to.getTime()) {
+    return { ok: false, error: 'from must be less than or equal to to' };
+  }
+  return { ok: true, from: from.toISOString(), to: to.toISOString() };
+}
+
 async function readJsonBody<T>(request: Request): Promise<T> {
   try {
     return (await request.json()) as T;
@@ -2396,6 +3489,176 @@ type TaskGraphNodeRecord = {
   dependencies: string[];
   metadata: Record<string, unknown>;
 };
+
+type CapabilityGraphNodeRecord = {
+  nodeKey: string;
+  action: string;
+  description: string;
+  dependencies: string[];
+  evaluatorPolicy: Record<string, unknown>;
+  runtimePolicyRef?: string;
+  metadata: Record<string, unknown>;
+};
+
+function inferCapabilityActionFromTaskAgent(assignedAgent: string): string {
+  const normalized = assignedAgent.trim().toLowerCase();
+  if (normalized.includes('research')) return 'deep_research';
+  if (normalized.includes('strategy')) return 'analyze';
+  if (normalized.includes('growth')) return 'growth_experiment';
+  if (normalized.includes('design') || normalized.includes('frontend')) return 'build_frontend';
+  if (normalized.includes('presentation')) return 'build_presentation';
+  if (normalized.includes('mobile')) return 'mobile_release';
+  if (normalized.includes('backend') || normalized.includes('builder')) return 'backend_implementation';
+  if (normalized.includes('ops') || normalized.includes('operation')) return 'write_file';
+  return 'generate';
+}
+
+function defaultEvaluatorPolicyForAction(action: string): Record<string, unknown> {
+  const normalized = action.trim().toLowerCase();
+  if (normalized === 'build_frontend') {
+    return {
+      evaluators: ['functional_preview_smoke', 'layout_integrity', 'readability'],
+      minScore: 0.78,
+      maxRetries: 2,
+    };
+  }
+  if (normalized === 'build_presentation') {
+    return {
+      evaluators: ['readability', 'brand_consistency'],
+      minScore: 0.76,
+      maxRetries: 2,
+    };
+  }
+  if (normalized === 'growth_experiment' || normalized === 'analyze') {
+    return {
+      evaluators: ['objective_alignment', 'evidence_quality'],
+      minScore: 0.74,
+      maxRetries: 3,
+    };
+  }
+  if (normalized === 'backend_implementation') {
+    return {
+      evaluators: ['contract_completeness', 'reliability_risk'],
+      minScore: 0.75,
+      maxRetries: 2,
+    };
+  }
+  return {
+    evaluators: ['readability'],
+    minScore: 0.72,
+    maxRetries: 2,
+  };
+}
+
+function normalizeCapabilityGraphNode(
+  node: {
+    nodeKey?: string;
+    action?: string;
+    description?: string;
+    dependencies?: string[];
+    evaluatorPolicy?: Record<string, unknown>;
+    runtimePolicyRef?: string;
+    metadata?: Record<string, unknown>;
+  },
+  index: number
+): CapabilityGraphNodeRecord | null {
+  const nodeKey = String(node.nodeKey || `node_${index + 1}`)
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 64);
+  if (!nodeKey) return null;
+
+  const action = String(node.action || 'generate')
+    .trim()
+    .toLowerCase()
+    .slice(0, 80);
+  const description = String(node.description || `Execute capability node ${index + 1}`)
+    .trim()
+    .slice(0, 500);
+
+  const dependencies = Array.isArray(node.dependencies)
+    ? node.dependencies
+        .map((dependency) =>
+          String(dependency)
+            .toLowerCase()
+            .replace(/[^a-z0-9_]+/g, '_')
+            .replace(/^_+|_+$/g, '')
+            .slice(0, 64)
+        )
+        .filter(Boolean)
+    : [];
+
+  const evaluatorPolicy = sanitizePolicyObject(node.evaluatorPolicy, defaultEvaluatorPolicyForAction(action));
+  const runtimePolicyRef = node.runtimePolicyRef ? String(node.runtimePolicyRef).slice(0, 120) : undefined;
+
+  return {
+    nodeKey,
+    action: action || 'generate',
+    description: description || nodeKey,
+    dependencies: Array.from(new Set(dependencies)),
+    evaluatorPolicy,
+    runtimePolicyRef,
+    metadata: (node.metadata || {}) as Record<string, unknown>,
+  };
+}
+
+function validateCapabilityGraphNodes(nodes: CapabilityGraphNodeRecord[]): { valid: boolean; error?: string } {
+  if (nodes.length === 0) return { valid: false, error: 'Capability graph requires at least one node.' };
+
+  const idSet = new Set<string>();
+  for (const node of nodes) {
+    if (idSet.has(node.nodeKey)) return { valid: false, error: `Duplicate nodeKey: ${node.nodeKey}` };
+    idSet.add(node.nodeKey);
+  }
+
+  const adjacency = new Map<string, string[]>();
+  const inDegree = new Map<string, number>();
+  for (const node of nodes) {
+    adjacency.set(node.nodeKey, []);
+    inDegree.set(node.nodeKey, 0);
+  }
+  for (const node of nodes) {
+    for (const dependency of node.dependencies) {
+      if (!idSet.has(dependency)) {
+        return { valid: false, error: `Unknown dependency "${dependency}" for node "${node.nodeKey}"` };
+      }
+      adjacency.get(dependency)?.push(node.nodeKey);
+      inDegree.set(node.nodeKey, (inDegree.get(node.nodeKey) || 0) + 1);
+    }
+  }
+
+  const queue = [...nodes.map((node) => node.nodeKey).filter((id) => (inDegree.get(id) || 0) === 0)];
+  let visited = 0;
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    visited += 1;
+    for (const neighbor of adjacency.get(current) || []) {
+      const nextInDegree = (inDegree.get(neighbor) || 0) - 1;
+      inDegree.set(neighbor, nextInDegree);
+      if (nextInDegree === 0) queue.push(neighbor);
+    }
+  }
+  if (visited !== nodes.length) return { valid: false, error: 'Capability graph contains a dependency cycle.' };
+  return { valid: true };
+}
+
+function sanitizePolicyObject(
+  value: Record<string, unknown> | undefined,
+  fallback: Record<string, unknown>
+): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { ...fallback };
+  return { ...fallback, ...value };
+}
+
+function deterministicHash(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `fnv1a_${(hash >>> 0).toString(16).padStart(8, '0')}`;
+}
 
 function buildDefaultTaskGraphNodes(
   instruction: string,

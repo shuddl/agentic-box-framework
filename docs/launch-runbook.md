@@ -20,6 +20,18 @@
    - `POST /api/ops/synthetic-failure` with `x-ops-token` header
    - validate Cloudflare-side failure signal
    - validate Slack notification receipt
+9. Validate analytics and collaboration launch surfaces:
+   - `GET /api/analytics/funnel`
+   - `GET /api/analytics/retention?windowDays=7`
+   - `GET /api/analytics/errors`
+   - collaborator invite lifecycle endpoints under `/api/tasks/:id/collaborators/invites`
+10. Validate capability graph and runtime-policy surfaces:
+   - `POST /api/tasks/:id/capability-graph/compile`
+   - `GET /api/tasks/:id/capability-graph`
+   - `POST /api/tasks/:id/capability-graph/:nodeId/retry`
+   - `GET /api/tasks/:id/agents/:agentId/runtime`
+   - `POST /api/tasks/:id/agents/:agentId/runtime/policy`
+   - `GET /api/tasks/:id/artifacts/:artifactId/evaluations`
 
 ## Rollback
 
@@ -39,6 +51,11 @@
   - missing-secret block + resume works
   - human task lifecycle works
   - synthetic alert validation evidence exists
+  - analytics read APIs return bounded-window data
+  - collaboration invite lifecycle validated (create/list/accept/revoke)
+  - capability graph compile + retry validated for authenticated task
+  - runtime policy upsert + audit trail validated
+  - artifact evaluation records visible with quality-gate status
   - release notes populated (`docs/release-notes-template.md`)
   - Cloudflare Access blocks unauthenticated API calls
   - `task graph / memory / message bus / coordinator / cost` API checks succeed for authenticated task
