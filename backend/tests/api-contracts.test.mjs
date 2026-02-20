@@ -4,12 +4,17 @@ import test from 'node:test';
 
 const indexSource = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
 const orchestratorSource = readFileSync(new URL('../src/orchestrator/TaskOrchestrator.ts', import.meta.url), 'utf8');
+const envSource = readFileSync(new URL('../src/env.ts', import.meta.url), 'utf8');
 const migration005 = readFileSync(new URL('../migrations/005_interactive_loop.sql', import.meta.url), 'utf8');
 const migration006 = readFileSync(new URL('../migrations/006_launch_hardening.sql', import.meta.url), 'utf8');
 const migration007 = readFileSync(new URL('../migrations/007_agent_force.sql', import.meta.url), 'utf8');
 const migration008 = readFileSync(new URL('../migrations/008_agent_os_runtime.sql', import.meta.url), 'utf8');
 const migration009 = readFileSync(new URL('../migrations/009_analytics_read_models.sql', import.meta.url), 'utf8');
 const migration010 = readFileSync(new URL('../migrations/010_task_collab_invites.sql', import.meta.url), 'utf8');
+const migration013 = readFileSync(new URL('../migrations/013_stage2_mvp_contracts.sql', import.meta.url), 'utf8');
+const stage2Source = readFileSync(new URL('../src/stage2/routes.ts', import.meta.url), 'utf8');
+const backendStage2Contracts = readFileSync(new URL('../src/stage2/contracts.ts', import.meta.url), 'utf8');
+const frontendStage2Contracts = readFileSync(new URL('../../frontend/src/lib/stage2-contracts.ts', import.meta.url), 'utf8');
 
 test('deliverables and sandbox APIs are wired', () => {
   assert.ok(indexSource.includes('handleListTaskDeliverables('));
@@ -86,6 +91,31 @@ test('task collaborator invite schema exists', () => {
   assert.match(migration010, /idx_task_collab_invites_pending_unique/);
 });
 
+test('stage 2 MVP schema exists', () => {
+  assert.match(migration013, /CREATE TABLE IF NOT EXISTS stage2_shopify_connections/);
+  assert.match(migration013, /CREATE TABLE IF NOT EXISTS stage2_studio_sessions/);
+  assert.match(migration013, /CREATE TABLE IF NOT EXISTS stage2_render_jobs/);
+  assert.match(migration013, /CREATE TABLE IF NOT EXISTS stage2_publish_jobs/);
+  assert.match(migration013, /idx_stage2_render_jobs_idempotency/);
+  assert.match(migration013, /idx_stage2_publish_jobs_idempotency/);
+});
+
+test('stage 2 routes are wired in dedicated handler', () => {
+  assert.match(stage2Source, /STAGE2_ROUTE_MAP\.shopifyConnection/);
+  assert.match(stage2Source, /STAGE2_ROUTE_MAP\.shopifyConnectStart/);
+  assert.match(stage2Source, /STAGE2_ROUTE_MAP\.shopifyProducts/);
+  assert.match(stage2Source, /STAGE2_ROUTE_MAP\.studioSessions/);
+  assert.match(stage2Source, /STAGE2_ROUTE_MAP\.renders/);
+  assert.match(stage2Source, /STAGE2_ROUTE_MAP\.publishShopify/);
+  assert.match(indexSource, /handleStage2Route/);
+});
+
+test('stage 2 frontend and backend contract route maps stay in sync', () => {
+  const backendRoutes = backendStage2Contracts.match(/'\/api\/[^']+'/g) || [];
+  const frontendRoutes = frontendStage2Contracts.match(/'\/api\/[^']+'/g) || [];
+  assert.deepEqual(backendRoutes.sort(), frontendRoutes.sort());
+});
+
 test('orchestrator emits required runtime events', () => {
   assert.match(orchestratorSource, /checkpoint_reached/);
   assert.match(orchestratorSource, /comment_queued/);
@@ -139,6 +169,18 @@ test('CORS and required response headers are configured', () => {
   assert.match(indexSource, /cf-access-jwt-assertion/);
 });
 
+test('auth flow is inside request guard to preserve CORS on auth failures', () => {
+  assert.match(indexSource, /let requestContext: RequestContext = \{ userId: 'unknown' \};/);
+  assert.match(indexSource, /try \{\s*const auth = await requireAuth/s);
+  assert.match(indexSource, /return json\(request, env, \{ error: auth\.error \|\| 'Unauthorized' \}, auth\.status \|\| 401\);/);
+});
+
+test('fatal request guard emits CORS-safe fallback responses', () => {
+  assert.match(indexSource, /fatal_request_error/);
+  assert.match(indexSource, /resolveAllowedOrigin\(origin, allowedOrigins\) \|\| '\*'/);
+  assert.match(indexSource, /Access-Control-Allow-Origin/);
+});
+
 test('secret requirement validation exists for provider list', () => {
   assert.match(indexSource, /Unsupported provider in requirements/);
   assert.match(indexSource, /SECRET_PROVIDERS/);
@@ -151,4 +193,13 @@ test('task role hierarchy enforcement helpers are present', () => {
   assert.match(indexSource, /TASK_ROLE_RANK/);
   assert.match(indexSource, /requireTaskAccessRole/);
   assert.match(indexSource, /hasTaskRole/);
+});
+
+test('CORS origin matching supports Pages preview domains and wildcard entries', () => {
+  assert.match(envSource, /isPagesPreviewMatch/);
+  assert.match(envSource, /\.pages\.dev/);
+  assert.match(envSource, /\*\\\./);
+  assert.match(envSource, /resolveAllowedOrigin/);
+  assert.match(indexSource, /resolveAllowedOrigin/);
+  assert.match(orchestratorSource, /resolveAllowedOrigin/);
 });

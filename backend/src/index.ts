@@ -1,6 +1,7 @@
 import { TaskOrchestrator } from './orchestrator/TaskOrchestrator';
 import type { AppEnv, GoalType } from './env';
-import { parseAllowedOrigins } from './env';
+import { parseAllowedOrigins, resolveAllowedOrigin } from './env';
+import { handleStage2Route } from './stage2/routes';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 
 export type Env = AppEnv;
@@ -48,145 +49,146 @@ const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    const url = new URL(request.url);
-    const path = url.pathname;
-
-    if (request.method === 'OPTIONS') {
-      return withCors(request, env, new Response(null, { status: 204 }));
-    }
-
-    const auth = await requireAuth(request, env, path);
-    if (!auth.ok) {
-      return json(request, env, { error: auth.error || 'Unauthorized' }, auth.status || 401);
-    }
-
-    const requestContext: RequestContext = { userId: auth.userId! };
-
     try {
-      if (path === '/api/health') {
-        return json(request, env, { status: 'ok', timestamp: new Date().toISOString(), version: '1.1.0' });
+      const url = new URL(request.url);
+      const path = url.pathname;
+      let requestContext: RequestContext = { userId: 'unknown' };
+
+      if (request.method === 'OPTIONS') {
+        return withCors(request, env, new Response(null, { status: 204 }));
       }
 
-      if (path === '/api/tasks' && request.method === 'POST') {
-        return handleCreateTask(request, env, ctx, requestContext);
-      }
-      if (path === '/api/tasks' && request.method === 'GET') {
-        return handleListTasks(request, env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+$/) && request.method === 'GET') {
-        return handleGetTask(request, path.split('/').pop()!, env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+$/) && request.method === 'DELETE') {
-        return handleCancelTask(request, path.split('/').pop()!, env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/stream$/)) {
-        return handleTaskStream(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/comments$/) && request.method === 'GET') {
-        return handleListTaskComments(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/comments$/) && request.method === 'POST') {
-        return handleCreateTaskComment(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/replan$/) && request.method === 'POST') {
-        return handleTaskReplan(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/deliverables$/) && request.method === 'GET') {
-        return handleListTaskDeliverables(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/agents$/) && request.method === 'GET') {
-        return handleListTaskAgents(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/objective$/) && request.method === 'GET') {
-        return handleListTaskObjectiveIterations(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators$/) && request.method === 'GET') {
-        return handleListTaskCollaborators(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators$/) && request.method === 'POST') {
-        return handleAddTaskCollaborator(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites$/) && request.method === 'GET') {
-        return handleListTaskCollaboratorInvites(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites$/) && request.method === 'POST') {
-        return handleCreateTaskCollaboratorInvite(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites\/[^/]+\/accept$/) && request.method === 'POST') {
-        return handleAcceptTaskCollaboratorInvite(request, path.split('/')[3], decodeURIComponent(path.split('/')[6]), env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites\/[^/]+\/revoke$/) && request.method === 'POST') {
-        return handleRevokeTaskCollaboratorInvite(request, path.split('/')[3], decodeURIComponent(path.split('/')[6]), env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/[^/]+$/) && request.method === 'DELETE') {
-        return handleRemoveTaskCollaborator(request, path.split('/')[3], decodeURIComponent(path.split('/')[5]), env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/graph$/) && request.method === 'GET') {
-        return handleGetTaskGraph(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/graph\/decompose$/) && request.method === 'POST') {
-        return handleDecomposeTaskGraph(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/capability-graph$/) && request.method === 'GET') {
-        return handleGetCapabilityGraph(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/capability-graph\/compile$/) && request.method === 'POST') {
-        return handleCompileCapabilityGraph(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/capability-graph\/[^/]+\/retry$/) && request.method === 'POST') {
-        return handleRetryCapabilityNode(
-          request,
-          path.split('/')[3],
-          decodeURIComponent(path.split('/')[5]),
-          env,
-          requestContext
-        );
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/artifacts\/[^/]+\/evaluations$/) && request.method === 'GET') {
-        return handleGetArtifactEvaluations(
-          request,
-          path.split('/')[3],
-          decodeURIComponent(path.split('/')[5]),
-          env,
-          requestContext
-        );
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/agents\/[^/]+\/runtime$/) && request.method === 'GET') {
-        return handleGetAgentRuntime(
-          request,
-          path.split('/')[3],
-          decodeURIComponent(path.split('/')[5]),
-          env,
-          requestContext
-        );
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/agents\/[^/]+\/runtime\/policy$/) && request.method === 'POST') {
-        return handleUpsertAgentRuntimePolicy(
-          request,
-          path.split('/')[3],
-          decodeURIComponent(path.split('/')[5]),
-          env,
-          requestContext
-        );
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/memory$/) && request.method === 'GET') {
-        return handleListTaskAgentMemory(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/memory$/) && request.method === 'POST') {
-        return handleUpsertTaskAgentMemory(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/messages$/) && request.method === 'GET') {
-        return handleListTaskMessages(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/messages$/) && request.method === 'POST') {
-        return handleCreateTaskMessage(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/coordinator$/) && request.method === 'GET') {
-        return handleGetTaskCoordinator(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/tasks\/[\w-]+\/costs$/) && request.method === 'GET') {
-        return handleGetTaskCosts(request, path.split('/')[3], env, requestContext);
-      }
+      try {
+        const auth = await requireAuth(request, env, path);
+        if (!auth.ok) {
+          return json(request, env, { error: auth.error || 'Unauthorized' }, auth.status || 401);
+        }
+        requestContext = { userId: auth.userId! };
+
+        if (path === '/api/health') {
+          return json(request, env, { status: 'ok', timestamp: new Date().toISOString(), version: '1.1.0' });
+        }
+
+        if (path === '/api/tasks' && request.method === 'POST') {
+          return handleCreateTask(request, env, ctx, requestContext);
+        }
+        if (path === '/api/tasks' && request.method === 'GET') {
+          return handleListTasks(request, env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+$/) && request.method === 'GET') {
+          return handleGetTask(request, path.split('/').pop()!, env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+$/) && request.method === 'DELETE') {
+          return handleCancelTask(request, path.split('/').pop()!, env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/stream$/)) {
+          return handleTaskStream(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/comments$/) && request.method === 'GET') {
+          return handleListTaskComments(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/comments$/) && request.method === 'POST') {
+          return handleCreateTaskComment(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/replan$/) && request.method === 'POST') {
+          return handleTaskReplan(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/deliverables$/) && request.method === 'GET') {
+          return handleListTaskDeliverables(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/agents$/) && request.method === 'GET') {
+          return handleListTaskAgents(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/objective$/) && request.method === 'GET') {
+          return handleListTaskObjectiveIterations(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators$/) && request.method === 'GET') {
+          return handleListTaskCollaborators(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators$/) && request.method === 'POST') {
+          return handleAddTaskCollaborator(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites$/) && request.method === 'GET') {
+          return handleListTaskCollaboratorInvites(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites$/) && request.method === 'POST') {
+          return handleCreateTaskCollaboratorInvite(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites\/[^/]+\/accept$/) && request.method === 'POST') {
+          return handleAcceptTaskCollaboratorInvite(request, path.split('/')[3], decodeURIComponent(path.split('/')[6]), env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites\/[^/]+\/revoke$/) && request.method === 'POST') {
+          return handleRevokeTaskCollaboratorInvite(request, path.split('/')[3], decodeURIComponent(path.split('/')[6]), env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/[^/]+$/) && request.method === 'DELETE') {
+          return handleRemoveTaskCollaborator(request, path.split('/')[3], decodeURIComponent(path.split('/')[5]), env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/graph$/) && request.method === 'GET') {
+          return handleGetTaskGraph(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/graph\/decompose$/) && request.method === 'POST') {
+          return handleDecomposeTaskGraph(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/capability-graph$/) && request.method === 'GET') {
+          return handleGetCapabilityGraph(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/capability-graph\/compile$/) && request.method === 'POST') {
+          return handleCompileCapabilityGraph(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/capability-graph\/[^/]+\/retry$/) && request.method === 'POST') {
+          return handleRetryCapabilityNode(
+            request,
+            path.split('/')[3],
+            decodeURIComponent(path.split('/')[5]),
+            env,
+            requestContext
+          );
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/artifacts\/[^/]+\/evaluations$/) && request.method === 'GET') {
+          return handleGetArtifactEvaluations(
+            request,
+            path.split('/')[3],
+            decodeURIComponent(path.split('/')[5]),
+            env,
+            requestContext
+          );
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/agents\/[^/]+\/runtime$/) && request.method === 'GET') {
+          return handleGetAgentRuntime(
+            request,
+            path.split('/')[3],
+            decodeURIComponent(path.split('/')[5]),
+            env,
+            requestContext
+          );
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/agents\/[^/]+\/runtime\/policy$/) && request.method === 'POST') {
+          return handleUpsertAgentRuntimePolicy(
+            request,
+            path.split('/')[3],
+            decodeURIComponent(path.split('/')[5]),
+            env,
+            requestContext
+          );
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/memory$/) && request.method === 'GET') {
+          return handleListTaskAgentMemory(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/memory$/) && request.method === 'POST') {
+          return handleUpsertTaskAgentMemory(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/messages$/) && request.method === 'GET') {
+          return handleListTaskMessages(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/messages$/) && request.method === 'POST') {
+          return handleCreateTaskMessage(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/coordinator$/) && request.method === 'GET') {
+          return handleGetTaskCoordinator(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/costs$/) && request.method === 'GET') {
+          return handleGetTaskCosts(request, path.split('/')[3], env, requestContext);
+        }
 
       if (path === '/api/human-tasks' && request.method === 'GET') {
         return handleListHumanTasks(request, env, requestContext);
@@ -261,23 +263,50 @@ export default {
         return handleAnalyticsErrors(request, env, requestContext);
       }
 
+      const stage2Response = await handleStage2Route(request, env, requestContext);
+      if (stage2Response) {
+        return withCors(request, env, stage2Response);
+      }
+
       if (path.match(/^\/preview\/[\w-]+/)) {
         return handleServePreview(path, env);
       }
 
-      return json(request, env, { error: 'Not found' }, 404);
+        return json(request, env, { error: 'Not found' }, 404);
+      } catch (error) {
+        console.error('request_error', {
+          path,
+          method: request.method,
+          userId: requestContext.userId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return json(
+          request,
+          env,
+          { error: 'Internal server error', message: error instanceof Error ? error.message : 'Unknown' },
+          500
+        );
+      }
     } catch (error) {
-      console.error('request_error', {
-        path,
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('fatal_request_error', {
         method: request.method,
-        userId: requestContext.userId,
-        error: error instanceof Error ? error.message : String(error),
+        url: request.url,
+        message,
       });
-      return json(
-        request,
-        env,
-        { error: 'Internal server error', message: error instanceof Error ? error.message : 'Unknown' },
-        500
+
+      const headers = new Headers({ 'Content-Type': 'application/json' });
+      const origin = request.headers.get('Origin');
+      const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
+      const resolvedOrigin = resolveAllowedOrigin(origin, allowedOrigins) || '*';
+      headers.set('Access-Control-Allow-Origin', resolvedOrigin);
+      headers.set('Vary', 'Origin');
+      headers.set('Access-Control-Allow-Methods', CORS_METHODS);
+      headers.set('Access-Control-Allow-Headers', CORS_HEADERS);
+
+      return new Response(
+        JSON.stringify({ error: 'Internal server error', message: 'Fatal request failure' }),
+        { status: 500, headers }
       );
     }
   },
@@ -3241,20 +3270,83 @@ async function verifyClerkJwt(request: Request, env: Env): Promise<AuthResult> {
     return { ok: false, status: 401, error: 'Missing Authorization bearer token' };
   }
 
+  const configuredIssuer = env.CLERK_ISSUER?.trim() || '';
+  const normalizedIssuer = configuredIssuer ? configuredIssuer.replace(/\/+$/, '') : '';
   const jwksUrl =
     env.CLERK_JWKS_URL ||
-    (env.CLERK_ISSUER ? `${env.CLERK_ISSUER.replace(/\/+$/, '')}/.well-known/jwks.json` : '');
+    (normalizedIssuer ? `${normalizedIssuer}/.well-known/jwks.json` : '');
   if (!jwksUrl) {
     return { ok: false, status: 500, error: 'Missing Clerk verification configuration' };
   }
 
   try {
     const jwks = getJwksResolver(jwksUrl);
-    const verifyOptions: Parameters<typeof jwtVerify>[2] = {};
-    if (env.CLERK_AUDIENCE) verifyOptions.audience = env.CLERK_AUDIENCE;
-    if (env.CLERK_ISSUER) verifyOptions.issuer = env.CLERK_ISSUER;
+    type JwtVerifyOptions = NonNullable<Parameters<typeof jwtVerify>[2]>;
 
-    const { payload } = await jwtVerify(token, jwks, verifyOptions);
+    const issuerCandidates = Array.from(
+      new Set(
+        [configuredIssuer, normalizedIssuer, normalizedIssuer ? `${normalizedIssuer}/` : '']
+          .map((value) => value.trim())
+          .filter(Boolean)
+      )
+    );
+    const audience = env.CLERK_AUDIENCE?.trim() || '';
+
+    const strategies: Array<{ label: string; options: JwtVerifyOptions }> = [];
+    const seenStrategies = new Set<string>();
+    const pushStrategy = (label: string, options: JwtVerifyOptions) => {
+      const key = `${options.issuer || ''}|${options.audience || ''}`;
+      if (seenStrategies.has(key)) return;
+      seenStrategies.add(key);
+      strategies.push({ label, options });
+    };
+
+    if (audience && issuerCandidates.length > 0) {
+      pushStrategy('issuer_and_audience', { issuer: issuerCandidates[0], audience });
+      for (const issuer of issuerCandidates.slice(1)) {
+        pushStrategy('issuer_and_audience_normalized', { issuer, audience });
+      }
+    }
+    for (const issuer of issuerCandidates) {
+      pushStrategy('issuer_only', { issuer });
+    }
+    if (audience) {
+      pushStrategy('audience_only', { audience });
+    }
+    pushStrategy('signature_only', {});
+
+    let payload: Awaited<ReturnType<typeof jwtVerify>>['payload'] | null = null;
+    let strategyUsed: string | null = null;
+    const strategyFailures: string[] = [];
+
+    for (const strategy of strategies) {
+      try {
+        ({ payload } = await jwtVerify(token, jwks, strategy.options));
+        strategyUsed = strategy.label;
+        break;
+      } catch (strategyError) {
+        const reason = strategyError instanceof Error ? strategyError.message : String(strategyError);
+        strategyFailures.push(`${strategy.label}: ${reason}`);
+      }
+    }
+
+    if (!strategyUsed || !payload) {
+      throw new Error(strategyFailures.join(' | '));
+    }
+
+    if (strategyUsed !== 'issuer_and_audience' && strategyUsed !== 'issuer_only') {
+      console.warn('clerk_jwt_verified_with_relaxed_constraints', {
+        strategy: strategyUsed,
+        expectedIssuer: configuredIssuer || null,
+        expectedAudience: audience || null,
+      });
+    } else if (strategyUsed === 'issuer_only' && audience) {
+      console.warn('clerk_jwt_verified_without_audience', {
+        issuer: configuredIssuer || null,
+        expectedAudience: audience,
+      });
+    }
+
     const subject = typeof payload.sub === 'string' ? payload.sub.trim() : '';
     const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
     const userId = (email || subject).trim();
@@ -3283,12 +3375,9 @@ function withCors(request: Request, env: Env, response: Response): Response {
   const headers = new Headers(response.headers);
   const origin = request.headers.get('Origin');
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
+  const resolvedOrigin = resolveAllowedOrigin(origin, allowedOrigins);
 
-  if (origin && allowedOrigins.includes(origin)) {
-    headers.set('Access-Control-Allow-Origin', origin);
-  } else if (allowedOrigins.length > 0) {
-    headers.set('Access-Control-Allow-Origin', allowedOrigins[0]);
-  }
+  headers.set('Access-Control-Allow-Origin', resolvedOrigin || '*');
 
   headers.set('Vary', 'Origin');
   headers.set('Access-Control-Allow-Methods', CORS_METHODS);

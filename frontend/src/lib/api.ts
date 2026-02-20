@@ -1,5 +1,27 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8787';
+import { API_BASE } from '@/lib/api-base';
+import { STAGE2_ROUTE_MAP } from '@/lib/stage2-contracts';
+import type {
+  CreatePublishRequest,
+  CreatePublishResponse,
+  CreateRenderRequest,
+  CreateRenderResponse,
+  CreateStudioSessionRequest,
+  CreateStudioSessionResponse,
+  PublishResponse,
+  RenderAssetDownloadResponse,
+  RenderResponse,
+  SaveStudioConfigRequest,
+  SaveStudioConfigResponse,
+  ShopifyConnectStartResponse,
+  ShopifyConnectionResponse,
+  ShopifyProductsResponse,
+  ShopifyProductSummary,
+  Stage2ErrorPayload,
+  StudioSessionModelResponse,
+} from '@/lib/stage2-contracts';
+
 const USER_ID = process.env.NEXT_PUBLIC_DEV_USER_ID || 'owner';
+const CLERK_AUTH_ENABLED = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
 type AuthTokenProvider = () => Promise<string | null>;
 let authTokenProvider: AuthTokenProvider | null = null;
 
@@ -9,6 +31,22 @@ type SecretProvider = 'anthropic' | 'openai' | 'github' | 'stripe' | 'resend';
 
 export function setAuthTokenProvider(provider: AuthTokenProvider | null) {
   authTokenProvider = provider;
+}
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function isApiError(error: unknown): error is ApiError {
+  return error instanceof ApiError;
 }
 
 export interface GoalObjectiveInput {
@@ -33,6 +71,25 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function resolveAuthToken(maxWaitMs = 900): Promise<string | null> {
+  if (!CLERK_AUTH_ENABLED) return null;
+
+  const started = Date.now();
+  while (Date.now() - started < maxWaitMs) {
+    const provider = authTokenProvider;
+    if (!provider) {
+      await sleep(120);
+      continue;
+    }
+
+    const token = await provider().catch(() => null);
+    if (token) return token;
+    await sleep(120);
+  }
+
+  return authTokenProvider ? authTokenProvider().catch(() => null) : null;
+}
+
 function parseEventData<T>(raw: string, fallback: T): T {
   try {
     return JSON.parse(raw) as T;
@@ -46,9 +103,9 @@ async function request<T>(path: string, options: RequestInit = {}, attempts = 3)
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      const clerkToken = authTokenProvider ? await authTokenProvider().catch(() => null) : null;
+      const clerkToken = await resolveAuthToken();
       const headers = new Headers(options.headers);
-      if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+      if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
       headers.set('x-user-id', USER_ID);
       if (clerkToken && !headers.has('Authorization')) {
         headers.set('Authorization', `Bearer ${clerkToken}`);
@@ -66,12 +123,15 @@ async function request<T>(path: string, options: RequestInit = {}, attempts = 3)
           await sleep(250 * attempt);
           continue;
         }
-        throw new Error(err.error || `HTTP ${res.status}`);
+        throw new ApiError(res.status, err.error || err.message || `HTTP ${res.status}`, err.code);
       }
 
       return (await res.json()) as T;
     } catch (error) {
-      const retryable = method === 'GET' && attempt < attempts;
+      const retryable =
+        method === 'GET' &&
+        attempt < attempts &&
+        (!isApiError(error) || error.status === 429 || error.status >= 500);
       if (!retryable) throw error;
       await sleep(250 * attempt);
     }
@@ -1137,6 +1197,116 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
 
   connect();
   return close;
+}
+
+function buildStage2Path(template: string, params: Record<string, string>): string {
+  let path = template;
+  for (const [key, value] of Object.entries(params)) {
+    path = path.replace(`:${key}`, encodeURIComponent(value));
+  }
+  return path;
+}
+
+export async function getShopifyConnection(): Promise<ShopifyConnectionResponse> {
+  return request<ShopifyConnectionResponse>(STAGE2_ROUTE_MAP.shopifyConnection);
+}
+
+export async function startShopifyConnect(shopDomain?: string): Promise<ShopifyConnectStartResponse> {
+  return request<ShopifyConnectStartResponse>(STAGE2_ROUTE_MAP.shopifyConnectStart, {
+    method: 'POST',
+    body: JSON.stringify({ shopDomain }),
+  });
+}
+
+export async function listShopifyProducts(params: {
+  query?: string;
+  cursor?: string;
+  limit?: number;
+} = {}): Promise<ShopifyProductsResponse> {
+  const query = new URLSearchParams();
+  if (params.query) query.set('query', params.query);
+  if (params.cursor) query.set('cursor', params.cursor);
+  if (Number.isFinite(params.limit)) query.set('limit', String(params.limit));
+  const suffix = query.toString() ? `?${query.toString()}` : '';
+  return request<ShopifyProductsResponse>(`${STAGE2_ROUTE_MAP.shopifyProducts}${suffix}`);
+}
+
+export async function getShopifyProduct(productId: string): Promise<ShopifyProductSummary> {
+  const path = buildStage2Path(STAGE2_ROUTE_MAP.shopifyProductById, { id: productId });
+  return request<ShopifyProductSummary>(path);
+}
+
+export async function createStudioSession(payload: CreateStudioSessionRequest): Promise<CreateStudioSessionResponse> {
+  return request<CreateStudioSessionResponse>(STAGE2_ROUTE_MAP.studioSessions, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getStudioSessionModel(sessionId: string): Promise<StudioSessionModelResponse> {
+  const path = buildStage2Path(STAGE2_ROUTE_MAP.studioSessionModel, { id: sessionId });
+  return request<StudioSessionModelResponse>(path);
+}
+
+export async function saveStudioSessionConfig(
+  sessionId: string,
+  payload: SaveStudioConfigRequest
+): Promise<SaveStudioConfigResponse> {
+  const path = buildStage2Path(STAGE2_ROUTE_MAP.studioSessionConfig, { id: sessionId });
+  return request<SaveStudioConfigResponse>(path, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createRenderJob(
+  payload: CreateRenderRequest,
+  options: { idempotencyKey?: string } = {}
+): Promise<CreateRenderResponse> {
+  const headers: HeadersInit = {};
+  if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
+  return request<CreateRenderResponse>(STAGE2_ROUTE_MAP.renders, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getRenderJob(renderId: string): Promise<RenderResponse> {
+  const path = buildStage2Path(STAGE2_ROUTE_MAP.renderById, { id: renderId });
+  return request<RenderResponse>(path);
+}
+
+export async function getRenderAssetDownload(renderId: string, assetId: string): Promise<RenderAssetDownloadResponse> {
+  const path = buildStage2Path(STAGE2_ROUTE_MAP.renderAssetDownload, { id: renderId, assetId });
+  return request<RenderAssetDownloadResponse>(path);
+}
+
+export async function createPublishJob(
+  payload: CreatePublishRequest,
+  options: { idempotencyKey?: string } = {}
+): Promise<CreatePublishResponse> {
+  const headers: HeadersInit = {};
+  if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
+  return request<CreatePublishResponse>(STAGE2_ROUTE_MAP.publishShopify, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getPublishJob(publishJobId: string): Promise<PublishResponse> {
+  const path = buildStage2Path(STAGE2_ROUTE_MAP.publishById, { id: publishJobId });
+  return request<PublishResponse>(path);
+}
+
+export function toStage2ErrorPayload(error: unknown): Stage2ErrorPayload | null {
+  if (!isApiError(error) || !error.code) return null;
+  return {
+    error: error.message,
+    code: error.code as Stage2ErrorPayload['code'],
+    retryable: error.status === 429 || error.status >= 500,
+  };
 }
 
 export { API_BASE };
