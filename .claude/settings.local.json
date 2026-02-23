@@ -8,7 +8,8 @@
       "Bash(npx next build:*)",
       "Bash(chmod:*)",
       "Bash(cd:*)",
-      "Bash(bash:*)"
+      "Bash(bash:*)",
+      "mcp__plugin_episodic-memory_episodic-memory__search"
     ]
   }
 }
