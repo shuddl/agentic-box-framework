@@ -83,6 +83,20 @@ import { GoalCard } from '@/components/GoalCard';
 import { ActivityFeed } from '@/components/ActivityFeed';
 import { HumanTaskCard } from '@/components/HumanTaskCard';
 import { ClerkTokenBridge } from '@/components/ClerkTokenBridge';
+import { ModuleRenderer, type DashboardModule } from '@/components/dashboard/ModuleRenderer';
+import { PHASE_CONTRACTS, type FounderPhase } from '@/components/dashboard/phase-contracts';
+import {
+  Card,
+  EmptyState,
+  Metric,
+  PageShell,
+  PrimaryButton,
+  SectionHeader,
+  SecondaryButton,
+  Tabs,
+  Timeline,
+  type TimelineItem,
+} from '@/components/dashboard/ui';
 
 const ACTIVE_STATUSES = new Set(['planning', 'building', 'deploying', 'growing', 'operating']);
 const PROVIDERS: SecretProfileStatus['provider'][] = ['anthropic', 'openai', 'github', 'stripe', 'resend'];
@@ -91,6 +105,15 @@ const EMPTY_TASK_AGENTS: TaskAgent[] = [];
 const EMPTY_OBJECTIVE_ITERATIONS: TaskObjectiveIteration[] = [];
 const CLERK_AUTH_ENABLED = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
 export const runtime = 'edge';
+type WorkspaceTab = 'build-output' | 'approvals' | 'deliverables' | 'analytics' | 'settings';
+const WORKSPACE_TABS: { key: WorkspaceTab; label: string }[] = [
+  { key: 'build-output', label: 'Build Output' },
+  { key: 'approvals', label: 'Approvals' },
+  { key: 'deliverables', label: 'Deliverables' },
+  { key: 'analytics', label: 'Analytics' },
+  { key: 'settings', label: 'Settings' },
+];
+const FOUNDER_PHASE_ORDER: FounderPhase[] = ['INTENT', 'BLUEPRINT', 'PRE_EXECUTION', 'EXECUTION', 'APPROVAL', 'DELIVERY'];
 
 function mapTaskStatusToGoalStatus(status: string): GoalStatus {
   if (status === 'pending') return 'queued';
@@ -195,6 +218,22 @@ function resolveAgentProductivityScore(agent: TaskAgent, objectiveCycles: number
   return Math.max(0, Math.min(100, statusBase + outputBoost + cycleBoost + assignmentBoost));
 }
 
+function resolveFounderPhase(goal?: Goal): FounderPhase {
+  if (!goal) return 'INTENT';
+  if (goal.status === 'queued') return 'BLUEPRINT';
+  if (goal.status === 'planning' || goal.activePhase === 'define') return 'PRE_EXECUTION';
+  if (goal.activePhase === 'deliver' || goal.status === 'completed') return 'DELIVERY';
+  if (goal.activePhase === 'decide' || goal.checkpointState === 'awaiting_input' || goal.checkpointState === 'replanning') {
+    return 'APPROVAL';
+  }
+  if (goal.activePhase === 'execute') return 'EXECUTION';
+  return 'BLUEPRINT';
+}
+
+function founderPhaseIndex(phase: FounderPhase): number {
+  return FOUNDER_PHASE_ORDER.indexOf(phase);
+}
+
 export default function CommandCenter() {
   const [isHydrating, setIsHydrating] = useState(true);
   const [selectedGoalId, setSelectedGoalId] = useState<string>('');
@@ -235,9 +274,12 @@ export default function CommandCenter() {
   const [initialLoadError, setInitialLoadError] = useState<string | null>(null);
   const [governanceLoadingByGoal, setGovernanceLoadingByGoal] = useState<Record<string, boolean>>({});
   const [runtimeLoadingByGoal, setRuntimeLoadingByGoal] = useState<Record<string, boolean>>({});
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('build-output');
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const goals = useStore((s) => s.goals);
   const humanTasks = useStore((s) => s.humanTasks);
+  const isConnected = useStore((s) => s.isConnected);
   const setGoals = useStore((s) => s.setGoals);
   const setHumanTasks = useStore((s) => s.setHumanTasks);
   const upsertHumanTask = useStore((s) => s.upsertHumanTask);
@@ -517,6 +559,64 @@ export default function CommandCenter() {
   const latestObjectivePercent = objectiveProgressPercent(
     latestObjectiveIteration?.currentValue,
     latestObjectiveIteration?.targetValue
+  );
+  const selectedGoalPendingApprovals = useMemo(
+    () => (selectedGoal ? pendingTasks.some((task) => task.goalId === selectedGoal.id) : false),
+    [selectedGoal, pendingTasks]
+  );
+  const founderPhase = useMemo(
+    () => (selectedGoalPendingApprovals ? 'APPROVAL' : resolveFounderPhase(selectedGoal)),
+    [selectedGoal, selectedGoalPendingApprovals]
+  );
+  const currentPhaseIndex = founderPhaseIndex(founderPhase);
+  const metricsHaveActivity =
+    pendingTasks.length > 0 ||
+    deliverablesReady > 0 ||
+    Boolean((selectedGoalCosts?.summary.totalTokens || 0) > 0 || (selectedGoalCosts?.summary.totalCostUsd || 0) > 0);
+  const currentPhaseTimeline = useMemo<TimelineItem[]>(
+    () => [
+      {
+        id: 'intent',
+        title: 'Intent',
+        summary: selectedGoal?.title || 'Define founder objective',
+        detail: selectedGoal?.description || 'Create or select a goal to start a build blueprint.',
+        status: currentPhaseIndex > 0 ? 'done' : 'active',
+        defaultOpen: currentPhaseIndex <= 0,
+      },
+      {
+        id: 'blueprint',
+        title: 'Blueprint',
+        summary: 'Preview scope, phases, and guardrails',
+        detail: selectedGoal ? selectedGoal.currentStep : 'Blueprint appears after your first goal prompt.',
+        status: currentPhaseIndex > 1 ? 'done' : currentPhaseIndex === 1 ? 'active' : 'upcoming',
+        defaultOpen: currentPhaseIndex === 1,
+      },
+      {
+        id: 'execution',
+        title: 'Execution',
+        summary: 'Begin development and stream live output',
+        detail: selectedGoal?.previewUrl ? selectedGoal.previewUrl : 'Build output will stream once execution starts.',
+        status: currentPhaseIndex > 3 ? 'done' : currentPhaseIndex === 3 ? 'active' : 'upcoming',
+        defaultOpen: currentPhaseIndex === 3,
+      },
+      {
+        id: 'approval',
+        title: 'Approval',
+        summary: 'Review artifacts and checkpoints',
+        detail: pendingTasks.length > 0 ? `${pendingTasks.length} approvals pending` : 'No open founder approvals.',
+        status: currentPhaseIndex > 4 ? 'done' : currentPhaseIndex === 4 ? 'active' : 'upcoming',
+        defaultOpen: currentPhaseIndex === 4,
+      },
+      {
+        id: 'delivery',
+        title: 'Delivery',
+        summary: 'Release handoff and final deliverables',
+        detail: deliverablesReady > 0 ? `${deliverablesReady} goals with deliverables` : 'Delivery unlocks after approval.',
+        status: currentPhaseIndex === 5 ? 'active' : 'upcoming',
+        defaultOpen: currentPhaseIndex === 5,
+      },
+    ],
+    [selectedGoal, currentPhaseIndex, pendingTasks.length, deliverablesReady]
   );
 
   const attachStream = useCallback(
@@ -1300,76 +1400,67 @@ export default function CommandCenter() {
     await refreshGovernance(selectedGoal.id);
   }, [selectedGoal, selectedGoalAgentRows, refreshGovernance]);
 
-  return (
-    <div className="h-screen overflow-hidden p-3 md:p-4">
-      {CLERK_AUTH_ENABLED ? <ClerkTokenBridge /> : null}
-      <div className="h-full panel-strong p-3 md:p-4 flex flex-col overflow-hidden">
-        <header className="flex flex-col md:flex-row md:items-end md:justify-between gap-3 pb-4 border-b border-[var(--border)]">
-          <div>
-            <p className="mono-face text-[10px] tracking-[0.2em] text-[var(--muted-foreground)] uppercase">AgentBox</p>
-            <h1 className="display-face text-3xl md:text-4xl leading-none">Ship outcomes, not prompts.</h1>
-            <p className="text-xs md:text-sm text-[var(--foreground-soft)] mt-1">
-              Founder Product Loop: Preview / Execute / Decide / Deliver
-            </p>
-            <div className="mt-2">
-              <Link
-                href="/landing"
-                className="inline-flex items-center rounded-full border border-[var(--border)] px-2.5 py-1 text-[10px] text-[var(--foreground-soft)] transition-colors hover:text-[var(--foreground)]"
-              >
-                Open public landing flow
-              </Link>
-            </div>
-          </div>
+  const openGoalComposer = () => {
+    setSelectedGoalId('');
+    setWorkspaceTab('build-output');
+  };
 
-          <div className="grid grid-cols-3 gap-2 w-full md:w-[420px]">
-            <div className="panel p-2">
-              <p className="mono-face text-[10px] text-[var(--muted-foreground)]">Active</p>
-              <p className="display-face text-xl">{activeGoals.length}</p>
-            </div>
-            <div className="panel p-2">
-              <p className="mono-face text-[10px] text-[var(--muted-foreground)]">Approvals</p>
-              <p className="display-face text-xl">{pendingTasks.length}</p>
-            </div>
-            <div className="panel p-2">
-              <p className="mono-face text-[10px] text-[var(--muted-foreground)]">Delivered</p>
-              <p className="display-face text-xl">{deliverablesReady}</p>
-            </div>
-          </div>
-        </header>
+  const hasVisibleModules = (modules: DashboardModule[]) =>
+    modules.some((module) => PHASE_CONTRACTS[founderPhase].visibleModules.includes(module.key));
 
-        {initialLoadError ? (
-          <div className="mt-3 rounded-md border border-[var(--warn)]/45 bg-[rgba(250,204,21,0.08)] p-2">
-            <p className="text-xs text-[var(--warn)]">{initialLoadError}</p>
-            {CLERK_AUTH_ENABLED ? (
-              <p className="text-[11px] text-[var(--foreground-soft)] mt-1">
-                Use the top-right Sign in button, then refresh this page.
-              </p>
-            ) : null}
+  const composerModules: DashboardModule[] = [
+    {
+      key: 'Composer',
+      renderModule: () => <GoalInput onGoalCreated={handleGoalCreated} />,
+    },
+    {
+      key: 'Suggestions',
+      renderModule: () => (
+        <Card>
+          <SectionHeader
+            title="Launch Suggestions"
+            subtitle="Use one of these patterns to keep the founder path obvious."
+          />
+          <div className="flex flex-wrap gap-1.5">
+            <SecondaryButton type="button">Ship a conversion-first landing flow</SecondaryButton>
+            <SecondaryButton type="button">Preview a dashboard blueprint before build</SecondaryButton>
+            <SecondaryButton type="button">Launch a guided demo-to-delivery loop</SecondaryButton>
           </div>
-        ) : null}
+        </Card>
+      ),
+    },
+  ];
 
-        <div className="flex-1 grid grid-cols-1 xl:grid-cols-[340px_1fr_380px] gap-3 pt-3 min-h-0">
-          <section className="flex flex-col gap-3 min-h-0">
-            <GoalInput onGoalCreated={handleGoalCreated} />
-            <div className="panel p-3 flex-1 min-h-0 overflow-hidden">
-              <div className="flex items-center justify-between mb-2">
-                <h2 className="display-face text-lg">Deliverables</h2>
-                <span className="mono-face text-[10px] text-[var(--muted-foreground)]">{goals.length} total</span>
-              </div>
-              <div className="space-y-2 overflow-y-auto h-full pr-1">
+  const timelineModules: DashboardModule[] = [
+    {
+      key: 'Timeline',
+      renderModule: () => (
+        <Card>
+          <SectionHeader title="Current Phase Timeline" subtitle="Intent -> Blueprint -> Execution -> Approval -> Delivery" />
+          <Timeline items={currentPhaseTimeline} />
+        </Card>
+      ),
+    },
+  ];
+
+  const workspaceModules: Record<WorkspaceTab, DashboardModule[]> = {
+    'build-output': [
+      {
+        key: 'LiveBuild',
+        renderModule: () => (
+          <div className="grid grid-cols-1 xl:grid-cols-[320px_1fr] gap-3">
+            <Card className="min-h-0">
+              <SectionHeader title="Build Queue" subtitle={`${goals.length} total goals`} />
+              <div className="space-y-2 overflow-y-auto max-h-[420px] pr-1">
                 {isHydrating ? (
-                  <div className="h-36 flex items-center justify-center text-[var(--muted-foreground)]">
-                    <p className="mono-face text-xs">Loading founder workspace...</p>
-                  </div>
+                  <p className="mono-face text-xs text-[var(--muted-foreground)]">Loading founder workspace...</p>
                 ) : goals.length === 0 ? (
-                  <div className="h-36 flex items-center justify-center text-center">
-                    <div>
-                      <p className="display-face text-lg">Nothing shipping yet</p>
-                      <p className="text-xs text-[var(--muted-foreground)]">
-                        Chat your first goal, preview the blueprint, then begin development.
-                      </p>
-                    </div>
-                  </div>
+                  <EmptyState
+                    title="No activity yet"
+                    description="Create or select a goal to preview a build blueprint."
+                    actionLabel="Create Goal"
+                    onAction={openGoalComposer}
+                  />
                 ) : (
                   goals.map((goal) => (
                     <div
@@ -1387,256 +1478,108 @@ export default function CommandCenter() {
                   ))
                 )}
               </div>
-            </div>
-          </section>
+            </Card>
 
-          <section className="min-h-0 overflow-hidden flex flex-col gap-3">
-            <div className="panel p-3">
-              <div className="flex items-center justify-between mb-2">
-                <h2 className="display-face text-lg">Live Build</h2>
-                <span className="mono-face text-[10px] text-[var(--muted-foreground)]">
-                  {selectedGoal ? checkpointLabel(selectedGoal.checkpointState) : 'No selection'}
-                </span>
-              </div>
-              {selectedGoal ? (
-                <>
-                  <p className="text-xs text-[var(--foreground-soft)] mb-2">
-                    {selectedGoal.title} · phase: {selectedGoal.activePhase || 'define'}
-                  </p>
-                  {selectedGoal.previewUrl ? (
+            <div className="space-y-3 min-h-0">
+              <Card>
+                <SectionHeader
+                  title="Live Build"
+                  subtitle={selectedGoal ? `${selectedGoal.title} · ${checkpointLabel(selectedGoal.checkpointState)}` : 'No activity yet'}
+                />
+                {selectedGoal ? (
+                  selectedGoal.previewUrl ? (
                     <iframe
                       title={`Preview ${selectedGoal.id}`}
                       src={selectedGoal.previewUrl}
-                      className="w-full h-[260px] rounded-md border border-[var(--border)] bg-white"
+                      className="w-full h-[280px] rounded-md border border-[var(--border)] bg-white"
                     />
                   ) : (
-                    <div className="h-[260px] rounded-md border border-[var(--border)] flex items-center justify-center text-xs text-[var(--muted-foreground)]">
-                      Preview will appear here when the build stage emits a demo URL.
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className="h-[260px] rounded-md border border-[var(--border)] flex items-center justify-center text-xs text-[var(--muted-foreground)]">
-                  Select a goal to view live build output.
-                </div>
-              )}
-            </div>
+                    <EmptyState
+                      title="No activity yet"
+                      description="Create or select a goal to preview a build blueprint."
+                      actionLabel="Create Goal"
+                      onAction={openGoalComposer}
+                    />
+                  )
+                ) : (
+                  <EmptyState
+                    title="No activity yet"
+                    description="Create or select a goal to preview a build blueprint."
+                    actionLabel="Create Goal"
+                    onAction={openGoalComposer}
+                  />
+                )}
+              </Card>
 
-            <div className="min-h-0 flex-1 overflow-hidden">
-              <ActivityFeed />
-            </div>
-          </section>
-
-          <section className="panel p-3 flex flex-col min-h-0 overflow-hidden">
-            <div className="flex items-center justify-between mb-2">
-              <h2 className="display-face text-lg">Decide</h2>
-              <span className="mono-face text-[10px] text-[var(--muted-foreground)]">Founder approvals</span>
-            </div>
-
-            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
-              <div className="flex items-center justify-between mb-2">
-                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">
-                  Growth Analytics
-                </p>
-                <span className="mono-face text-[10px] text-[var(--muted-foreground)]">
-                  {analyticsLoading ? 'Refreshing' : 'Live'}
-                </span>
+              <div className="min-h-[320px]">
+                <ActivityFeed />
               </div>
-              {analyticsFunnel ? (
-                <>
-                  <div className="grid grid-cols-3 gap-1.5 mb-2">
-                    <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
-                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Funnel starts</p>
-                      <p className="display-face text-base leading-none">{analyticsFunnel.steps[0]?.count || 0}</p>
-                    </div>
-                    <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
-                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">7d retention</p>
-                      <p className="display-face text-base leading-none">
-                        {Math.round((analyticsRetention?.retentionRatio || 0) * 100)}%
-                      </p>
-                    </div>
-                    <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
-                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Error events</p>
-                      <p className="display-face text-base leading-none">{analyticsErrors?.total || 0}</p>
-                    </div>
-                  </div>
-                  <div className="max-h-[120px] overflow-y-auto space-y-1 pr-1">
-                    {analyticsFunnel.steps.map((step) => (
-                      <div
-                        key={step.name}
-                        className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1 flex items-center justify-between"
-                      >
-                        <span className="text-[10px] text-[var(--foreground-soft)]">{step.name.replaceAll('_', ' ')}</span>
-                        <span className="mono-face text-[10px] text-[var(--foreground)]">{step.count}</span>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <p className="text-[10px] text-[var(--muted-foreground)]">Analytics data will populate after events are ingested.</p>
-              )}
+            </div>
+          </div>
+        ),
+      },
+    ],
+    approvals: [
+      {
+        key: 'ArtifactPreview',
+        renderModule: () => (
+          <div className="space-y-3">
+            <Card>
+              <SectionHeader title="Approvals" subtitle="Founder checkpoint queue" />
+              <div className="space-y-2">
+                {pendingTasks.length === 0 ? (
+                  <EmptyState
+                    title="No activity yet"
+                    description="Create or select a goal to preview a build blueprint."
+                    actionLabel="Create Goal"
+                    onAction={openGoalComposer}
+                  />
+                ) : (
+                  pendingTasks.map((task) => <HumanTaskCard key={task.id} task={task} />)
+                )}
+              </div>
+            </Card>
+
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+              <Card>
+                <SectionHeader title="Build Comments" subtitle="Queue notes for the next checkpoint" />
+                <textarea
+                  value={commentDraft}
+                  onChange={(e) => setCommentDraft(e.target.value)}
+                  placeholder="Add a note while build runs; it queues for next checkpoint."
+                  className="w-full bg-transparent text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] resize-none outline-none text-xs min-h-[84px]"
+                />
+                <PrimaryButton onClick={submitComment} disabled={!selectedGoal || !commentDraft.trim()} className="mt-2">
+                  Queue Comment
+                </PrimaryButton>
+              </Card>
+
+              <Card>
+                <SectionHeader title="Checkpoint Delta" subtitle="Attach PRD updates for approval" />
+                <textarea
+                  value={replanDraft}
+                  onChange={(e) => setReplanDraft(e.target.value)}
+                  placeholder="Describe required PRD changes. Applied at checkpoint only."
+                  className="w-full bg-transparent text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] resize-none outline-none text-xs min-h-[84px]"
+                />
+                <PrimaryButton onClick={submitReplan} disabled={!selectedGoal || !replanDraft.trim()} className="mt-2">
+                  Queue Replan
+                </PrimaryButton>
+              </Card>
             </div>
 
-            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
-              <div className="flex items-center justify-between mb-2">
-                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">
-                  Agent Force Productivity
-                </p>
-                <span className="mono-face text-[10px] text-[var(--muted-foreground)]">
-                  {selectedGoalAgentRows.length} agents
-                </span>
-              </div>
-
-              {!selectedGoal ? (
-                <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to load squad productivity.</p>
-              ) : productivityLoading && selectedGoalAgentRows.length === 0 ? (
-                <p className="text-[10px] text-[var(--muted-foreground)]">Loading agent productivity...</p>
-              ) : selectedGoalAgentRows.length === 0 ? (
-                <p className="text-[10px] text-[var(--muted-foreground)]">
-                  No agent squad metrics yet. Enable agent squad in goal requirements.
-                </p>
-              ) : (
-                <>
-                  <div className="grid grid-cols-3 gap-1.5 mb-2">
-                    <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
-                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Avg score</p>
-                      <p className="display-face text-base leading-none">{averageAgentProductivity}%</p>
-                    </div>
-                    <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
-                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Healthy</p>
-                      <p className="display-face text-base leading-none">{productiveAgentCount}</p>
-                    </div>
-                    <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
-                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Cycles</p>
-                      <p className="display-face text-base leading-none">{selectedGoalIterations.length}</p>
-                    </div>
-                  </div>
-
-                  <div className="max-h-[180px] overflow-y-auto space-y-1 pr-1">
-                    {selectedGoalAgentRows.map((agent) => {
-                      const statusTone = PRODUCTIVITY_HEALTHY_STATUSES.has(String(agent.status || '').toLowerCase())
-                        ? 'text-[var(--ok)]'
-                        : 'text-[var(--warning)]';
-                      return (
-                        <div key={agent.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-[10px] text-[var(--foreground)]">{toRoleLabel(agent.role)}</p>
-                            <span className={`mono-face text-[9px] uppercase ${statusTone}`}>{agent.status}</span>
-                          </div>
-                          <p className="mono-face text-[9px] text-[var(--muted-foreground)] truncate">{agent.sandboxNamespace}</p>
-                          <p className="text-[10px] text-[var(--foreground-soft)] line-clamp-2">{agent.assignedGoal}</p>
-                          <div className="mt-1">
-                            <div className="h-1 rounded-full bg-[var(--surface)] overflow-hidden">
-                              <div
-                                className="h-full bg-[linear-gradient(90deg,#91c9ac_0%,#d9d1be_100%)]"
-                                style={{ width: `${agent.productivityScore}%` }}
-                              />
-                            </div>
-                            <div className="flex items-center justify-between mono-face text-[9px] text-[var(--muted-foreground)] mt-0.5">
-                              <span>{agent.completedActions} actions</span>
-                              <span>{agent.productivityScore}%</span>
-                            </div>
-                          </div>
-                          {agent.latestOutput ? (
-                            <p className="text-[10px] text-[var(--muted-foreground)] mt-1 line-clamp-2">{agent.latestOutput}</p>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
-              <div className="flex items-center justify-between mb-1">
-                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">
-                  Objective Progress
-                </p>
-                <span className="mono-face text-[10px] text-[var(--muted-foreground)]">
-                  {selectedGoalIterations.length} cycles
-                </span>
-              </div>
-
-              {!selectedGoal ? (
-                <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to inspect objective cycles.</p>
-              ) : productivityLoading && selectedGoalIterations.length === 0 ? (
-                <p className="text-[10px] text-[var(--muted-foreground)]">Loading objective progress...</p>
-              ) : selectedGoalIterations.length === 0 ? (
-                <p className="text-[10px] text-[var(--muted-foreground)]">
-                  Objective iterations will appear after autonomous cycles run.
-                </p>
-              ) : (
-                <>
-                  <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5 mb-1.5">
-                    <div className="flex items-center justify-between">
-                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">
-                        Latest cycle #{latestObjectiveIteration?.cycleNumber ?? 'n/a'}
-                      </p>
-                      <span
-                        className={`mono-face text-[9px] uppercase ${
-                          latestObjectiveIteration?.reached ? 'text-[var(--ok)]' : 'text-[var(--warning)]'
-                        }`}
-                      >
-                        {latestObjectiveIteration?.reached ? 'Reached' : 'In progress'}
-                      </span>
-                    </div>
-                    <p className="text-[10px] text-[var(--foreground)]">
-                      {formatMetricValue(latestObjectiveIteration?.currentValue)} /{' '}
-                      {formatMetricValue(latestObjectiveIteration?.targetValue)}
-                    </p>
-                    <div className="h-1 rounded-full bg-[var(--surface)] overflow-hidden mt-1">
-                      <div
-                        className="h-full bg-[linear-gradient(90deg,#d9d1be_0%,#91c9ac_100%)]"
-                        style={{ width: `${latestObjectivePercent}%` }}
-                      />
-                    </div>
-                    {latestObjectiveIteration?.summary ? (
-                      <p className="text-[10px] text-[var(--muted-foreground)] mt-1 line-clamp-2">
-                        {latestObjectiveIteration.summary}
-                      </p>
-                    ) : null}
-                  </div>
-
-                  <div className="max-h-[120px] overflow-y-auto space-y-1 pr-1">
-                    {selectedGoalIterations.slice(0, 8).map((iteration) => {
-                      const progress = objectiveProgressPercent(iteration.currentValue, iteration.targetValue);
-                      return (
-                        <div key={iteration.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
-                          <div className="flex items-center justify-between">
-                            <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Cycle {iteration.cycleNumber}</p>
-                            <p className="mono-face text-[9px] text-[var(--muted-foreground)]">{progress}%</p>
-                          </div>
-                          <p className="text-[10px] text-[var(--foreground-soft)]">
-                            {formatMetricValue(iteration.currentValue)} / {formatMetricValue(iteration.targetValue)}
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
-              <div className="flex items-center justify-between mb-2">
-                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">
-                  Collaboration Controls
-                </p>
-                <span className="mono-face text-[10px] text-[var(--muted-foreground)]">
-                  {selectedGoalCollaborators.length} collaborators
-                </span>
-              </div>
+            <Card>
+              <SectionHeader title="Collaboration Controls" subtitle={`${selectedGoalCollaborators.length} collaborators`} />
               {!selectedGoal ? (
                 <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to manage collaborators.</p>
               ) : (
                 <>
-                  <div className="flex items-center gap-1.5 mb-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
                     <input
                       value={collaboratorDraft}
                       onChange={(event) => setCollaboratorDraft(event.target.value)}
                       placeholder="invitee user id or email"
-                      className="flex-1 bg-[var(--background-alt)] border border-[var(--border)] rounded-md px-2 py-1 text-[10px]"
+                      className="flex-1 min-w-[220px] bg-[var(--background-alt)] border border-[var(--border)] rounded-md px-2 py-1 text-[10px]"
                     />
                     <select
                       value={collaboratorRoleDraft}
@@ -1646,20 +1589,12 @@ export default function CommandCenter() {
                       <option value="viewer">viewer</option>
                       <option value="editor">editor</option>
                     </select>
-                    <button
-                      onClick={handleAddCollaborator}
-                      disabled={!collaboratorDraft.trim()}
-                      className="text-[10px] px-2 py-1 rounded-md border border-[var(--border)] disabled:opacity-40"
-                    >
+                    <SecondaryButton onClick={handleAddCollaborator} disabled={!collaboratorDraft.trim()}>
                       Add
-                    </button>
-                    <button
-                      onClick={handleCreateInvite}
-                      disabled={!collaboratorDraft.trim()}
-                      className="text-[10px] px-2 py-1 rounded-md border border-[var(--accent)] disabled:opacity-40"
-                    >
+                    </SecondaryButton>
+                    <PrimaryButton onClick={handleCreateInvite} disabled={!collaboratorDraft.trim()}>
                       Invite
-                    </button>
+                    </PrimaryButton>
                   </div>
                   <input
                     value={inviteNoteDraft}
@@ -1667,328 +1602,89 @@ export default function CommandCenter() {
                     placeholder="invite note (optional)"
                     className="w-full mb-1.5 bg-[var(--background-alt)] border border-[var(--border)] rounded-md px-2 py-1 text-[10px]"
                   />
-                  <div className="max-h-[86px] overflow-y-auto space-y-1 pr-1 mb-1.5">
-                    {selectedGoalInvites.length === 0 ? (
-                      <p className="text-[10px] text-[var(--muted-foreground)]">No pending/recent invites.</p>
-                    ) : (
-                      selectedGoalInvites.map((invite) => (
-                        <div key={invite.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-[10px] text-[var(--foreground-soft)] truncate">{invite.inviteeUserId}</span>
-                            <span className="mono-face text-[9px] uppercase text-[var(--muted-foreground)]">{invite.status}</span>
-                          </div>
-                          <div className="flex items-center justify-between gap-1 mt-0.5">
-                            <span className="mono-face text-[9px] uppercase text-[var(--muted-foreground)]">{invite.role}</span>
-                            <div className="flex items-center gap-1">
-                              {invite.status === 'pending' && invite.inviteeUserId === USER_ID ? (
-                                <button onClick={() => handleAcceptInvite(invite.id)} className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)]">
-                                  Accept
-                                </button>
-                              ) : null}
-                              {invite.status === 'pending' ? (
-                                <button onClick={() => handleRevokeInvite(invite.id)} className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)]">
-                                  Revoke
-                                </button>
-                              ) : null}
+                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
+                    <div className="max-h-[140px] overflow-y-auto space-y-1 pr-1">
+                      {selectedGoalInvites.length === 0 ? (
+                        <p className="text-[10px] text-[var(--muted-foreground)]">No pending/recent invites.</p>
+                      ) : (
+                        selectedGoalInvites.map((invite) => (
+                          <div key={invite.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[10px] text-[var(--foreground-soft)] truncate">{invite.inviteeUserId}</span>
+                              <span className="mono-face text-[9px] uppercase text-[var(--muted-foreground)]">{invite.status}</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-1 mt-0.5">
+                              <span className="mono-face text-[9px] uppercase text-[var(--muted-foreground)]">{invite.role}</span>
+                              <div className="flex items-center gap-1">
+                                {invite.status === 'pending' && invite.inviteeUserId === USER_ID ? (
+                                  <SecondaryButton onClick={() => handleAcceptInvite(invite.id)} className="text-[9px] px-1.5 py-0.5">
+                                    Accept
+                                  </SecondaryButton>
+                                ) : null}
+                                {invite.status === 'pending' ? (
+                                  <SecondaryButton onClick={() => handleRevokeInvite(invite.id)} className="text-[9px] px-1.5 py-0.5">
+                                    Revoke
+                                  </SecondaryButton>
+                                ) : null}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                  <div className="max-h-[90px] overflow-y-auto space-y-1 pr-1">
-                    {selectedGoalCollaborators.length === 0 ? (
-                      <p className="text-[10px] text-[var(--muted-foreground)]">No collaborators assigned yet.</p>
-                    ) : (
-                      selectedGoalCollaborators.map((collaborator) => (
-                        <div
-                          key={collaborator.id}
-                          className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1"
-                        >
-                          <span className="text-[10px] text-[var(--foreground-soft)] truncate mr-2">{collaborator.userId}</span>
-                          <div className="flex items-center gap-1">
-                            <span className="mono-face text-[9px] uppercase text-[var(--muted-foreground)]">{collaborator.role}</span>
-                            <button
-                              onClick={() => handleRemoveCollaborator(collaborator.userId)}
-                              className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)]"
-                            >
-                              Remove
-                            </button>
+                        ))
+                      )}
+                    </div>
+
+                    <div className="max-h-[140px] overflow-y-auto space-y-1 pr-1">
+                      {selectedGoalCollaborators.length === 0 ? (
+                        <p className="text-[10px] text-[var(--muted-foreground)]">No collaborators assigned yet.</p>
+                      ) : (
+                        selectedGoalCollaborators.map((collaborator) => (
+                          <div
+                            key={collaborator.id}
+                            className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1"
+                          >
+                            <span className="text-[10px] text-[var(--foreground-soft)] truncate mr-2">{collaborator.userId}</span>
+                            <div className="flex items-center gap-1">
+                              <span className="mono-face text-[9px] uppercase text-[var(--muted-foreground)]">{collaborator.role}</span>
+                              <SecondaryButton onClick={() => handleRemoveCollaborator(collaborator.userId)} className="text-[9px] px-1.5 py-0.5">
+                                Remove
+                              </SecondaryButton>
+                            </div>
                           </div>
-                        </div>
-                      ))
-                    )}
+                        ))
+                      )}
+                    </div>
                   </div>
                 </>
               )}
-            </div>
+            </Card>
 
-            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
-              <div className="flex items-center justify-between mb-1">
-                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">
-                  Coordinator + DAG
-                </p>
-                <span className="mono-face text-[9px] text-[var(--muted-foreground)]">
-                  {runtimeLoading ? 'runtime refresh' : 'live'}
-                </span>
+            <Card>
+              <SectionHeader title="Queued Comments" subtitle="Latest founder notes waiting for checkpoints" />
+              <div className="max-h-[180px] overflow-y-auto space-y-1 pr-1">
+                {(selectedGoal ? commentsByGoal[selectedGoal.id] || [] : []).slice(-8).map((comment) => (
+                  <div key={comment.id} className="text-[10px] border border-[var(--border)] rounded-md p-1.5">
+                    <p className="mono-face uppercase text-[var(--muted-foreground)]">{comment.intent}</p>
+                    <p className="text-[var(--foreground-soft)]">{comment.message}</p>
+                  </div>
+                ))}
+                {(selectedGoal ? commentsByGoal[selectedGoal.id] || [] : []).length === 0 ? (
+                  <p className="text-[10px] text-[var(--muted-foreground)]">No queued comments yet.</p>
+                ) : null}
               </div>
-              {!selectedGoal ? (
-                <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to inspect coordinator state.</p>
-              ) : governanceLoading ? (
-                <p className="text-[10px] text-[var(--muted-foreground)]">Loading coordinator and DAG data...</p>
-              ) : (
-                <>
-                  <p className="text-[10px] text-[var(--foreground-soft)]">
-                    Status: {selectedGoalCoordinator?.status || 'unknown'} · Graph nodes: {selectedGoalGraph?.nodes.length || 0} · Capability nodes:{' '}
-                    {selectedGoalCapability?.nodes.length || 0}
-                  </p>
-                  <p className="text-[10px] text-[var(--foreground)] line-clamp-2 mt-1">
-                    {selectedGoalGraph?.graph?.strategySummary || 'No decomposition graph available yet.'}
-                  </p>
-                  <p className="text-[10px] text-[var(--muted-foreground)] mt-1">
-                    Capability graph v{selectedGoalCapability?.graph?.version || 0} · Quality gates:{' '}
-                    {selectedGoalQuality?.status || 'pending'} ({selectedGoalQuality?.passed || 0}/{selectedGoalQuality?.count || 0})
-                  </p>
-                  <div className="flex items-center gap-1 mt-1.5">
-                    <button
-                      onClick={handleSeedMemory}
-                      disabled={!selectedGoal || selectedGoalAgentRows.length === 0}
-                      className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)] disabled:opacity-40"
-                    >
-                      Seed Memory
-                    </button>
-                    <button
-                      onClick={handleSendCoordinatorMessage}
-                      disabled={!selectedGoal || selectedGoalAgentRows.length === 0}
-                      className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)] disabled:opacity-40"
-                    >
-                      Ping Coordinator
-                    </button>
-                    <button
-                      onClick={handleGenerateGraph}
-                      disabled={!selectedGoal}
-                      className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)] disabled:opacity-40"
-                    >
-                      Generate DAG
-                    </button>
-                    <button
-                      onClick={handleCompileCapability}
-                      disabled={!selectedGoal}
-                      className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--accent)] disabled:opacity-40"
-                    >
-                      Compile Capability
-                    </button>
-                    <button
-                      onClick={handleRetryCapability}
-                      disabled={!selectedGoal || (selectedGoalCapability?.nodes.length || 0) === 0}
-                      className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)] disabled:opacity-40"
-                    >
-                      Retry Node
-                    </button>
-                    <button
-                      onClick={handleEnforceRuntimePolicy}
-                      disabled={!selectedGoal || selectedGoalAgentRows.length === 0}
-                      className="text-[9px] px-1.5 py-0.5 rounded border border-[var(--border)] disabled:opacity-40"
-                    >
-                      Enforce Runtime
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1 mt-1.5">
-                    <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
-                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Runtime instances</p>
-                      <p className="text-[10px] text-[var(--foreground-soft)]">
-                        {Object.keys(selectedGoalRuntime).length} total ·{' '}
-                        {Object.values(selectedGoalRuntime).filter((runtime) => String(runtime.status).toLowerCase() === 'ready').length} ready
-                      </p>
-                    </div>
-                    <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
-                      <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Capability quality</p>
-                      <p className="text-[10px] text-[var(--foreground-soft)]">
-                        {(selectedGoalCapability?.nodes || []).filter((node) => String(node.status || '').toLowerCase() === 'completed').length} completed ·{' '}
-                        {(selectedGoalCapability?.nodes || []).filter((node) => String(node.status || '').toLowerCase() === 'failed').length} failed
-                      </p>
-                    </div>
-                  </div>
-                  <div className="max-h-[90px] overflow-y-auto space-y-1 pr-1 mt-1.5">
-                    {(selectedGoalCapability?.nodes || []).slice(0, 4).map((node) => (
-                      <div key={node.id || node.nodeKey} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
-                        <div className="flex items-center justify-between">
-                          <p className="mono-face text-[9px] uppercase text-[var(--muted-foreground)]">{node.nodeKey}</p>
-                          <p className="mono-face text-[9px] text-[var(--muted-foreground)]">{node.status || 'pending'}</p>
-                        </div>
-                        <p className="text-[10px] text-[var(--foreground-soft)] line-clamp-2">{node.description}</p>
-                        <p className="mono-face text-[9px] text-[var(--muted-foreground)]">retries {node.retryCount || 0}</p>
-                      </div>
-                    ))}
-                    {(selectedGoalCoordinator?.events || []).slice(0, 5).map((event) => (
-                      <div key={event.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
-                        <div className="flex items-center justify-between">
-                          <p className="mono-face text-[9px] uppercase text-[var(--muted-foreground)]">{event.type}</p>
-                          <p className="mono-face text-[9px] text-[var(--muted-foreground)]">{event.severity}</p>
-                        </div>
-                        <p className="text-[10px] text-[var(--foreground-soft)]">{event.summary}</p>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
-              <div className="flex items-center justify-between mb-1">
-                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">
-                  Cost Center
-                </p>
-                <span className="mono-face text-[10px] text-[var(--muted-foreground)]">
-                  {selectedGoalCosts?.events.length || 0} events
-                </span>
-              </div>
-              {!selectedGoal ? (
-                <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to inspect cost telemetry.</p>
-              ) : (
-                <>
-                  <p className="text-[10px] text-[var(--foreground-soft)]">
-                    {selectedGoalCosts?.summary.totalTokens || 0} tokens ·{' '}
-                    {formatUsd(selectedGoalCosts?.summary.totalCostUsd || 0)}
-                  </p>
-                  <div className="max-h-[90px] overflow-y-auto space-y-1 pr-1 mt-1">
-                    {(selectedGoalCosts?.events || []).slice(0, 5).map((event) => (
-                      <div key={event.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
-                        <div className="flex items-center justify-between">
-                          <p className="mono-face text-[9px] text-[var(--muted-foreground)]">
-                            Step {event.stepNumber || 0} · {event.agentRole || 'unknown'}
-                          </p>
-                          <p className="mono-face text-[9px] text-[var(--muted-foreground)]">{formatUsd((event.costCents || 0) / 100)}</p>
-                        </div>
-                        <p className="text-[10px] text-[var(--foreground-soft)]">{event.action || 'action'}</p>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
-              <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-1">Build comments</p>
-              <textarea
-                value={commentDraft}
-                onChange={(e) => setCommentDraft(e.target.value)}
-                placeholder="Add a note while build runs; it queues for next checkpoint."
-                className="w-full bg-transparent text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] resize-none outline-none text-xs min-h-[64px]"
-              />
-              <button
-                onClick={submitComment}
-                disabled={!selectedGoal || !commentDraft.trim()}
-                className="mt-2 text-[10px] px-2.5 py-1 rounded-full border border-[var(--border)] text-[var(--foreground)] disabled:opacity-40"
-              >
-                Queue Comment
-              </button>
-            </div>
-
-            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
-              <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-1">Checkpoint PRD delta</p>
-              <textarea
-                value={replanDraft}
-                onChange={(e) => setReplanDraft(e.target.value)}
-                placeholder="Describe required PRD changes. Applied at checkpoint only."
-                className="w-full bg-transparent text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] resize-none outline-none text-xs min-h-[64px]"
-              />
-              <button
-                onClick={submitReplan}
-                disabled={!selectedGoal || !replanDraft.trim()}
-                className="mt-2 text-[10px] px-2.5 py-1 rounded-full border border-[var(--accent)] text-[var(--foreground)] disabled:opacity-40"
-              >
-                Queue Replan
-              </button>
-            </div>
-
-            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
-              <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-2">API key setup (account-level)</p>
-              <div className="space-y-1.5 max-h-[180px] overflow-y-auto pr-1">
-                {PROVIDERS.map((provider) => {
-                  const configured = Boolean(secretStatus[provider]);
-                  return (
-                    <div key={provider} className="flex items-center gap-1.5">
-                      <input
-                        type="password"
-                        value={secretsByProvider[provider] || ''}
-                        onChange={(e) =>
-                          setSecretsByProvider((prev) => ({
-                            ...prev,
-                            [provider]: e.target.value,
-                          }))
-                        }
-                        placeholder={`${provider} key ${configured ? '(configured)' : '(missing)'}`}
-                        className="flex-1 bg-[var(--background-alt)] border border-[var(--border)] rounded-md px-2 py-1 text-[10px]"
-                      />
-                      <button
-                        onClick={() => saveSecret(provider)}
-                        className="text-[10px] px-2 py-1 rounded-md border border-[var(--border)]"
-                      >
-                        Save
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
-              <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-1">Memory + message bus</p>
-              {!selectedGoal ? (
-                <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to inspect agent memory and messages.</p>
-              ) : (
-                <>
-                  <p className="text-[10px] text-[var(--foreground-soft)]">
-                    {selectedGoalMemory.length} memory entries · {selectedGoalMessages.length} messages
-                  </p>
-                  <div className="max-h-[90px] overflow-y-auto space-y-1 pr-1 mt-1">
-                    {selectedGoalMemory.slice(0, 3).map((entry) => (
-                      <div key={entry.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
-                        <p className="mono-face text-[9px] text-[var(--muted-foreground)]">
-                          {toRoleLabel(entry.agentId)} · {entry.key}
-                        </p>
-                        <p className="text-[10px] text-[var(--foreground-soft)] line-clamp-2">{JSON.stringify(entry.value)}</p>
-                      </div>
-                    ))}
-                    {selectedGoalMessages.slice(0, 2).map((message) => (
-                      <div key={message.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
-                        <p className="mono-face text-[9px] text-[var(--muted-foreground)]">
-                          {message.fromAgentId} → {message.toAgentId}
-                        </p>
-                        <p className="text-[10px] text-[var(--foreground-soft)] line-clamp-2">{JSON.stringify(message.payload)}</p>
-                      </div>
-                    ))}
-                    {selectedGoalMemory.length === 0 && selectedGoalMessages.length === 0 ? (
-                      <p className="text-[10px] text-[var(--muted-foreground)]">No memory/messages recorded yet.</p>
-                    ) : null}
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
-              <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-1">Secrets audit log</p>
-              <div className="max-h-[90px] overflow-y-auto space-y-1 pr-1">
-                {secretAuditEvents.length === 0 ? (
-                  <p className="text-[10px] text-[var(--muted-foreground)]">No secret audit events yet.</p>
-                ) : (
-                  secretAuditEvents.slice(0, 6).map((event) => (
-                    <div key={event.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
-                      <div className="flex items-center justify-between">
-                        <p className="mono-face text-[9px] uppercase text-[var(--muted-foreground)]">{event.provider}</p>
-                        <p className="mono-face text-[9px] text-[var(--muted-foreground)]">{event.action}</p>
-                      </div>
-                      <p className="text-[10px] text-[var(--foreground-soft)]">{new Date(event.createdAt).toLocaleString()}</p>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-
-            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
-              <div className="flex items-center justify-between mb-1">
-                <p className="mono-face text-[10px] text-[var(--muted-foreground)]">Deliverables history</p>
+            </Card>
+          </div>
+        ),
+      },
+    ],
+    deliverables: [
+      {
+        key: 'Deliverables',
+        renderModule: () => (
+          <Card>
+            <SectionHeader
+              title="Deliverables"
+              subtitle={selectedGoal ? `${selectedGoal.title} · ${selectedGoalDeliverables.length} items` : 'Select a goal to inspect history'}
+              actions={
                 <div className="flex gap-1">
                   {(['all', 'preview', 'artifact'] as const).map((filter) => (
                     <button
@@ -2002,98 +1698,572 @@ export default function CommandCenter() {
                     </button>
                   ))}
                 </div>
-              </div>
-              <div className="max-h-[140px] overflow-y-auto space-y-1 pr-1">
-                {deliverablesLoading ? (
-                  <p className="text-[10px] text-[var(--muted-foreground)]">Loading deliverables...</p>
-                ) : selectedGoalDeliverables.length === 0 ? (
-                  <p className="text-[10px] text-[var(--muted-foreground)]">No deliverables yet.</p>
-                ) : (
-                  selectedGoalDeliverables.map((item, index) => (
-                    <a
-                      key={item.id}
-                      href={item.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      tabIndex={focusedDeliverableIndex === index ? 0 : -1}
-                      onFocus={() => setFocusedDeliverableIndex(index)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'ArrowDown') {
-                          event.preventDefault();
-                          setFocusedDeliverableIndex((prev) => Math.min(prev + 1, selectedGoalDeliverables.length - 1));
-                        }
-                        if (event.key === 'ArrowUp') {
-                          event.preventDefault();
-                          setFocusedDeliverableIndex((prev) => Math.max(prev - 1, 0));
-                        }
-                      }}
-                      className={`block text-[10px] border rounded-md p-1.5 hover:border-[var(--accent)] ${
-                        focusedDeliverableIndex === index ? 'border-[var(--accent)]' : 'border-[var(--border)]'
-                      }`}
-                    >
-                      <p className="mono-face uppercase text-[var(--muted-foreground)]">{item.type}</p>
-                      <p className="text-[var(--foreground)] truncate">{item.filename}</p>
-                    </a>
-                  ))
-                )}
-              </div>
-              {selectedGoal && deliverableCursorByGoal[selectedGoal.id] ? (
-                <button
-                  onClick={handleLoadMoreDeliverables}
-                  className="mt-1 text-[10px] px-2 py-1 rounded-md border border-[var(--border)]"
-                >
-                  Load More
-                </button>
-              ) : null}
-            </div>
-
-            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
-              <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-1">Sandbox lifecycle</p>
-              <p className="text-[10px] text-[var(--foreground-soft)]">
-                {sandboxState.namespace || 'No sandbox namespace'} · status: {sandboxState.status || 'unknown'} · orphans:{' '}
-                {sandboxState.orphanPreviewCount}
-              </p>
-              <div className="flex gap-1.5 mt-2">
-                <button onClick={handleReconcileSandbox} className="text-[10px] px-2 py-1 rounded border border-[var(--border)]">
-                  Reconcile
-                </button>
-                <button
-                  onClick={handleTeardownSandbox}
-                  disabled={!sandboxState.sandboxId}
-                  className="text-[10px] px-2 py-1 rounded border border-[var(--border)] disabled:opacity-40"
-                >
-                  Teardown
-                </button>
-              </div>
-            </div>
-
-            <div className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
-              <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-1">Queued comments</p>
-              <div className="max-h-[120px] overflow-y-auto space-y-1 pr-1">
-                {(selectedGoal ? commentsByGoal[selectedGoal.id] || [] : []).slice(-8).map((comment) => (
-                  <div key={comment.id} className="text-[10px] border border-[var(--border)] rounded-md p-1.5">
-                    <p className="mono-face uppercase text-[var(--muted-foreground)]">{comment.intent}</p>
-                    <p className="text-[var(--foreground-soft)]">{comment.message}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto space-y-2 min-h-0 pr-1">
-              {pendingTasks.length === 0 ? (
-                <div className="h-24 flex items-center justify-center text-center">
-                  <div>
-                    <p className="display-face text-lg">No blockers</p>
-                    <p className="text-xs text-[var(--muted-foreground)]">Agents are executing. You only step in when needed.</p>
-                  </div>
-                </div>
+              }
+            />
+            <div className="max-h-[420px] overflow-y-auto space-y-1 pr-1">
+              {deliverablesLoading ? (
+                <p className="text-[10px] text-[var(--muted-foreground)]">Loading deliverables...</p>
+              ) : selectedGoalDeliverables.length === 0 ? (
+                <EmptyState
+                  title="No activity yet"
+                  description="Create or select a goal to preview a build blueprint."
+                  actionLabel="Create Goal"
+                  onAction={openGoalComposer}
+                />
               ) : (
-                pendingTasks.map((task) => <HumanTaskCard key={task.id} task={task} />)
+                selectedGoalDeliverables.map((item, index) => (
+                  <a
+                    key={item.id}
+                    href={item.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    tabIndex={focusedDeliverableIndex === index ? 0 : -1}
+                    onFocus={() => setFocusedDeliverableIndex(index)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'ArrowDown') {
+                        event.preventDefault();
+                        setFocusedDeliverableIndex((prev) => Math.min(prev + 1, selectedGoalDeliverables.length - 1));
+                      }
+                      if (event.key === 'ArrowUp') {
+                        event.preventDefault();
+                        setFocusedDeliverableIndex((prev) => Math.max(prev - 1, 0));
+                      }
+                    }}
+                    className={`block text-[10px] border rounded-md p-1.5 hover:border-[var(--accent)] ${
+                      focusedDeliverableIndex === index ? 'border-[var(--accent)]' : 'border-[var(--border)]'
+                    }`}
+                  >
+                    <p className="mono-face uppercase text-[var(--muted-foreground)]">{item.type}</p>
+                    <p className="text-[var(--foreground)] truncate">{item.filename}</p>
+                  </a>
+                ))
               )}
             </div>
+            {selectedGoal && deliverableCursorByGoal[selectedGoal.id] ? (
+              <PrimaryButton onClick={handleLoadMoreDeliverables} className="mt-2">
+                Load More
+              </PrimaryButton>
+            ) : null}
+          </Card>
+        ),
+      },
+    ],
+    analytics: [
+      {
+        key: 'Analytics',
+        renderModule: () => (
+          <Card>
+            <SectionHeader
+              title="Operational Metrics"
+              subtitle={analyticsLoading ? 'Refreshing analytics' : 'Live analytics feed'}
+            />
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              <Metric label="Approvals" value={pendingTasks.length} empty={!metricsHaveActivity} />
+              <Metric label="Delivered" value={deliverablesReady} empty={!metricsHaveActivity} />
+              <Metric
+                label="Cost / Telemetry"
+                value={`${formatUsd(selectedGoalCosts?.summary.totalCostUsd || 0)} · ${selectedGoalCosts?.summary.totalTokens || 0} tokens`}
+                empty={!metricsHaveActivity}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 mt-3">
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)] mb-1">
+                  Agent Force Productivity
+                </p>
+                {!selectedGoal ? (
+                  <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to load squad productivity.</p>
+                ) : productivityLoading && selectedGoalAgentRows.length === 0 ? (
+                  <p className="text-[10px] text-[var(--muted-foreground)]">Loading agent productivity...</p>
+                ) : selectedGoalAgentRows.length === 0 ? (
+                  <p className="text-[10px] text-[var(--muted-foreground)]">
+                    No agent squad metrics yet. Enable agent squad in goal requirements.
+                  </p>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-3 gap-1.5 mb-2">
+                      <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
+                        <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Avg score</p>
+                        <p className="display-face text-base leading-none">{averageAgentProductivity}%</p>
+                      </div>
+                      <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
+                        <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Healthy</p>
+                        <p className="display-face text-base leading-none">{productiveAgentCount}</p>
+                      </div>
+                      <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
+                        <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Cycles</p>
+                        <p className="display-face text-base leading-none">{selectedGoalIterations.length}</p>
+                      </div>
+                    </div>
+
+                    <div className="max-h-[180px] overflow-y-auto space-y-1 pr-1">
+                      {selectedGoalAgentRows.map((agent) => {
+                        const statusTone = PRODUCTIVITY_HEALTHY_STATUSES.has(String(agent.status || '').toLowerCase())
+                          ? 'text-[var(--ok)]'
+                          : 'text-[var(--warning)]';
+                        return (
+                          <div key={agent.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-[10px] text-[var(--foreground)]">{toRoleLabel(agent.role)}</p>
+                              <span className={`mono-face text-[9px] uppercase ${statusTone}`}>{agent.status}</span>
+                            </div>
+                            <p className="mono-face text-[9px] text-[var(--muted-foreground)] truncate">{agent.sandboxNamespace}</p>
+                            <p className="text-[10px] text-[var(--foreground-soft)] line-clamp-2">{agent.assignedGoal}</p>
+                            <div className="mt-1">
+                              <div className="h-1 rounded-full bg-[var(--surface)] overflow-hidden">
+                                <div
+                                  className="h-full bg-[linear-gradient(90deg,#91c9ac_0%,#d9d1be_100%)]"
+                                  style={{ width: `${agent.productivityScore}%` }}
+                                />
+                              </div>
+                              <div className="flex items-center justify-between mono-face text-[9px] text-[var(--muted-foreground)] mt-0.5">
+                                <span>{agent.completedActions} actions</span>
+                                <span>{agent.productivityScore}%</span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+                <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)] mb-1">Objective Progress</p>
+                {!selectedGoal ? (
+                  <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to inspect objective cycles.</p>
+                ) : productivityLoading && selectedGoalIterations.length === 0 ? (
+                  <p className="text-[10px] text-[var(--muted-foreground)]">Loading objective progress...</p>
+                ) : selectedGoalIterations.length === 0 ? (
+                  <p className="text-[10px] text-[var(--muted-foreground)]">Objective iterations will appear after autonomous cycles run.</p>
+                ) : (
+                  <>
+                    <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5 mb-1.5">
+                      <div className="flex items-center justify-between">
+                        <p className="mono-face text-[9px] text-[var(--muted-foreground)]">
+                          Latest cycle #{latestObjectiveIteration?.cycleNumber ?? 'n/a'}
+                        </p>
+                        <span
+                          className={`mono-face text-[9px] uppercase ${
+                            latestObjectiveIteration?.reached ? 'text-[var(--ok)]' : 'text-[var(--warning)]'
+                          }`}
+                        >
+                          {latestObjectiveIteration?.reached ? 'Reached' : 'In progress'}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-[var(--foreground)]">
+                        {formatMetricValue(latestObjectiveIteration?.currentValue)} / {formatMetricValue(latestObjectiveIteration?.targetValue)}
+                      </p>
+                      <div className="h-1 rounded-full bg-[var(--surface)] overflow-hidden mt-1">
+                        <div
+                          className="h-full bg-[linear-gradient(90deg,#d9d1be_0%,#91c9ac_100%)]"
+                          style={{ width: `${latestObjectivePercent}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="max-h-[120px] overflow-y-auto space-y-1 pr-1">
+                      {selectedGoalIterations.slice(0, 8).map((iteration) => {
+                        const progress = objectiveProgressPercent(iteration.currentValue, iteration.targetValue);
+                        return (
+                          <div key={iteration.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                            <div className="flex items-center justify-between">
+                              <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Cycle {iteration.cycleNumber}</p>
+                              <p className="mono-face text-[9px] text-[var(--muted-foreground)]">{progress}%</p>
+                            </div>
+                            <p className="text-[10px] text-[var(--foreground-soft)]">
+                              {formatMetricValue(iteration.currentValue)} / {formatMetricValue(iteration.targetValue)}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          </Card>
+        ),
+      },
+      {
+        key: 'Funnel',
+        renderModule: () => (
+          <Card>
+            <SectionHeader title="Growth Funnel" subtitle={analyticsLoading ? 'Refreshing' : 'Live'} />
+            {analyticsFunnel ? (
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-3 gap-1.5 mb-1">
+                  <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
+                    <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Funnel starts</p>
+                    <p className="display-face text-base leading-none">{analyticsFunnel.steps[0]?.count || 0}</p>
+                  </div>
+                  <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
+                    <p className="mono-face text-[9px] text-[var(--muted-foreground)]">7d retention</p>
+                    <p className="display-face text-base leading-none">
+                      {Math.round((analyticsRetention?.retentionRatio || 0) * 100)}%
+                    </p>
+                  </div>
+                  <div className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1.5">
+                    <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Error events</p>
+                    <p className="display-face text-base leading-none">{analyticsErrors?.total || 0}</p>
+                  </div>
+                </div>
+                <div className="max-h-[280px] overflow-y-auto space-y-1 pr-1">
+                  {analyticsFunnel.steps.map((step) => (
+                    <div
+                      key={step.name}
+                      className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] px-2 py-1 flex items-center justify-between"
+                    >
+                      <span className="text-[10px] text-[var(--foreground-soft)]">{step.name.replaceAll('_', ' ')}</span>
+                      <span className="mono-face text-[10px] text-[var(--foreground)]">{step.count}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <EmptyState
+                title="No activity yet"
+                description="Create or select a goal to preview a build blueprint."
+                actionLabel="Create Goal"
+                onAction={openGoalComposer}
+              />
+            )}
+          </Card>
+        ),
+      },
+    ],
+    settings: [
+      {
+        key: 'RuntimePolicy',
+        renderModule: () => (
+          <Card>
+            <SectionHeader title="Runtime Policy" subtitle="Pre-execution runtime controls" />
+            <p className="text-[10px] text-[var(--foreground-soft)]">
+              {sandboxState.namespace || 'No sandbox namespace'} · status: {sandboxState.status || 'unknown'} · orphans:{' '}
+              {sandboxState.orphanPreviewCount}
+            </p>
+            <p className="text-[10px] text-[var(--muted-foreground)] mt-1">
+              {runtimeLoading ? 'Refreshing runtime health...' : `${Object.keys(selectedGoalRuntime).length} runtime instances loaded`}
+            </p>
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              <SecondaryButton onClick={handleReconcileSandbox}>Reconcile</SecondaryButton>
+              <SecondaryButton onClick={handleTeardownSandbox} disabled={!sandboxState.sandboxId}>
+                Teardown
+              </SecondaryButton>
+              <PrimaryButton onClick={handleEnforceRuntimePolicy} disabled={!selectedGoal || selectedGoalAgentRows.length === 0}>
+                Enforce Runtime
+              </PrimaryButton>
+            </div>
+          </Card>
+        ),
+      },
+      {
+        key: 'Coordinator',
+        renderModule: () => (
+          <Card>
+            <SectionHeader title="Settings" subtitle="Sensitive Configuration" />
+            <details
+              open={settingsOpen}
+              onToggle={(event) => setSettingsOpen((event.currentTarget as HTMLDetailsElement).open)}
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2"
+            >
+              <summary className="mono-face text-[10px] uppercase tracking-[0.08em] text-[var(--muted-foreground)] cursor-pointer">
+                Sensitive Configuration
+              </summary>
+              <div className="space-y-2 mt-2">
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+                  <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-2">API key setup (account-level)</p>
+                  <div className="space-y-1.5 max-h-[160px] overflow-y-auto pr-1">
+                    {PROVIDERS.map((provider) => {
+                      const configured = Boolean(secretStatus[provider]);
+                      return (
+                        <div key={provider} className="flex items-center gap-1.5">
+                          <input
+                            type="password"
+                            value={secretsByProvider[provider] || ''}
+                            onChange={(e) =>
+                              setSecretsByProvider((prev) => ({
+                                ...prev,
+                                [provider]: e.target.value,
+                              }))
+                            }
+                            placeholder={`${provider} key ${configured ? '(configured)' : '(missing)'}`}
+                            className="flex-1 bg-[var(--background-alt)] border border-[var(--border)] rounded-md px-2 py-1 text-[10px]"
+                          />
+                          <SecondaryButton onClick={() => saveSecret(provider)}>Save</SecondaryButton>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+                  <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">Coordinator + DAG</p>
+                  {!selectedGoal ? (
+                    <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to inspect coordinator state.</p>
+                  ) : governanceLoading ? (
+                    <p className="text-[10px] text-[var(--muted-foreground)]">Loading coordinator and DAG data...</p>
+                  ) : (
+                    <>
+                      <p className="text-[10px] text-[var(--foreground-soft)]">
+                        Status: {selectedGoalCoordinator?.status || 'unknown'} · Graph nodes: {selectedGoalGraph?.nodes.length || 0} · Capability nodes:{' '}
+                        {selectedGoalCapability?.nodes.length || 0}
+                      </p>
+                      <p className="text-[10px] text-[var(--foreground)] line-clamp-2 mt-1">
+                        {selectedGoalGraph?.graph?.strategySummary || 'No decomposition graph available yet.'}
+                      </p>
+                      <p className="text-[10px] text-[var(--muted-foreground)] mt-1">
+                        Capability graph v{selectedGoalCapability?.graph?.version || 0} · Quality gates:{' '}
+                        {selectedGoalQuality?.status || 'pending'} ({selectedGoalQuality?.passed || 0}/{selectedGoalQuality?.count || 0})
+                      </p>
+                      <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                        <SecondaryButton onClick={handleSeedMemory} disabled={!selectedGoal || selectedGoalAgentRows.length === 0}>
+                          Seed Memory
+                        </SecondaryButton>
+                        <SecondaryButton onClick={handleSendCoordinatorMessage} disabled={!selectedGoal || selectedGoalAgentRows.length === 0}>
+                          Ping Coordinator
+                        </SecondaryButton>
+                        <SecondaryButton onClick={handleGenerateGraph} disabled={!selectedGoal}>
+                          Generate DAG
+                        </SecondaryButton>
+                        <PrimaryButton onClick={handleCompileCapability} disabled={!selectedGoal}>
+                          Compile Capability
+                        </PrimaryButton>
+                        <SecondaryButton
+                          onClick={handleRetryCapability}
+                          disabled={!selectedGoal || (selectedGoalCapability?.nodes.length || 0) === 0}
+                        >
+                          Retry Node
+                        </SecondaryButton>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+                  <p className="mono-face text-[10px] uppercase tracking-[0.1em] text-[var(--muted-foreground)]">Cost Telemetry</p>
+                  {!selectedGoal ? (
+                    <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to inspect cost telemetry.</p>
+                  ) : (
+                    <>
+                      <p className="text-[10px] text-[var(--foreground-soft)]">
+                        {selectedGoalCosts?.summary.totalTokens || 0} tokens · {formatUsd(selectedGoalCosts?.summary.totalCostUsd || 0)}
+                      </p>
+                      <div className="max-h-[90px] overflow-y-auto space-y-1 pr-1 mt-1">
+                        {(selectedGoalCosts?.events || []).slice(0, 5).map((event) => (
+                          <div key={event.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                            <div className="flex items-center justify-between">
+                              <p className="mono-face text-[9px] text-[var(--muted-foreground)]">
+                                Step {event.stepNumber || 0} · {event.agentRole || 'unknown'}
+                              </p>
+                              <p className="mono-face text-[9px] text-[var(--muted-foreground)]">{formatUsd((event.costCents || 0) / 100)}</p>
+                            </div>
+                            <p className="text-[10px] text-[var(--foreground-soft)]">{event.action || 'action'}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+                  <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-1">Memory + message bus</p>
+                  {!selectedGoal ? (
+                    <p className="text-[10px] text-[var(--muted-foreground)]">Select a goal to inspect agent memory and messages.</p>
+                  ) : (
+                    <>
+                      <p className="text-[10px] text-[var(--foreground-soft)]">
+                        {selectedGoalMemory.length} memory entries · {selectedGoalMessages.length} messages
+                      </p>
+                      <div className="max-h-[90px] overflow-y-auto space-y-1 pr-1 mt-1">
+                        {selectedGoalMemory.slice(0, 3).map((entry) => (
+                          <div key={entry.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                            <p className="mono-face text-[9px] text-[var(--muted-foreground)]">
+                              {toRoleLabel(entry.agentId)} · {entry.key}
+                            </p>
+                            <p className="text-[10px] text-[var(--foreground-soft)] line-clamp-2">{JSON.stringify(entry.value)}</p>
+                          </div>
+                        ))}
+                        {selectedGoalMessages.slice(0, 2).map((message) => (
+                          <div key={message.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                            <p className="mono-face text-[9px] text-[var(--muted-foreground)]">
+                              {message.fromAgentId} → {message.toAgentId}
+                            </p>
+                            <p className="text-[10px] text-[var(--foreground-soft)] line-clamp-2">{JSON.stringify(message.payload)}</p>
+                          </div>
+                        ))}
+                        {selectedGoalMemory.length === 0 && selectedGoalMessages.length === 0 ? (
+                          <p className="text-[10px] text-[var(--muted-foreground)]">No memory/messages recorded yet.</p>
+                        ) : null}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+                  <p className="mono-face text-[10px] text-[var(--muted-foreground)] mb-1">Secrets audit log</p>
+                  <div className="max-h-[90px] overflow-y-auto space-y-1 pr-1">
+                    {secretAuditEvents.length === 0 ? (
+                      <p className="text-[10px] text-[var(--muted-foreground)]">No secret audit events yet.</p>
+                    ) : (
+                      secretAuditEvents.slice(0, 6).map((event) => (
+                        <div key={event.id} className="rounded-md border border-[var(--border)] bg-[var(--background-alt)] p-1.5">
+                          <div className="flex items-center justify-between">
+                            <p className="mono-face text-[9px] uppercase text-[var(--muted-foreground)]">{event.provider}</p>
+                            <p className="mono-face text-[9px] text-[var(--muted-foreground)]">{event.action}</p>
+                          </div>
+                          <p className="text-[10px] text-[var(--foreground-soft)]">{new Date(event.createdAt).toLocaleString()}</p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            </details>
+          </Card>
+        ),
+      },
+    ],
+  };
+
+  const activeWorkspaceModules = workspaceModules[workspaceTab];
+  const activeWorkspaceHasVisible = hasVisibleModules(activeWorkspaceModules);
+  const composerHasVisible = hasVisibleModules(composerModules);
+  const timelineHasVisible = hasVisibleModules(timelineModules);
+
+  return (
+    <PageShell>
+      {CLERK_AUTH_ENABLED ? <ClerkTokenBridge /> : null}
+      <div className="h-full panel-strong p-3 md:p-4 flex flex-col overflow-hidden">
+        <header className="pb-4 border-b border-[var(--border)]">
+          <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3">
+            <div>
+              <p className="mono-face text-[10px] tracking-[0.2em] text-[var(--muted-foreground)] uppercase">AgentBox</p>
+              <h1 className="display-face text-3xl md:text-4xl leading-none">Ship outcomes, not prompts.</h1>
+              <p className="text-xs md:text-sm text-[var(--foreground-soft)] mt-1">
+                System Status: {isConnected ? 'Connected' : 'Disconnected'} · Active goals: {activeGoals.length}
+              </p>
+              <p className="text-xs text-[var(--foreground-soft)] mt-1">Preview first, launch when ready</p>
+              <p className="text-xs text-[var(--ok)] mt-0.5">0 token burn before launch</p>
+              <div className="mt-2">
+                <Link
+                  href="/landing"
+                  className="inline-flex items-center rounded-full border border-[var(--border)] px-2.5 py-1 text-[10px] text-[var(--foreground-soft)] transition-colors hover:text-[var(--foreground)]"
+                >
+                  Open public landing flow
+                </Link>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full lg:w-[520px]">
+              <Metric label="Approvals" value={pendingTasks.length} empty={!metricsHaveActivity} />
+              <Metric label="Delivered" value={deliverablesReady} empty={!metricsHaveActivity} />
+              <Metric
+                label="Cost / Telemetry"
+                value={`${formatUsd(selectedGoalCosts?.summary.totalCostUsd || 0)} · ${selectedGoalCosts?.summary.totalTokens || 0} tokens`}
+                empty={!metricsHaveActivity}
+              />
+            </div>
+          </div>
+        </header>
+
+        {initialLoadError ? (
+          <div className="mt-3 rounded-md border border-[var(--warn)]/45 bg-[rgba(250,204,21,0.08)] p-2">
+            <p className="text-xs text-[var(--warn)]">{initialLoadError}</p>
+            {CLERK_AUTH_ENABLED ? (
+              <p className="text-[11px] text-[var(--foreground-soft)] mt-1">Use the top-right Sign in button, then refresh this page.</p>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="pt-3 grid grid-cols-1 xl:grid-cols-[minmax(0,1.05fr)_minmax(300px,0.95fr)] gap-3">
+          <section className="space-y-3">
+            {composerHasVisible ? (
+              <ModuleRenderer phase={founderPhase} modules={composerModules} />
+            ) : (
+              <Card>
+                <EmptyState
+                  title="No activity yet"
+                  description="Create or select a goal to preview a build blueprint."
+                  actionLabel="Create Goal"
+                  onAction={openGoalComposer}
+                />
+              </Card>
+            )}
+          </section>
+
+          <section className="space-y-3">
+            <Card>
+              <SectionHeader
+                title="Founder Loop Status"
+                subtitle={`Phase: ${founderPhase.replace('_', ' ').toLowerCase()}`}
+              />
+              <p className="mono-face text-[10px] uppercase tracking-[0.08em] text-[var(--muted-foreground)] mb-2">
+                {selectedGoal ? checkpointLabel(selectedGoal.checkpointState) : 'No activity yet'}
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { label: 'Preview', activeAt: 1 },
+                  { label: 'Execute', activeAt: 3 },
+                  { label: 'Decide', activeAt: 4 },
+                  { label: 'Deliver', activeAt: 5 },
+                ].map((step) => {
+                  const isActive = currentPhaseIndex === step.activeAt;
+                  const isDone = currentPhaseIndex > step.activeAt;
+                  return (
+                    <div
+                      key={step.label}
+                      className={`rounded-lg border px-3 py-2 ${
+                        isActive
+                          ? 'border-[var(--accent)] bg-[var(--surface-strong)]'
+                          : isDone
+                            ? 'border-[var(--ok)]/40 bg-[rgba(145,201,172,0.1)]'
+                            : 'border-[var(--border)] bg-[var(--surface)]'
+                      }`}
+                    >
+                      <p className="mono-face text-[10px] uppercase tracking-[0.08em] text-[var(--muted-foreground)]">{step.label}</p>
+                      <p className="text-xs text-[var(--foreground)] mt-1">
+                        {isDone ? 'Complete' : isActive ? 'Active' : 'Queued'}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
+
+            {timelineHasVisible ? (
+              <ModuleRenderer phase={founderPhase} modules={timelineModules} />
+            ) : (
+              <Card>
+                <SectionHeader title="Current Phase Timeline" subtitle="Intent -> Blueprint -> Execution -> Approval -> Delivery" />
+                <p className="text-xs text-[var(--muted-foreground)]">Timeline unlocks when blueprint review starts.</p>
+              </Card>
+            )}
           </section>
         </div>
+
+        <div className="pt-3 min-h-0 flex-1">
+          <Card className="h-full overflow-hidden">
+            <SectionHeader title="Workspace" subtitle="Build Output / Approvals / Deliverables / Analytics / Settings" />
+            <Tabs tabs={WORKSPACE_TABS} value={workspaceTab} onChange={(next) => setWorkspaceTab(next as WorkspaceTab)} />
+
+            <div className="mt-3 h-[calc(100%-88px)] overflow-y-auto pr-1 space-y-3">
+              {activeWorkspaceHasVisible ? (
+                <ModuleRenderer phase={founderPhase} modules={activeWorkspaceModules} />
+              ) : (
+                <EmptyState
+                  title="No activity yet"
+                  description="Create or select a goal to preview a build blueprint."
+                  actionLabel="Create Goal"
+                  onAction={openGoalComposer}
+                />
+              )}
+            </div>
+          </Card>
+        </div>
       </div>
-    </div>
+    </PageShell>
   );
 }

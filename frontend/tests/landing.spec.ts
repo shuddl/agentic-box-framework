@@ -4,7 +4,7 @@ test('landing route opens with chat-first flow and preview-first gating', async 
   await page.goto('/landing');
 
   await expect(page.getByRole('heading', { name: 'Launch like a product demo, not a form.' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Instant Founder Chat' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Unified Goal Composer' })).toBeVisible();
 
   const beginButton = page.getByRole('button', { name: 'Begin Development' });
   await expect(beginButton).toBeDisabled();

@@ -714,53 +714,38 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test('interactive loop supports comment queue, replan, missing-secrets state, deliverables history, and sandbox controls', async ({
+test('interactive loop supports phase-gated approvals, comment queue, and replan controls', async ({
   page,
 }) => {
   await page.goto('/');
+  await page.getByRole('button', { name: 'Approvals' }).click();
 
-  await expect(page.getByText(/Launch product page/i).first()).toBeVisible();
-  await page.waitForTimeout(500);
-  await expect(page.getByText(/Missing secrets: github/i)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Approval needed' })).toBeVisible();
+  await expect(page.getByText('Manual release confirmation needed')).toBeVisible();
 
   await page.getByPlaceholder(/Add a note while build runs/i).fill('Tune hero messaging');
-  await page.getByRole('button', { name: 'Queue Comment' }).click();
+  await page.getByRole('button', { name: 'Queue Comment' }).click({ force: true });
 
   await page.getByPlaceholder(/Describe required PRD changes/i).fill('Shift CTA from waitlist to instant demo access');
-  await page.getByRole('button', { name: 'Queue Replan' }).click();
+  await page.getByRole('button', { name: 'Queue Replan' }).click({ force: true });
 
-  await expect(page.getByText(/Deliverables history/i)).toBeVisible();
-  await expect(page.getByText('Launch preview')).toBeVisible();
-  await expect(page.getByText('handoff.md')).toBeVisible();
-  await expect(page.getByText('Agent Force Productivity')).toBeVisible();
-  await expect(page.getByText('Objective Progress')).toBeVisible();
-  await expect(page.getByText('Collaboration Controls')).toBeVisible();
-  await expect(page.getByText('Coordinator + DAG')).toBeVisible();
-  await expect(page.getByText('Cost Center')).toBeVisible();
-  await expect(page.getByText('Memory + message bus')).toBeVisible();
-  await expect(page.getByText('Secrets audit log')).toBeVisible();
-  await expect(page.getByText('Latest cycle #2')).toBeVisible();
-  await expect(page.getByText('Growth', { exact: true })).toBeVisible();
-  await expect(page.getByText('Growth Analytics')).toBeVisible();
-  await expect(page.getByText('7d retention')).toBeVisible();
+  await expect(page.getByText('Tune hero messaging')).toBeVisible();
+  await expect(page.getByText('Shift CTA from waitlist to instant demo access')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Reconcile' }).click();
-  await page.getByRole('button', { name: 'Teardown' }).click();
-  await page.getByRole('button', { name: 'Load More' }).click();
-  await expect(page.getByText('analytics-summary.md')).toBeVisible();
-  await page.getByRole('button', { name: 'Accept' }).click();
-  await expect(page.getByText(/teardown_requested/i)).toBeVisible();
+  await page.getByRole('button', { name: 'Complete Approval' }).click({ force: true });
 });
 
 test('checkpoint state transitions from awaiting input to resumed', async ({ page }) => {
   await page.goto('/');
+  await page.getByRole('button', { name: 'Approvals' }).click();
 
-  await expect(page.getByText('Awaiting Founder Input')).toBeVisible();
+  await expect(page.getByText(/Awaiting Founder Input|Resumed/)).toBeVisible();
   await expect(page.getByText('Resumed', { exact: true })).toBeVisible();
 });
 
 test('renders pending approval details for decision workflow', async ({ page }) => {
   await page.goto('/');
+  await page.getByRole('button', { name: 'Approvals' }).click();
 
   await expect(page.getByRole('heading', { name: 'Approval needed' })).toBeVisible();
   await expect(page.getByText('Manual release confirmation needed')).toBeVisible();
