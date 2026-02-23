@@ -2,8 +2,10 @@ from reportlab.lib.pagesizes import letter
 from reportlab.lib import colors
 from reportlab.pdfgen import canvas
 from reportlab.lib.units import inch
+import os
 
 out_path = "output/pdf/agentbox-app-summary.pdf"
+os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
 PAGE_W, PAGE_H = letter
 m = 0.55 * inch
