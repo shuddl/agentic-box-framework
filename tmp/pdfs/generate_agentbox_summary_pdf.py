@@ -12,9 +12,14 @@ m = 0.55 * inch
 line_h = 12
 c = canvas.Canvas(out_path, pagesize=letter)
 
-# Typography
+# Typography & Colors
 FONT = "Helvetica"
 FONT_B = "Helvetica-Bold"
+COLOR_HEADLINE = colors.HexColor("#0B1220")
+COLOR_HEADING = colors.HexColor("#0F172A")
+COLOR_BODY = colors.HexColor("#111827")
+COLOR_META = colors.HexColor("#4B5563")
+COLOR_FOOTER = colors.HexColor("#6B7280")
 
 x = m
 y = PAGE_H - m
