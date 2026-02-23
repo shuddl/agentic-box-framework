@@ -18,9 +18,9 @@ const PRIORITIES: GoalPriority[] = ['critical', 'high', 'medium', 'low'];
 const DELIVERABLES = ['Web app preview', 'Research report', 'Automation flow', 'Content pack', 'Client handoff'];
 const PROVIDERS = ['anthropic', 'openai', 'github', 'stripe', 'resend'] as const;
 const QUICK_PROMPTS = [
-  'Launch a conversion-focused homepage with instant chat onboarding.',
-  'Map an AI workflow dashboard before starting full implementation.',
-  'Show a no-code style demo path for agent orchestration.',
+  'Build a full-stack customer portal with auth, billing, and analytics.',
+  'Generate a production-ready marketing site with CMS editing support.',
+  'Create an internal operations dashboard with workflow automation.',
 ] as const;
 
 type Provider = (typeof PROVIDERS)[number];
@@ -352,14 +352,14 @@ export function GoalInput({ onGoalCreated }: { onGoalCreated?: (goalId: string) 
       <div className="mb-3">
         <SectionHeader
           title="Unified Goal Composer"
-          subtitle="Describe goal -> preview blueprint -> begin development when ready."
+          subtitle="Describe requirements -> preview blueprint -> begin development."
         />
         <div className="flex items-center justify-between gap-2">
           <p className="mono-face text-[10px] text-[var(--muted-foreground)] uppercase tracking-[0.08em]">
-            Preview first, launch when ready
+            Blueprint preview before execution
           </p>
         <span className="text-[10px] rounded-full border border-[var(--ok)]/40 bg-[rgba(145,201,172,0.12)] px-2 py-1 text-[var(--ok)]">
-          0 token burn before launch
+          Execution starts after Begin Development
         </span>
         </div>
       </div>
@@ -410,7 +410,7 @@ export function GoalInput({ onGoalCreated }: { onGoalCreated?: (goalId: string) 
             previewGoalFlow(input);
           }
         }}
-        placeholder="Describe the outcome you need. Press Enter to preview, then Begin Development when it looks right."
+        placeholder="Describe the application you want to build. Use Cmd/Ctrl+Enter to preview, then Begin Development."
         className="w-full mt-3 bg-transparent text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] resize-none outline-none text-sm min-h-[92px]"
         rows={4}
       />

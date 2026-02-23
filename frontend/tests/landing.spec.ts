@@ -9,7 +9,7 @@ test('landing route opens with chat-first flow and preview-first gating', async 
   const beginButton = page.getByRole('button', { name: 'Begin Development' });
   await expect(beginButton).toBeDisabled();
 
-  const input = page.getByPlaceholder(/Describe the outcome you need/i).first();
+  const input = page.getByPlaceholder(/Describe the application you want to build/i).first();
   await input.fill('Show me a stunning launch experience before spending any build tokens.');
   await page.getByRole('button', { name: 'Show Build Blueprint' }).click();
 

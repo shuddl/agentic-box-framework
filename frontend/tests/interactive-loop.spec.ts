@@ -718,7 +718,7 @@ test('interactive loop supports phase-gated approvals, comment queue, and replan
   page,
 }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Approvals' }).click();
+  await page.getByRole('button', { name: 'Approvals', exact: true }).click();
 
   await expect(page.getByRole('heading', { name: 'Approval needed' })).toBeVisible();
   await expect(page.getByText('Manual release confirmation needed')).toBeVisible();
@@ -737,7 +737,7 @@ test('interactive loop supports phase-gated approvals, comment queue, and replan
 
 test('checkpoint state transitions from awaiting input to resumed', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Approvals' }).click();
+  await page.getByRole('button', { name: 'Approvals', exact: true }).click();
 
   await expect(page.getByText(/Awaiting Founder Input|Resumed/)).toBeVisible();
   await expect(page.getByText('Resumed', { exact: true })).toBeVisible();
@@ -745,7 +745,7 @@ test('checkpoint state transitions from awaiting input to resumed', async ({ pag
 
 test('renders pending approval details for decision workflow', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Approvals' }).click();
+  await page.getByRole('button', { name: 'Approvals', exact: true }).click();
 
   await expect(page.getByRole('heading', { name: 'Approval needed' })).toBeVisible();
   await expect(page.getByText('Manual release confirmation needed')).toBeVisible();

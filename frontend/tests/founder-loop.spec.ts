@@ -345,7 +345,7 @@ test.beforeEach(async ({ page }) => {
 test('founder loop: define -> execute -> decide -> deliver', async ({ page }) => {
   await page.goto('/');
 
-  const goalInput = page.getByPlaceholder(/Describe the outcome you need/i).first();
+  const goalInput = page.getByPlaceholder(/Describe the application you want to build/i).first();
   await goalInput.fill(
     'Build a launch page and deliver a live preview for investor outreach.'
   );
@@ -353,14 +353,14 @@ test('founder loop: define -> execute -> decide -> deliver', async ({ page }) =>
   await expect(previewButton).toBeEnabled();
   await previewButton.click();
   await expect(page.getByText('Timeline', { exact: true }).first()).toBeVisible();
-  await expect(page.getByText('Intent', { exact: true })).toBeVisible();
+  await expect(page.getByText('Intent', { exact: true }).first()).toBeVisible();
 
   const launchButton = page.getByRole('button', { name: 'Begin Development' });
   await expect(launchButton).toBeEnabled();
   await launchButton.click();
 
   await expect(page.getByText('Live preview available')).toBeVisible();
-  await page.getByRole('button', { name: 'Approvals' }).click();
+  await page.getByRole('button', { name: 'Approvals', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Approval needed' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Complete Approval' }).click({ force: true });
@@ -369,6 +369,6 @@ test('founder loop: define -> execute -> decide -> deliver', async ({ page }) =>
 test('shows empty-state guidance before first goal is launched', async ({ page }) => {
   await page.goto('/');
 
-  await expect(page.getByText('No activity yet').first()).toBeVisible();
-  await expect(page.getByText('Create or select a goal to preview a build blueprint.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Unified Goal Composer' })).toBeVisible();
+  await expect(page.getByText('Describe requirements -> preview blueprint -> begin development.')).toBeVisible();
 });

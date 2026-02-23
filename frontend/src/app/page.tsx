@@ -1418,13 +1418,13 @@ export default function CommandCenter() {
       renderModule: () => (
         <Card>
           <SectionHeader
-            title="Launch Suggestions"
-            subtitle="Use one of these patterns to keep the founder path obvious."
+            title="Goal Templates"
+            subtitle="Start from a concrete application brief."
           />
           <div className="flex flex-wrap gap-1.5">
-            <SecondaryButton type="button">Ship a conversion-first landing flow</SecondaryButton>
-            <SecondaryButton type="button">Preview a dashboard blueprint before build</SecondaryButton>
-            <SecondaryButton type="button">Launch a guided demo-to-delivery loop</SecondaryButton>
+            <SecondaryButton type="button">Full-stack SaaS dashboard + billing</SecondaryButton>
+            <SecondaryButton type="button">Marketing site + CMS + lead capture</SecondaryButton>
+            <SecondaryButton type="button">Internal workflow portal</SecondaryButton>
           </div>
         </Card>
       ),
@@ -2141,12 +2141,12 @@ export default function CommandCenter() {
           <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3">
             <div>
               <p className="mono-face text-[10px] tracking-[0.2em] text-[var(--muted-foreground)] uppercase">AgentBox</p>
-              <h1 className="display-face text-3xl md:text-4xl leading-none">Ship outcomes, not prompts.</h1>
+              <h1 className="display-face text-3xl md:text-4xl leading-none">Build full applications from clear requirements.</h1>
               <p className="text-xs md:text-sm text-[var(--foreground-soft)] mt-1">
                 System Status: {isConnected ? 'Connected' : 'Disconnected'} · Active goals: {activeGoals.length}
               </p>
-              <p className="text-xs text-[var(--foreground-soft)] mt-1">Preview first, launch when ready</p>
-              <p className="text-xs text-[var(--ok)] mt-0.5">0 token burn before launch</p>
+              <p className="text-xs text-[var(--foreground-soft)] mt-1">Preview blueprint before execution</p>
+              <p className="text-xs text-[var(--ok)] mt-0.5">Execution starts only after Begin Development</p>
               <div className="mt-2">
                 <Link
                   href="/landing"
@@ -2252,6 +2252,16 @@ export default function CommandCenter() {
             <div className="mt-3 h-[calc(100%-88px)] overflow-y-auto pr-1 space-y-3">
               {activeWorkspaceHasVisible ? (
                 <ModuleRenderer phase={founderPhase} modules={activeWorkspaceModules} />
+              ) : workspaceTab === 'build-output' ? (
+                <Card>
+                  <SectionHeader title="Live Build" subtitle="Phase-gated module" />
+                  <p className="text-sm text-[var(--foreground)]">
+                    Live Build appears during the <span className="mono-face">{'EXECUTION'}</span> phase.
+                  </p>
+                  <p className="text-xs text-[var(--muted-foreground)] mt-1">
+                    Current phase: {founderPhase}. Use Begin Development to move from blueprint into execution.
+                  </p>
+                </Card>
               ) : (
                 <EmptyState
                   title="No activity yet"
