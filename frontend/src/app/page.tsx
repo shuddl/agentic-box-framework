@@ -6,6 +6,7 @@ import { useStore } from '@/store';
 import {
   API_BASE,
   USER_ID,
+  isApiError,
   acceptTaskCollaboratorInvite,
   addTaskCollaborator,
   createTaskCollaboratorInvite,
@@ -231,6 +232,7 @@ export default function CommandCenter() {
   const [analyticsRetention, setAnalyticsRetention] = useState<AnalyticsRetentionResponse | null>(null);
   const [analyticsErrors, setAnalyticsErrors] = useState<AnalyticsErrorsResponse | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [initialLoadError, setInitialLoadError] = useState<string | null>(null);
   const [governanceLoadingByGoal, setGovernanceLoadingByGoal] = useState<Record<string, boolean>>({});
   const [runtimeLoadingByGoal, setRuntimeLoadingByGoal] = useState<Record<string, boolean>>({});
 
@@ -933,23 +935,60 @@ export default function CommandCenter() {
 
     const hydrate = async () => {
       try {
-        const [{ tasks }, humanTaskResponse, secretResponse, secretAuditResponse] = await Promise.all([
-          listGoals(100),
+        setInitialLoadError(null);
+        const { tasks } = await listGoals(100);
+        if (cancelled) return;
+
+        const mappedGoals = tasks.map(mapTaskToGoal);
+        setGoals(mappedGoals);
+        void refreshAnalytics();
+
+        const [humanTaskResponse, secretResponse, secretAuditResponse] = await Promise.allSettled([
           listHumanTasks(),
           getSecretStatus(),
           getSecretAuditEvents(20),
         ]);
         if (cancelled) return;
 
-        const mappedGoals = tasks.map(mapTaskToGoal);
-        setGoals(mappedGoals);
-        setHumanTasks(humanTaskResponse.humanTasks);
-        void refreshAnalytics();
+        if (humanTaskResponse.status === 'fulfilled') {
+          setHumanTasks(humanTaskResponse.value.humanTasks);
+        } else {
+          addActivity({
+            id: `act_${Date.now()}_hydrate_human_warn`,
+            type: 'warning',
+            milestoneType: 'system',
+            message: `Human tasks unavailable: ${humanTaskResponse.reason instanceof Error ? humanTaskResponse.reason.message : 'Unknown error'}`,
+            timestamp: new Date().toISOString(),
+          });
+        }
 
-        const statusMap: Record<string, SecretStatusItem> = {};
-        for (const entry of secretResponse.secrets) statusMap[entry.provider] = entry;
-        setSecretStatus(statusMap);
-        setSecretAuditEvents(secretAuditResponse.events);
+        if (secretResponse.status === 'fulfilled') {
+          const statusMap: Record<string, SecretStatusItem> = {};
+          for (const entry of secretResponse.value.secrets) statusMap[entry.provider] = entry;
+          setSecretStatus(statusMap);
+        } else {
+          setSecretStatus({});
+          addActivity({
+            id: `act_${Date.now()}_hydrate_secret_warn`,
+            type: 'warning',
+            milestoneType: 'system',
+            message: `Secret status unavailable: ${secretResponse.reason instanceof Error ? secretResponse.reason.message : 'Unknown error'}`,
+            timestamp: new Date().toISOString(),
+          });
+        }
+
+        if (secretAuditResponse.status === 'fulfilled') {
+          setSecretAuditEvents(secretAuditResponse.value.events);
+        } else {
+          setSecretAuditEvents([]);
+          addActivity({
+            id: `act_${Date.now()}_hydrate_audit_warn`,
+            type: 'warning',
+            milestoneType: 'system',
+            message: `Secret audit unavailable: ${secretAuditResponse.reason instanceof Error ? secretAuditResponse.reason.message : 'Unknown error'}`,
+            timestamp: new Date().toISOString(),
+          });
+        }
 
         if (mappedGoals[0]) {
           setSelectedGoalId(mappedGoals[0].id);
@@ -966,11 +1005,17 @@ export default function CommandCenter() {
             attachStream(g.id);
           });
       } catch (error) {
+        const baseMessage = error instanceof Error ? error.message : 'Unknown error';
+        const authMessage =
+          isApiError(error) && error.status === 401
+            ? 'Authentication required. Sign in with Clerk and reload the command center.'
+            : `Failed to load initial state: ${baseMessage}`;
+        setInitialLoadError(authMessage);
         addActivity({
           id: `act_${Date.now()}_hydrate_err`,
           type: 'error',
           milestoneType: 'system',
-          message: `Failed to load initial state: ${error instanceof Error ? error.message : 'Unknown error'}`,
+          message: authMessage,
           timestamp: new Date().toISOString(),
         });
       } finally {
@@ -1291,6 +1336,17 @@ export default function CommandCenter() {
             </div>
           </div>
         </header>
+
+        {initialLoadError ? (
+          <div className="mt-3 rounded-md border border-[var(--warn)]/45 bg-[rgba(250,204,21,0.08)] p-2">
+            <p className="text-xs text-[var(--warn)]">{initialLoadError}</p>
+            {CLERK_AUTH_ENABLED ? (
+              <p className="text-[11px] text-[var(--foreground-soft)] mt-1">
+                Use the top-right Sign in button, then refresh this page.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
 
         <div className="flex-1 grid grid-cols-1 xl:grid-cols-[340px_1fr_380px] gap-3 pt-3 min-h-0">
           <section className="flex flex-col gap-3 min-h-0">

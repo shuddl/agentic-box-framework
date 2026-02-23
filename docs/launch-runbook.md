@@ -26,12 +26,13 @@
    - `GET /api/analytics/errors`
    - collaborator invite lifecycle endpoints under `/api/tasks/:id/collaborators/invites`
 10. Validate capability graph and runtime-policy surfaces:
-   - `POST /api/tasks/:id/capability-graph/compile`
-   - `GET /api/tasks/:id/capability-graph`
-   - `POST /api/tasks/:id/capability-graph/:nodeId/retry`
-   - `GET /api/tasks/:id/agents/:agentId/runtime`
-   - `POST /api/tasks/:id/agents/:agentId/runtime/policy`
-   - `GET /api/tasks/:id/artifacts/:artifactId/evaluations`
+
+- `POST /api/tasks/:id/capability-graph/compile`
+- `GET /api/tasks/:id/capability-graph`
+- `POST /api/tasks/:id/capability-graph/:nodeId/retry`
+- `GET /api/tasks/:id/agents/:agentId/runtime`
+- `POST /api/tasks/:id/agents/:agentId/runtime/policy`
+- `GET /api/tasks/:id/artifacts/:artifactId/evaluations`
 
 ## Rollback
 

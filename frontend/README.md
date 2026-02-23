@@ -13,7 +13,8 @@ Set environment variables:
 cp .env.example .env.local
 ```
 
-- `NEXT_PUBLIC_API_URL`: backend worker origin
+- `NEXT_PUBLIC_API_URL`: frontend API base (recommended `/api/proxy` in deploys)
+- `NEXT_PUBLIC_ENGINE_URL`: upstream Worker origin used by `/api/proxy`
 - `NEXT_PUBLIC_DEV_USER_ID`: local development identity (ignored in production Access mode)
 
 ## Quality checks

@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { AppEnv, GoalType } from '../env';
-import { parseAllowedOrigins } from '../env';
+import { parseAllowedOrigins, resolveAllowedOrigin } from '../env';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -2834,8 +2834,7 @@ Respond ONLY with JSON in this exact format:
   private resolveSseOrigin(request: Request): string {
     const origin = request.headers.get('Origin');
     const allowedOrigins = parseAllowedOrigins(this.appEnv.ALLOWED_ORIGINS);
-    if (origin && allowedOrigins.includes(origin)) return origin;
-    return allowedOrigins[0] || '*';
+    return resolveAllowedOrigin(origin, allowedOrigins) || '*';
   }
 
   private broadcast(event: string, data: unknown): void {
