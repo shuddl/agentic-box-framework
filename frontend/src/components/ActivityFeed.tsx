@@ -56,6 +56,9 @@ function ActivityItem({ event, index }: { event: ActivityEvent; index: number })
 export function ActivityFeed() {
   const activity = useStore((s) => s.activity);
   const isConnected = useStore((s) => s.isConnected);
+  const warningCount = activity.filter((event) => event.type === 'warning').length;
+  const errorCount = activity.filter((event) => event.type === 'error').length;
+  const latestSystemEvent = activity.find((event) => event.milestoneType === 'system');
 
   return (
     <div className="panel-strong p-4 h-full flex flex-col">
@@ -68,6 +71,22 @@ export function ActivityFeed() {
           <span className="mono-face text-[10px] tracking-[0.15em] text-[var(--muted-foreground)]">
             {isConnected ? 'LIVE STREAM' : 'DISCONNECTED'}
           </span>
+        </div>
+      </div>
+      <div className="grid grid-cols-3 gap-2 mb-3">
+        <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-2">
+          <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Warnings</p>
+          <p className="display-face text-base leading-none">{warningCount}</p>
+        </div>
+        <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-2">
+          <p className="mono-face text-[9px] text-[var(--muted-foreground)]">Errors</p>
+          <p className="display-face text-base leading-none">{errorCount}</p>
+        </div>
+        <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-2">
+          <p className="mono-face text-[9px] text-[var(--muted-foreground)]">System</p>
+          <p className="text-[10px] text-[var(--foreground-soft)] truncate">
+            {latestSystemEvent?.message || 'Healthy'}
+          </p>
         </div>
       </div>
 

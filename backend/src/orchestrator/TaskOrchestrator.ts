@@ -1,7 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { AppEnv, GoalType } from '../env';
-import { parseAllowedOrigins } from '../env';
-import { D1RuntimeDualWriteStore, RuntimeDualWrite } from './runtime/RuntimeDualWrite';
+import { parseAllowedOrigins, resolveAllowedOrigin } from '../env';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -67,6 +66,13 @@ interface Step {
   description: string;
   dependencies: number[];
   estimatedTokens: number;
+  capabilityNodeId?: string;
+  runtimePolicyId?: string;
+  evaluatorPolicy?: {
+    evaluators?: string[];
+    minScore?: number;
+    maxRetries?: number;
+  };
 }
 
 interface Artifact {
@@ -501,6 +507,16 @@ export class TaskOrchestrator extends DurableObject {
           this.state!.checkpointState = 'running';
           this.state!.currentStep = step.stepNumber;
 
+          this.broadcast('node_started', {
+            stepNumber: step.stepNumber,
+            totalSteps: this.state!.totalSteps,
+            action: step.action,
+            capabilityNodeId: step.capabilityNodeId || null,
+            runtimePolicyId: step.runtimePolicyId || null,
+            evaluators: step.evaluatorPolicy?.evaluators || ['readability'],
+            cycle,
+          });
+
           this.broadcast('step', {
             stepNumber: step.stepNumber,
             totalSteps: this.state!.totalSteps,
@@ -609,6 +625,9 @@ export class TaskOrchestrator extends DurableObject {
       backend_implementation: 'backend',
       growth_experiment: 'growth',
       build_presentation: 'presentation',
+      generate_pdf: 'operations',
+      generate_deck_native: 'presentation',
+      generate_brand_assets: 'design',
       mobile_release: 'mobile',
       write_file: 'operations',
       build_frontend: 'design',
@@ -1004,7 +1023,7 @@ Return JSON only:
 
 Rules:
 - Produce 1-6 concrete future steps.
-- Keep action choices within: search, deep_research, web_scrape, analyze, generate, backend_implementation, growth_experiment, build_presentation, mobile_release, write_file, build_frontend, human_task.
+- Keep action choices within: search, deep_research, web_scrape, analyze, generate, backend_implementation, growth_experiment, build_presentation, generate_pdf, generate_deck_native, generate_brand_assets, mobile_release, write_file, build_frontend, human_task.
 - Step numbers must start at ${nextStepNumber} and be sequential.`;
 
     const response = await this.claude(prompt, 2600);
@@ -1108,6 +1127,65 @@ Rules:
           'ready',
           namespace,
           JSON.stringify({ cycleAssigned: this.state.iterationCycle || 0 }),
+          now,
+          now
+        )
+        .run()
+        .catch(() => null);
+
+      const runtimeInstanceId = `rti_${crypto.randomUUID().slice(0, 12)}`;
+      const runtimePolicyId = `rtp_${crypto.randomUUID().slice(0, 12)}`;
+      const runtimePolicy = {
+        role,
+        resourceBudget: {
+          cpuSeconds: 180,
+          memoryMb: 512,
+          maxWallClockSeconds: 300,
+          maxTokens: 12000,
+        },
+        egressPolicy: {
+          mode: 'allowlist',
+          hosts: [],
+        },
+        secretScopePolicy: {
+          providers: [],
+          mintTtlSeconds: 600,
+        },
+        generatedBy: 'orchestrator_bootstrap',
+      };
+
+      await this.appEnv.DB.prepare(
+        `INSERT INTO agent_runtime_instances (id, task_id, user_id, agent_id, sandbox_namespace, filesystem_root, status, resource_budget_json, egress_policy_json, secret_scope_json, last_heartbeat_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          runtimeInstanceId,
+          this.state.taskId,
+          this.state.userId,
+          agentId,
+          namespace,
+          `/sandboxes/${this.state.taskId}/${agentId}`,
+          JSON.stringify(runtimePolicy.resourceBudget),
+          JSON.stringify(runtimePolicy.egressPolicy),
+          JSON.stringify(runtimePolicy.secretScopePolicy),
+          now,
+          now,
+          now
+        )
+        .run()
+        .catch(() => null);
+
+      await this.appEnv.DB.prepare(
+        `INSERT INTO agent_runtime_policies (id, runtime_instance_id, task_id, user_id, agent_id, policy_version, policy_json, enforced_at, created_at)
+         VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`
+      )
+        .bind(
+          runtimePolicyId,
+          runtimeInstanceId,
+          this.state.taskId,
+          this.state.userId,
+          agentId,
+          JSON.stringify(runtimePolicy),
           now,
           now
         )
@@ -1232,6 +1310,9 @@ Create a plan with 5-12 concrete steps using these actions:
 - backend_implementation: Specify backend architecture/code paths/integration tasks
 - growth_experiment: Design and run measurable growth experiments
 - build_presentation: Build narrative presentation assets for stakeholders
+- generate_pdf: Generate a production-grade PDF artifact
+- generate_deck_native: Generate deck package artifacts for presentation delivery
+- generate_brand_assets: Generate brand/logo asset kit and usage guidance
 - mobile_release: Prepare app-store publication plans and release assets
 - write_file: Create output file (spreadsheet or document)
 - build_frontend: Generate a complete frontend application (HTML/CSS/JS) with a live preview
@@ -1253,22 +1334,179 @@ Respond ONLY with JSON:
     if (!Array.isArray(parsed.steps) || parsed.steps.length === 0) {
       throw new Error('Planning response did not include valid steps');
     }
+    const normalizedSteps = parsed.steps
+      .map((rawStep, index) => {
+        const candidate = (rawStep || {}) as Partial<Step> & { evaluatorPolicy?: Record<string, unknown> };
+        const action = typeof candidate.action === 'string' ? candidate.action.trim().toLowerCase() : 'generate';
+        const fallbackNodeId = `node_${index + 1}_${action}`;
+        const evaluatorPolicyRaw =
+          candidate.evaluatorPolicy && typeof candidate.evaluatorPolicy === 'object'
+            ? candidate.evaluatorPolicy
+            : undefined;
+        const evaluatorPolicy = {
+          evaluators: Array.isArray(evaluatorPolicyRaw?.evaluators)
+            ? evaluatorPolicyRaw?.evaluators.filter((value): value is string => typeof value === 'string')
+            : ['readability'],
+          minScore:
+            typeof evaluatorPolicyRaw?.minScore === 'number' && Number.isFinite(evaluatorPolicyRaw.minScore)
+              ? Math.max(0, Math.min(1, evaluatorPolicyRaw.minScore))
+              : 0.72,
+          maxRetries:
+            typeof evaluatorPolicyRaw?.maxRetries === 'number' && Number.isFinite(evaluatorPolicyRaw.maxRetries)
+              ? Math.min(Math.max(Math.round(evaluatorPolicyRaw.maxRetries), 1), 5)
+              : 2,
+        };
 
-    return parsed as NonNullable<TaskState['plan']>;
+        return {
+          stepNumber:
+            typeof candidate.stepNumber === 'number' && Number.isFinite(candidate.stepNumber)
+              ? Math.max(1, Math.round(candidate.stepNumber))
+              : index + 1,
+          action,
+          description:
+            typeof candidate.description === 'string' && candidate.description.trim()
+              ? candidate.description.trim().slice(0, 500)
+              : `Execute ${action} for cycle ${cycle}.`,
+          dependencies: Array.isArray(candidate.dependencies)
+            ? candidate.dependencies
+                .map((dependency) => Number(dependency))
+                .filter((dependency) => Number.isFinite(dependency) && dependency > 0)
+            : [],
+          estimatedTokens:
+            typeof candidate.estimatedTokens === 'number' && Number.isFinite(candidate.estimatedTokens)
+              ? Math.min(Math.max(Math.round(candidate.estimatedTokens), 200), 12000)
+              : 1400,
+          capabilityNodeId:
+            typeof candidate.capabilityNodeId === 'string' && candidate.capabilityNodeId.trim()
+              ? candidate.capabilityNodeId.trim().slice(0, 120)
+              : fallbackNodeId,
+          runtimePolicyId:
+            typeof candidate.runtimePolicyId === 'string' && candidate.runtimePolicyId.trim()
+              ? candidate.runtimePolicyId.trim().slice(0, 120)
+              : undefined,
+          evaluatorPolicy,
+        } satisfies Step;
+      })
+      .sort((a, b) => a.stepNumber - b.stepNumber);
+
+    return {
+      objective:
+        typeof parsed.objective === 'string' && parsed.objective.trim()
+          ? parsed.objective.trim().slice(0, 240)
+          : this.state?.instruction.slice(0, 240) || 'Execute objective',
+      approach:
+        typeof parsed.approach === 'string' && parsed.approach.trim()
+          ? parsed.approach.trim().slice(0, 500)
+          : 'Objective-driven execution with quality-gated iterations.',
+      requiredTools: Array.isArray(parsed.requiredTools)
+        ? parsed.requiredTools.filter((tool): tool is string => typeof tool === 'string').slice(0, 40)
+        : [],
+      steps: normalizedSteps,
+    };
   }
 
   private async executeStepWithRetry(
     step: Step,
     cycle: number
-  ): Promise<{ success: boolean; tokensUsed: number; message: string; artifact?: Artifact; error?: string }> {
-    const attempts = 3;
+  ): Promise<{
+    success: boolean;
+    tokensUsed: number;
+    message: string;
+    artifact?: Artifact;
+    error?: string;
+    evaluatorScore?: number;
+    qualityGatePassed?: boolean;
+  }> {
+    const maxRetries = Math.min(Math.max(step.evaluatorPolicy?.maxRetries || 2, 0), 5);
+    const attempts = maxRetries + 1;
     let lastFailure: { message: string; error?: string } | null = null;
     let repeatedFailureCount = 0;
     let previousError = '';
 
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      const runtimePolicy = await this.ensureRuntimePolicy(step);
+      if (!runtimePolicy.ok) {
+        const reason = runtimePolicy.reason || 'Runtime policy missing for assigned capability node.';
+        this.broadcast('runtime_policy_violation', {
+          stepNumber: step.stepNumber,
+          action: step.action,
+          capabilityNodeId: step.capabilityNodeId || null,
+          runtimePolicyId: step.runtimePolicyId || null,
+          reason,
+        });
+        await this.logMetric('runtime_policy_violation_count', 1, {
+          stepNumber: step.stepNumber,
+          action: step.action,
+          reason,
+        });
+        return {
+          success: false,
+          tokensUsed: 0,
+          message: 'Runtime policy violation',
+          error: reason,
+          evaluatorScore: 0,
+          qualityGatePassed: false,
+        };
+      }
+
+      if (runtimePolicy.runtimePolicyId && !step.runtimePolicyId) {
+        step.runtimePolicyId = runtimePolicy.runtimePolicyId;
+      }
+
       const result = await this.executeStep(step);
       if (result.success) {
+        const gate = this.evaluateQualityGate(step, result);
+        await this.recordArtifactEvaluation(step, result, gate, cycle);
+
+        if (!gate.passed) {
+          const gateMessage = `Quality gate failed for step ${step.stepNumber}: score ${gate.score.toFixed(2)} < ${gate.minScore.toFixed(2)}`;
+          lastFailure = { message: gateMessage, error: gateMessage };
+          this.broadcast('node_failed_quality_gate', {
+            stepNumber: step.stepNumber,
+            action: step.action,
+            capabilityNodeId: step.capabilityNodeId || null,
+            score: gate.score,
+            minScore: gate.minScore,
+            evaluators: gate.evaluators,
+            attempt,
+            maxAttempts: attempts,
+            summary: gate.summary,
+          });
+          await this.logMetric('node_quality_gate_failed', 1, {
+            stepNumber: step.stepNumber,
+            action: step.action,
+            score: gate.score,
+            minScore: gate.minScore,
+            attempt,
+          });
+
+          if (attempt < attempts) {
+            this.broadcast('node_retried', {
+              stepNumber: step.stepNumber,
+              action: step.action,
+              capabilityNodeId: step.capabilityNodeId || null,
+              attempt: attempt + 1,
+              reason: 'quality_gate_failed',
+            });
+            await this.sleep(350 * attempt);
+            continue;
+          }
+
+          break;
+        }
+
+        this.broadcast('node_evaluated', {
+          stepNumber: step.stepNumber,
+          action: step.action,
+          capabilityNodeId: step.capabilityNodeId || null,
+          runtimePolicyId: step.runtimePolicyId || null,
+          score: gate.score,
+          minScore: gate.minScore,
+          passed: true,
+          evaluators: gate.evaluators,
+          summary: gate.summary,
+        });
+
         if (attempt > 1) {
           await this.emitCoordinatorStatus('running', `Recovered step ${step.stepNumber} on retry ${attempt}.`, {
             cycle,
@@ -1276,7 +1514,11 @@ Respond ONLY with JSON:
             attempts: attempt,
           });
         }
-        return result;
+        return {
+          ...result,
+          evaluatorScore: gate.score,
+          qualityGatePassed: true,
+        };
       }
 
       const errorMessage = result.error || result.message || 'Unknown step execution failure';
@@ -1296,6 +1538,13 @@ Respond ONLY with JSON:
       });
 
       if (attempt < attempts) {
+        this.broadcast('node_retried', {
+          stepNumber: step.stepNumber,
+          action: step.action,
+          capabilityNodeId: step.capabilityNodeId || null,
+          attempt: attempt + 1,
+          reason: 'execution_failure',
+        });
         await this.sleep(350 * attempt);
       }
     }
@@ -1314,7 +1563,146 @@ Respond ONLY with JSON:
       tokensUsed: 0,
       message: lastFailure?.message || 'Step failed after retries',
       error: `Step ${step.stepNumber} failed after ${attempts} attempts: ${lastFailure?.error || 'unknown error'}`,
+      evaluatorScore: 0,
+      qualityGatePassed: false,
     };
+  }
+
+  private async ensureRuntimePolicy(
+    step: Step
+  ): Promise<{ ok: true; runtimePolicyId?: string } | { ok: false; reason: string }> {
+    if (!this.state) return { ok: false, reason: 'Task state is unavailable.' };
+    if (!this.state.requirements.agentSquad?.enabled) return { ok: true };
+
+    const role = this.agentRoleForAction(step.action);
+    const row = await this.appEnv.DB.prepare(
+      `SELECT rp.id as policy_id
+       FROM task_agents ta
+       LEFT JOIN agent_runtime_instances ri
+         ON ri.task_id = ta.task_id
+        AND ri.agent_id = ta.id
+       LEFT JOIN agent_runtime_policies rp
+         ON rp.runtime_instance_id = ri.id
+       WHERE ta.task_id = ? AND ta.role = ?
+       ORDER BY rp.policy_version DESC, rp.created_at DESC
+       LIMIT 1`
+    )
+      .bind(this.state.taskId, role)
+      .first<{ policy_id: string | null }>()
+      .catch(() => null);
+
+    if (!row?.policy_id) {
+      return {
+        ok: false,
+        reason: `No runtime policy is enforced for role "${role}" (action "${step.action}").`,
+      };
+    }
+
+    if (step.runtimePolicyId && step.runtimePolicyId !== row.policy_id) {
+      return {
+        ok: false,
+        reason: `Step expects runtime policy "${step.runtimePolicyId}" but active policy is "${row.policy_id}".`,
+      };
+    }
+
+    return { ok: true, runtimePolicyId: row.policy_id };
+  }
+
+  private evaluateQualityGate(
+    step: Step,
+    result: { success: boolean; message: string; artifact?: Artifact }
+  ): {
+    score: number;
+    minScore: number;
+    passed: boolean;
+    evaluators: string[];
+    summary: string;
+  } {
+    const policy = step.evaluatorPolicy || {};
+    const evaluators = Array.isArray(policy.evaluators)
+      ? policy.evaluators.filter((value): value is string => typeof value === 'string')
+      : ['readability'];
+    const minScore =
+      typeof policy.minScore === 'number' && Number.isFinite(policy.minScore)
+        ? Math.max(0, Math.min(1, policy.minScore))
+        : 0.72;
+
+    let score = result.success ? 0.7 : 0.1;
+    if (result.artifact) score += 0.15;
+    if (step.action === 'build_frontend' || step.action === 'build_presentation') score += 0.06;
+    if (step.action === 'deep_research' || step.action === 'analyze') score += 0.05;
+    if ((result.message || '').toLowerCase().includes('failed')) score -= 0.2;
+    score = Math.max(0, Math.min(1, score));
+
+    const passed = result.success && score >= minScore;
+    return {
+      score,
+      minScore,
+      passed,
+      evaluators,
+      summary: passed
+        ? `Quality gate passed (${score.toFixed(2)} >= ${minScore.toFixed(2)}).`
+        : `Quality gate failed (${score.toFixed(2)} < ${minScore.toFixed(2)}).`,
+    };
+  }
+
+  private async recordArtifactEvaluation(
+    step: Step,
+    result: { artifact?: Artifact; message: string },
+    gate: { score: number; passed: boolean; evaluators: string[]; minScore: number; summary: string },
+    cycle: number
+  ): Promise<void> {
+    if (!this.state?.taskId || !result.artifact) return;
+
+    const now = new Date().toISOString();
+    for (const evaluator of gate.evaluators) {
+      await this.appEnv.DB.prepare(
+        `INSERT INTO artifact_evaluations (id, task_id, artifact_id, graph_node_id, evaluator_name, score, passed, summary, details_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          `aev_${crypto.randomUUID().slice(0, 12)}`,
+          this.state.taskId,
+          result.artifact.id,
+          step.capabilityNodeId || null,
+          evaluator,
+          gate.score,
+          gate.passed ? 1 : 0,
+          gate.summary,
+          JSON.stringify({
+            cycle,
+            stepNumber: step.stepNumber,
+            action: step.action,
+            minScore: gate.minScore,
+            message: result.message.slice(0, 240),
+          }),
+          now
+        )
+        .run()
+        .catch(() => null);
+    }
+
+    await this.appEnv.DB.prepare(
+      `INSERT INTO artifact_provenance (id, task_id, artifact_id, source_type, source_id, lineage_json, integrity_hash, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        `apv_${crypto.randomUUID().slice(0, 12)}`,
+        this.state.taskId,
+        result.artifact.id,
+        'orchestrator_step',
+        step.capabilityNodeId || `step_${step.stepNumber}`,
+        JSON.stringify({
+          action: step.action,
+          stepNumber: step.stepNumber,
+          cycle,
+          runtimePolicyId: step.runtimePolicyId || null,
+        }),
+        this.fingerprint(`${this.state.taskId}:${result.artifact.id}:${step.stepNumber}:${cycle}:${result.message}`),
+        now
+      )
+      .run()
+      .catch(() => null);
   }
 
   private async executeStep(
@@ -1549,6 +1937,236 @@ Return JSON only:
           tokensUsed: this.resolveTokens(slides.raw, Math.max(step.estimatedTokens, 2200)),
           message: `Presentation published at ${previewUrl}`,
           artifact,
+        };
+      }
+
+      if (step.action === 'generate_pdf') {
+        const response = await this.claude(
+          `Create a production plan suitable for PDF export.
+
+Task: ${this.state!.canonicalPrd}
+Objective: ${this.state!.requirements.objective?.metric || 'launch objective'}
+Context: ${this.context()}
+Specific ask: ${step.description}
+
+Return JSON only:
+{"title":"...","subtitle":"...","sections":[{"heading":"...","bullets":["..."],"notes":"..."}],"timeline":[{"phase":"...","owner":"...","window":"...","gate":"..."}]}`,
+          5200
+        );
+
+        const parsed = this.parseJsonObject(response.text, 'pdf generation response') as {
+          title?: string;
+          subtitle?: string;
+          sections?: Array<{ heading?: string; bullets?: string[]; notes?: string }>;
+          timeline?: Array<{ phase?: string; owner?: string; window?: string; gate?: string }>;
+        };
+
+        const title = (parsed.title || 'Production Plan').slice(0, 120);
+        const sections = Array.isArray(parsed.sections) ? parsed.sections.slice(0, 12) : [];
+        if (sections.length === 0) {
+          throw new Error('PDF generation did not return sections.');
+        }
+
+        const textLines: string[] = [];
+        textLines.push(title);
+        if (parsed.subtitle) textLines.push(parsed.subtitle.slice(0, 240));
+        textLines.push('');
+        for (const section of sections) {
+          const heading = (section.heading || 'Section').slice(0, 120);
+          textLines.push(heading);
+          for (const bullet of (section.bullets || []).slice(0, 8)) {
+            textLines.push(`- ${String(bullet).slice(0, 180)}`);
+          }
+          if (section.notes) {
+            textLines.push(`Note: ${String(section.notes).slice(0, 220)}`);
+          }
+          textLines.push('');
+        }
+
+        if (Array.isArray(parsed.timeline) && parsed.timeline.length > 0) {
+          textLines.push('Timeline');
+          for (const stage of parsed.timeline.slice(0, 8)) {
+            textLines.push(
+              `- ${(stage.phase || 'Phase').slice(0, 80)} | ${(stage.owner || 'Owner').slice(0, 60)} | ${(stage.window || 'Window').slice(0, 60)} | ${(stage.gate || 'Gate').slice(0, 80)}`
+            );
+          }
+        }
+
+        const pdfBytes = this.renderBasicPdf(title, textLines);
+        const artifactId = `art_${crypto.randomUUID().slice(0, 12)}`;
+        const filename = `production-plan-${Date.now()}.pdf`;
+        const r2Key = `workspaces/${this.state!.userId}/${this.state!.taskId}/${artifactId}/${filename}`;
+        await this.appEnv.WORKSPACES.put(r2Key, pdfBytes, {
+          httpMetadata: { contentType: 'application/pdf' },
+        });
+
+        this.state!.outputData[`step_${step.stepNumber}`] = {
+          action: 'generate_pdf',
+          title,
+          sectionCount: sections.length,
+          timelineCount: Array.isArray(parsed.timeline) ? parsed.timeline.length : 0,
+          r2Key,
+        };
+        this.broadcast('output', { content: `PDF generated: ${filename}\n` });
+
+        return {
+          success: true,
+          tokensUsed: this.resolveTokens(response.raw, Math.max(step.estimatedTokens, 1900)),
+          message: 'PDF production plan generated',
+          artifact: {
+            id: artifactId,
+            filename,
+            mimeType: 'application/pdf',
+            size: pdfBytes.byteLength,
+            r2Key,
+            createdAt: new Date().toISOString(),
+          },
+        };
+      }
+
+      if (step.action === 'generate_deck_native') {
+        const response = await this.claude(
+          `Create a deck package for native presentation delivery.
+
+Task: ${this.state!.canonicalPrd}
+Context: ${this.context()}
+Specific ask: ${step.description}
+
+Return JSON only:
+{"title":"...","subtitle":"...","slides":[{"title":"...","bullets":["..."],"speakerNotes":"..."}],"theme":{"primary":"#hex","secondary":"#hex"}}`,
+          6000
+        );
+
+        const parsed = this.parseJsonObject(response.text, 'deck package response') as {
+          title?: string;
+          subtitle?: string;
+          slides?: Array<{ title?: string; bullets?: string[]; speakerNotes?: string }>;
+          theme?: Record<string, unknown>;
+        };
+        const deckTitle = (parsed.title || 'Launch Deck').slice(0, 120);
+        const slides = Array.isArray(parsed.slides) ? parsed.slides.slice(0, 20) : [];
+        if (slides.length === 0) {
+          throw new Error('Deck package generation did not return slides.');
+        }
+
+        const html = this.renderPresentationHtml(deckTitle, parsed.subtitle || '', slides);
+        const artifactId = `art_${crypto.randomUUID().slice(0, 12)}`;
+        const baseKey = `workspaces/${this.state!.userId}/${this.state!.taskId}/${artifactId}`;
+        const htmlKey = `${baseKey}/deck-preview.html`;
+        const packageKey = `${baseKey}/deck-native.json`;
+        await this.appEnv.WORKSPACES.put(htmlKey, html, { httpMetadata: { contentType: 'text/html' } });
+        await this.appEnv.WORKSPACES.put(
+          packageKey,
+          JSON.stringify(
+            {
+              title: deckTitle,
+              subtitle: parsed.subtitle || '',
+              slides,
+              theme: parsed.theme || {},
+              format: 'native_deck_package_v1',
+            },
+            null,
+            2
+          ),
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+
+        this.state!.outputData[`step_${step.stepNumber}`] = {
+          action: 'generate_deck_native',
+          title: deckTitle,
+          slideCount: slides.length,
+          packageKey,
+          previewKey: htmlKey,
+        };
+        this.broadcast('output', { content: `Deck package generated: ${deckTitle}\n` });
+
+        return {
+          success: true,
+          tokensUsed: this.resolveTokens(response.raw, Math.max(step.estimatedTokens, 2200)),
+          message: 'Deck package generated',
+          artifact: {
+            id: artifactId,
+            filename: 'deck-native.json',
+            mimeType: 'application/json',
+            size: new TextEncoder().encode(JSON.stringify({ title: deckTitle, slides })).length,
+            r2Key: packageKey,
+            createdAt: new Date().toISOString(),
+          },
+        };
+      }
+
+      if (step.action === 'generate_brand_assets') {
+        const response = await this.claude(
+          `Generate a compact brand asset kit.
+
+Task: ${this.state!.canonicalPrd}
+Context: ${this.context()}
+Specific ask: ${step.description}
+
+Return JSON only:
+{"brandName":"...","tagline":"...","palette":{"primary":"#hex","accent":"#hex","ink":"#hex"},"voice":["...","..."],"logoConcept":"...","usage":"..."}`,
+          4200
+        );
+
+        const parsed = this.parseJsonObject(response.text, 'brand assets response') as {
+          brandName?: string;
+          tagline?: string;
+          palette?: { primary?: string; accent?: string; ink?: string };
+          voice?: string[];
+          logoConcept?: string;
+          usage?: string;
+        };
+
+        const brandName = (parsed.brandName || this.state!.instruction.slice(0, 32) || 'AgentBox Project').slice(0, 48);
+        const primary = this.normalizeHexColor(parsed.palette?.primary || '#1f6feb');
+        const accent = this.normalizeHexColor(parsed.palette?.accent || '#91c9ac');
+        const ink = this.normalizeHexColor(parsed.palette?.ink || '#0f172a');
+        const logoSvg = this.renderLogoSvg(brandName, primary, accent, ink);
+
+        const artifactId = `art_${crypto.randomUUID().slice(0, 12)}`;
+        const baseKey = `workspaces/${this.state!.userId}/${this.state!.taskId}/${artifactId}`;
+        const logoKey = `${baseKey}/logo.svg`;
+        const brandGuideKey = `${baseKey}/brand-guide.json`;
+        await this.appEnv.WORKSPACES.put(logoKey, logoSvg, { httpMetadata: { contentType: 'image/svg+xml' } });
+        await this.appEnv.WORKSPACES.put(
+          brandGuideKey,
+          JSON.stringify(
+            {
+              brandName,
+              tagline: parsed.tagline || '',
+              palette: { primary, accent, ink },
+              voice: Array.isArray(parsed.voice) ? parsed.voice.slice(0, 6) : [],
+              logoConcept: parsed.logoConcept || '',
+              usage: parsed.usage || '',
+              format: 'brand_assets_v1',
+            },
+            null,
+            2
+          ),
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+
+        this.state!.outputData[`step_${step.stepNumber}`] = {
+          action: 'generate_brand_assets',
+          brandName,
+          palette: { primary, accent, ink },
+          logoKey,
+          brandGuideKey,
+        };
+        this.broadcast('output', { content: `Brand asset kit generated for ${brandName}\n` });
+
+        return {
+          success: true,
+          tokensUsed: this.resolveTokens(response.raw, Math.max(step.estimatedTokens, 1500)),
+          message: 'Brand asset kit generated',
+          artifact: {
+            id: artifactId,
+            filename: 'logo.svg',
+            mimeType: 'image/svg+xml',
+            size: new TextEncoder().encode(logoSvg).length,
+            r2Key: logoKey,
+            createdAt: new Date().toISOString(),
+          },
         };
       }
 
@@ -2024,6 +2642,15 @@ Respond ONLY with JSON in this exact format:
     return [...deduped];
   }
 
+  private fingerprint(input: string): string {
+    let hash = 2166136261;
+    for (let i = 0; i < input.length; i += 1) {
+      hash ^= input.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return `fnv1a_${(hash >>> 0).toString(16).padStart(8, '0')}`;
+  }
+
   private stripHtml(raw: string): string {
     return raw
       .replace(/<script[\s\S]*?<\/script>/gi, ' ')
@@ -2093,6 +2720,118 @@ Respond ONLY with JSON in this exact format:
 </html>`;
   }
 
+  private renderBasicPdf(title: string, lines: string[]): Uint8Array {
+    const maxLines = 140;
+    const sanitizedTitle = this.escapePdfText(title.slice(0, 120));
+    const sanitizedLines = lines
+      .map((line) => this.escapePdfText(String(line).slice(0, 220)))
+      .filter((line) => line.length > 0)
+      .slice(0, maxLines);
+
+    const commands: string[] = [];
+    commands.push('BT');
+    commands.push('/F1 20 Tf');
+    commands.push('56 754 Td');
+    commands.push(`(${sanitizedTitle}) Tj`);
+    commands.push('ET');
+
+    let y = 724;
+    for (const line of sanitizedLines) {
+      if (y < 56) break;
+      commands.push('BT');
+      commands.push('/F1 11 Tf');
+      commands.push(`56 ${y} Td`);
+      commands.push(`(${line}) Tj`);
+      commands.push('ET');
+      y -= 14;
+    }
+
+    const streamBody = commands.join('\n');
+    const streamObject = `<< /Length ${streamBody.length} >>\nstream\n${streamBody}\nendstream`;
+    const objects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      streamObject,
+    ];
+
+    return this.buildPdfDocument(objects);
+  }
+
+  private buildPdfDocument(objects: string[]): Uint8Array {
+    let output = '%PDF-1.4\n%AgentBox\n';
+    const offsets: number[] = [0];
+
+    for (let i = 0; i < objects.length; i += 1) {
+      offsets.push(output.length);
+      output += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`;
+    }
+
+    const xrefStart = output.length;
+    output += `xref\n0 ${objects.length + 1}\n`;
+    output += '0000000000 65535 f \n';
+    for (let i = 1; i < offsets.length; i += 1) {
+      output += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+    }
+    output += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n`;
+    output += `startxref\n${xrefStart}\n%%EOF\n`;
+    return new TextEncoder().encode(output);
+  }
+
+  private escapePdfText(input: string): string {
+    return input
+      .replace(/\\/g, '\\\\')
+      .replace(/\(/g, '\\(')
+      .replace(/\)/g, '\\)')
+      .replace(/[^\x20-\x7E]/g, ' ');
+  }
+
+  private normalizeHexColor(value: string): string {
+    const input = String(value || '').trim();
+    const withHash = input.startsWith('#') ? input : `#${input}`;
+    if (/^#[0-9a-fA-F]{6}$/.test(withHash)) return withHash.toLowerCase();
+    if (/^#[0-9a-fA-F]{3}$/.test(withHash)) {
+      const short = withHash.slice(1).toLowerCase();
+      return `#${short[0]}${short[0]}${short[1]}${short[1]}${short[2]}${short[2]}`;
+    }
+    return '#1f6feb';
+  }
+
+  private renderLogoSvg(brandName: string, primary: string, accent: string, ink: string): string {
+    const safeName = this.escapeXml(brandName.trim() || 'AgentBox');
+    const initials = this.escapeXml(
+      (brandName.match(/[A-Za-z0-9]+/g) || [])
+        .slice(0, 2)
+        .map((token) => token[0]?.toUpperCase() || '')
+        .join('') || 'AB'
+    );
+
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="240" viewBox="0 0 720 240" role="img" aria-label="${safeName} logo">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="${primary}" />
+      <stop offset="100%" stop-color="${accent}" />
+    </linearGradient>
+  </defs>
+  <rect width="720" height="240" rx="28" fill="#ffffff" />
+  <rect x="24" y="24" width="192" height="192" rx="30" fill="url(#bg)" />
+  <circle cx="120" cy="120" r="62" fill="none" stroke="#ffffff" stroke-width="10" opacity="0.95" />
+  <text x="120" y="136" text-anchor="middle" fill="#ffffff" font-size="52" font-family="Avenir Next, Segoe UI, sans-serif" font-weight="700">${initials}</text>
+  <text x="244" y="110" fill="${ink}" font-size="56" font-family="Avenir Next, Segoe UI, sans-serif" font-weight="700">${safeName}</text>
+  <rect x="244" y="132" width="260" height="10" rx="5" fill="${accent}" />
+</svg>`;
+  }
+
+  private escapeXml(input: string): string {
+    return input
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   private parseJsonObject(text: string, source: string): Record<string, unknown> {
     const normalized = text.trim();
     const candidates: string[] = [];
@@ -2133,7 +2872,12 @@ Respond ONLY with JSON in this exact format:
 
   private phaseForAction(action: string): Phase {
     if (action === 'human_task') return 'decide';
-    if (['build_frontend', 'write_file', 'build_presentation', 'mobile_release'].includes(action)) return 'deliver';
+    if (
+      ['build_frontend', 'write_file', 'build_presentation', 'generate_pdf', 'generate_deck_native', 'generate_brand_assets', 'mobile_release'].includes(
+        action
+      )
+    )
+      return 'deliver';
     return 'execute';
   }
 
@@ -2250,8 +2994,7 @@ Respond ONLY with JSON in this exact format:
   private resolveSseOrigin(request: Request): string {
     const origin = request.headers.get('Origin');
     const allowedOrigins = parseAllowedOrigins(this.appEnv.ALLOWED_ORIGINS);
-    if (origin && allowedOrigins.includes(origin)) return origin;
-    return allowedOrigins[0] || '*';
+    return resolveAllowedOrigin(origin, allowedOrigins) || '*';
   }
 
   private nextEventSequence(): number {

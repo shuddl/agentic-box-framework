@@ -1,5 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const PLAYWRIGHT_PORT = Number(process.env.PLAYWRIGHT_PORT || 3001);
+const PLAYWRIGHT_BASE_URL = `http://localhost:${PLAYWRIGHT_PORT}`;
+
 export default defineConfig({
   testDir: './tests',
   timeout: 30_000,
@@ -9,7 +12,7 @@ export default defineConfig({
   workers: process.env.CI ? 1 : undefined,
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
   use: {
-    baseURL: 'http://localhost:3001',
+    baseURL: PLAYWRIGHT_BASE_URL,
     trace: 'on-first-retry',
   },
   projects: [
@@ -19,11 +22,12 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npm run dev -- --port 3001',
-    url: 'http://localhost:3001',
+    command: `npm run dev -- --port ${PLAYWRIGHT_PORT}`,
+    url: PLAYWRIGHT_BASE_URL,
     reuseExistingServer: !process.env.CI,
+    timeout: 120_000,
     env: {
-      NEXT_PUBLIC_API_URL: 'http://localhost:3001',
+      NEXT_PUBLIC_API_URL: PLAYWRIGHT_BASE_URL,
       NEXT_PUBLIC_DEV_USER_ID: 'owner',
       NEXT_PUBLIC_ENABLE_CLERK_AUTH: 'false',
     },

@@ -186,6 +186,7 @@ npm run build
 - `CLERK_SECRET_KEY`
 - `NEXT_PUBLIC_ENABLE_CLERK_AUTH`
 - `NEXT_PUBLIC_CLERK_TOKEN_TEMPLATE`
+- `NEXT_PUBLIC_CLERK_USE_TOKEN_TEMPLATE` (optional, default `false`)
 
 ## Production Gaps (Current)
 

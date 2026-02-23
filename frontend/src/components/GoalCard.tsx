@@ -1,6 +1,7 @@
 'use client';
 
 import type { Goal } from '@/types';
+import { API_BASE } from '@/lib/api-base';
 
 const STATUS_LABELS: Record<string, string> = {
   queued: 'Queued',
@@ -20,8 +21,6 @@ const PRIORITY_CLASS: Record<string, string> = {
   medium: 'text-[var(--accent)]',
   low: 'text-[var(--muted-foreground)]',
 };
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8787';
 
 export function GoalCard({ goal }: { goal: Goal }) {
   const isActive = ['planning', 'building', 'deploying', 'growing', 'operating'].includes(goal.status);

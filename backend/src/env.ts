@@ -29,3 +29,52 @@ export function parseAllowedOrigins(raw: string | undefined): string[] {
   if (!raw) return [];
   return raw.split(',').map((v) => v.trim()).filter(Boolean);
 }
+
+function parseOriginUrl(value: string): URL | null {
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+}
+
+function isPagesPreviewMatch(origin: URL, allowed: URL): boolean {
+  if (origin.protocol !== allowed.protocol) return false;
+  if (!allowed.hostname.endsWith('.pages.dev')) return false;
+  return origin.hostname === allowed.hostname || origin.hostname.endsWith(`.${allowed.hostname}`);
+}
+
+function isWildcardAllowedMatch(origin: URL, allowedOrigin: string): boolean {
+  const wildcard = allowedOrigin.match(/^(https?):\/\/\*\.(.+)$/i);
+  if (!wildcard) return false;
+  const protocol = `${wildcard[1].toLowerCase()}:`;
+  const hostSuffix = wildcard[2].toLowerCase();
+  if (origin.protocol.toLowerCase() !== protocol) return false;
+  const host = origin.hostname.toLowerCase();
+  return host === hostSuffix || host.endsWith(`.${hostSuffix}`);
+}
+
+export function isAllowedOrigin(origin: string, allowedOrigins: string[]): boolean {
+  if (!origin) return false;
+
+  for (const candidate of allowedOrigins) {
+    if (origin === candidate) return true;
+
+    const originUrl = parseOriginUrl(origin);
+    if (!originUrl) return false;
+
+    const allowedUrl = parseOriginUrl(candidate);
+    if (allowedUrl && isPagesPreviewMatch(originUrl, allowedUrl)) return true;
+    if (isWildcardAllowedMatch(originUrl, candidate)) return true;
+  }
+
+  return false;
+}
+
+export function resolveAllowedOrigin(origin: string | null, allowedOrigins: string[]): string | null {
+  if (origin && isAllowedOrigin(origin, allowedOrigins)) {
+    return origin;
+  }
+  if (allowedOrigins.length > 0) return allowedOrigins[0];
+  return null;
+}

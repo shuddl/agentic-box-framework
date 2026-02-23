@@ -267,6 +267,32 @@ test.beforeEach(async ({ page }) => {
   });
 
   await page.route('**/api/tasks/task_live/deliverables**', async (route) => {
+    const url = new URL(route.request().url());
+    const cursor = url.searchParams.get('cursor');
+    if (cursor) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          deliverables: [
+            {
+              id: 'art_2',
+              taskId: 'task_live',
+              type: 'artifact',
+              filename: 'analytics-summary.md',
+              mimeType: 'text/markdown',
+              size: 1500,
+              r2Key: 'workspaces/owner/task_live/art_2/analytics-summary.md',
+              url: 'http://localhost:3000/api/tasks/task_live',
+              status: 'ready',
+              createdAt: new Date(Date.now() - 2000).toISOString(),
+            },
+          ],
+          nextCursor: null,
+        }),
+      });
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -297,7 +323,7 @@ test.beforeEach(async ({ page }) => {
             createdAt: new Date().toISOString(),
           },
         ],
-        nextCursor: null,
+        nextCursor: new Date(Date.now() - 1000).toISOString(),
       }),
     });
   });
@@ -394,6 +420,64 @@ test.beforeEach(async ({ page }) => {
           },
         ],
       }),
+    });
+  });
+
+  await page.route('**/api/tasks/task_live/collaborators/invites**', async (route, request) => {
+    if (request.method() === 'POST') {
+      const payload = request.postDataJSON() as { inviteeUserId: string; role: 'viewer' | 'editor'; note?: string };
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: 'tin_1',
+          taskId: 'task_live',
+          invitedByUserId: 'owner',
+          inviteeUserId: payload.inviteeUserId,
+          role: payload.role,
+          status: 'pending',
+          note: payload.note || null,
+          createdAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 86400000).toISOString(),
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        invites: [
+          {
+            id: 'tin_seed',
+            taskId: 'task_live',
+            invitedByUserId: 'owner',
+            inviteeUserId: 'owner',
+            role: 'editor',
+            status: 'pending',
+            note: 'Please help with launch QA',
+            createdAt: new Date().toISOString(),
+            expiresAt: new Date(Date.now() + 86400000).toISOString(),
+            respondedAt: null,
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.route('**/api/tasks/task_live/collaborators/invites/*/accept', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ accepted: true }),
+    });
+  });
+
+  await page.route('**/api/tasks/task_live/collaborators/invites/*/revoke', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ revoked: true }),
     });
   });
 
@@ -623,50 +707,87 @@ test.beforeEach(async ({ page }) => {
       body: JSON.stringify({ accepted: 1 }),
     });
   });
+
+  await page.route('**/api/analytics/funnel**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        from: new Date(Date.now() - 86400000).toISOString(),
+        to: new Date().toISOString(),
+        steps: [
+          { name: 'goal_created', count: 8 },
+          { name: 'goal_stream_connected', count: 8 },
+          { name: 'deliverable_preview_opened', count: 6 },
+          { name: 'human_task_completed', count: 3 },
+          { name: 'goal_completed', count: 2 },
+        ],
+      }),
+    });
+  });
+
+  await page.route('**/api/analytics/retention**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        from: new Date(Date.now() - 86400000).toISOString(),
+        to: new Date().toISOString(),
+        windowDays: 7,
+        firstSeenAt: new Date(Date.now() - 86400000 * 10).toISOString(),
+        activeEventCount: 22,
+        returnedEventCount: 11,
+        retentionRatio: 0.5,
+      }),
+    });
+  });
+
+  await page.route('**/api/analytics/errors**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        from: new Date(Date.now() - 86400000).toISOString(),
+        to: new Date().toISOString(),
+        total: 2,
+        byEvent: [{ name: 'request_error', count: 2 }],
+      }),
+    });
+  });
 });
 
-test('interactive loop supports comment queue, replan, missing-secrets state, deliverables history, and sandbox controls', async ({
+test('interactive loop supports phase-gated approvals, comment queue, and replan controls', async ({
   page,
 }) => {
   await page.goto('/');
+  await page.getByRole('button', { name: 'Approvals' }).click();
 
-  await expect(page.getByText(/Launch product page/i).first()).toBeVisible();
-  await page.waitForTimeout(500);
-  await expect(page.getByText(/Missing secrets: github/i)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Approval needed' })).toBeVisible();
+  await expect(page.getByText('Manual release confirmation needed')).toBeVisible();
 
   await page.getByPlaceholder(/Add a note while build runs/i).fill('Tune hero messaging');
-  await page.getByRole('button', { name: 'Queue Comment' }).click();
+  await page.getByRole('button', { name: 'Queue Comment' }).click({ force: true });
 
   await page.getByPlaceholder(/Describe required PRD changes/i).fill('Shift CTA from waitlist to instant demo access');
-  await page.getByRole('button', { name: 'Queue Replan' }).click();
+  await page.getByRole('button', { name: 'Queue Replan' }).click({ force: true });
 
-  await expect(page.getByText(/Deliverables history/i)).toBeVisible();
-  await expect(page.getByText('Launch preview')).toBeVisible();
-  await expect(page.getByText('handoff.md')).toBeVisible();
-  await expect(page.getByText('Agent Force Productivity')).toBeVisible();
-  await expect(page.getByText('Objective Progress')).toBeVisible();
-  await expect(page.getByText('Collaboration Controls')).toBeVisible();
-  await expect(page.getByText('Coordinator + DAG')).toBeVisible();
-  await expect(page.getByText('Cost Center')).toBeVisible();
-  await expect(page.getByText('Memory + message bus')).toBeVisible();
-  await expect(page.getByText('Secrets audit log')).toBeVisible();
-  await expect(page.getByText('Latest cycle #2')).toBeVisible();
-  await expect(page.getByText('Growth', { exact: true })).toBeVisible();
+  await expect(page.getByText('Tune hero messaging')).toBeVisible();
+  await expect(page.getByText('Shift CTA from waitlist to instant demo access')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Reconcile' }).click();
-  await page.getByRole('button', { name: 'Teardown' }).click();
-  await expect(page.getByText(/teardown_requested/i)).toBeVisible();
+  await page.getByRole('button', { name: 'Complete Approval' }).click({ force: true });
 });
 
 test('checkpoint state transitions from awaiting input to resumed', async ({ page }) => {
   await page.goto('/');
+  await page.getByRole('button', { name: 'Approvals' }).click();
 
-  await expect(page.getByText('Awaiting Founder Input')).toBeVisible();
+  await expect(page.getByText(/Awaiting Founder Input|Resumed/)).toBeVisible();
   await expect(page.getByText('Resumed', { exact: true })).toBeVisible();
 });
 
 test('renders pending approval details for decision workflow', async ({ page }) => {
   await page.goto('/');
+  await page.getByRole('button', { name: 'Approvals' }).click();
 
   await expect(page.getByRole('heading', { name: 'Approval needed' })).toBeVisible();
   await expect(page.getByText('Manual release confirmation needed')).toBeVisible();

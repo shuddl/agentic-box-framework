@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '@/store';
 import { createGoal } from '@/lib/api';
 import type { GoalPriority, GoalType } from '@/types';
+import { PrimaryButton, SecondaryButton, SectionHeader, Timeline, type TimelineItem } from '@/components/dashboard/ui';
 
 const GOAL_TYPES: { value: GoalType; label: string }[] = [
   { value: 'build', label: 'Build' },
@@ -51,6 +52,21 @@ type PreviewPlan = {
   phases: string[];
   deliverables: string[];
   guardrails: string[];
+  timeline: Array<{
+    id: string;
+    label: string;
+    start: number;
+    span: number;
+    duration: string;
+    owner: string;
+    gate: string;
+  }>;
+  productionPlan: Array<{
+    track: string;
+    owner: string;
+    objective: string;
+    acceptance: string;
+  }>;
   tokenSafety: string;
 };
 
@@ -96,12 +112,63 @@ function buildPreviewPlan(
     'Require explicit founder approval before token-consuming execution.',
   ];
 
+  const ownerMap: Record<GoalType, string[]> = {
+    build: ['Product Design', 'Frontend Systems', 'Agent Runtime', 'Launch Ops'],
+    grow: ['Growth Strategy', 'Experiment Ops', 'Agent Runtime', 'Launch Ops'],
+    operate: ['Operations', 'Reliability', 'Agent Runtime', 'Launch Ops'],
+    custom: ['Strategy', 'Execution', 'Agent Runtime', 'Launch Ops'],
+  };
+  const durations = ['0-1d', '1-3d', '3-5d', '5-7d'];
+
+  const timeline = phases.map((phase, index) => {
+    const start = Math.round((index / phases.length) * 100);
+    const span = Math.max(18, Math.round(100 / phases.length) - 4);
+    return {
+      id: `timeline_${index + 1}`,
+      label: phase,
+      start,
+      span: Math.min(span, 100 - start),
+      duration: durations[index] || `${index + 1}d`,
+      owner: ownerMap[type][index] || 'Execution',
+      gate: checkpointMode === 'phase' ? 'Founder checkpoint' : 'Milestone checkpoint',
+    };
+  });
+
+  const productionPlan = [
+    {
+      track: 'Experience',
+      owner: ownerMap[type][0] || 'Product',
+      objective: `Ship a clear user-facing surface for "${title || 'the launch goal'}" with measurable onboarding flow.`,
+      acceptance: 'Blueprint, CTA flow, and empty/error/loading states defined.',
+    },
+    {
+      track: 'Runtime',
+      owner: 'Agent Runtime',
+      objective: 'Compile capability graph, enforce runtime policy, and set quality gates before heavy execution.',
+      acceptance: 'Policy, evaluator, and retry envelopes confirmed before build kickoff.',
+    },
+    {
+      track: 'Delivery',
+      owner: ownerMap[type][2] || 'Execution',
+      objective: `Produce ${deliverableType.toLowerCase()} plus handoff-ready artifacts with provenance.`,
+      acceptance: 'Primary artifact passes quality gate and appears in deliverables history.',
+    },
+    {
+      track: 'Launch Ops',
+      owner: 'Launch Ops',
+      objective: 'Prepare rollback, smoke checks, and incident path before release exposure.',
+      acceptance: 'Operational checklist complete with explicit go/no-go criteria.',
+    },
+  ];
+
   return {
     title: title || 'Launch a high-conversion product surface',
     summary,
     phases,
     deliverables,
     guardrails,
+    timeline,
+    productionPlan,
     tokenSafety: 'Estimated token burn before Begin Development: 0',
   };
 }
@@ -109,7 +176,7 @@ function buildPreviewPlan(
 function assistantFollowUp(plan: PreviewPlan): ChatMessage {
   return {
     role: 'agent',
-    text: `Blueprint ready. I mapped ${plan.phases.length} phases and a live capability preview path.`,
+    text: `Blueprint ready. I mapped ${plan.phases.length} phases plus a visual timeline and production plan before build.`,
     detail: 'Refine the scope in chat or click Begin Development when ready.',
   };
 }
@@ -140,6 +207,53 @@ export function GoalInput({ onGoalCreated }: { onGoalCreated?: (goalId: string) 
 
   const addGoal = useStore((s) => s.addGoal);
   const addActivity = useStore((s) => s.addActivity);
+
+  const previewTimelineItems = useMemo<TimelineItem[]>(
+    () =>
+      previewPlan
+        ? [
+            {
+              id: 'intent',
+              title: 'Intent',
+              summary: previewPlan.phases[0] || 'Goal intake',
+              detail: previewPlan.productionPlan[0]?.objective || 'Define launch objective and desired conversion path.',
+              status: 'done',
+            },
+            {
+              id: 'blueprint',
+              title: 'Blueprint',
+              summary: previewPlan.phases[1] || 'Experience blueprint',
+              detail: previewPlan.productionPlan[1]?.objective || 'Preview artifacts and confirm guardrails before execution.',
+              status: 'active',
+              defaultOpen: true,
+            },
+            {
+              id: 'execution',
+              title: 'Execution',
+              summary: previewPlan.phases[2] || 'Execution handoff',
+              detail: previewPlan.productionPlan[2]?.objective || 'Run build steps with runtime policies and checkpoints.',
+              status: 'upcoming',
+            },
+            {
+              id: 'approval',
+              title: 'Approval',
+              summary: 'Founder review checkpoint',
+              detail: previewPlan.summary,
+              status: 'upcoming',
+            },
+            {
+              id: 'delivery',
+              title: 'Delivery',
+              summary: previewPlan.phases[3] || 'Delivery handoff',
+              detail:
+                previewPlan.productionPlan[3]?.acceptance ||
+                'Ship final deliverables and operational checklist once approved.',
+              status: 'upcoming',
+            },
+          ]
+        : [],
+    [previewPlan]
+  );
 
   useEffect(
     () => () => {
@@ -249,16 +363,19 @@ export function GoalInput({ onGoalCreated }: { onGoalCreated?: (goalId: string) 
 
   return (
     <div className="panel-strong surface-glow p-4">
-      <div className="flex items-center justify-between mb-3">
-        <div>
-          <h3 className="text-sm display-face text-[var(--foreground)]">Conversation-First Command Intake</h3>
+      <div className="mb-3">
+        <SectionHeader
+          title="Unified Goal Composer"
+          subtitle="Describe goal -> preview blueprint -> begin development when ready."
+        />
+        <div className="flex items-center justify-between gap-2">
           <p className="mono-face text-[10px] text-[var(--muted-foreground)] uppercase tracking-[0.08em]">
             Foundation first, execution after approval
           </p>
-        </div>
         <span className="text-[10px] rounded-full border border-[var(--ok)]/40 bg-[rgba(145,201,172,0.12)] px-2 py-1 text-[var(--ok)]">
           0 token burn before launch
         </span>
+        </div>
       </div>
 
       <div className="rounded-xl border border-[var(--border)] bg-[linear-gradient(180deg,rgba(255,255,255,0.05),rgba(255,255,255,0.02))] p-2 max-h-[196px] overflow-y-auto space-y-2">
@@ -316,11 +433,6 @@ export function GoalInput({ onGoalCreated }: { onGoalCreated?: (goalId: string) 
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
             e.preventDefault();
-            void handleSubmit();
-            return;
-          }
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
             previewGoalFlow(input);
           }
         }}
@@ -330,7 +442,7 @@ export function GoalInput({ onGoalCreated }: { onGoalCreated?: (goalId: string) 
       />
 
       <div className="flex items-center justify-between mt-2">
-        <span className="mono-face text-[10px] text-[var(--muted-foreground)]">Enter previews · Cmd/Ctrl+Enter launches</span>
+        <span className="mono-face text-[10px] text-[var(--muted-foreground)]">Cmd/Ctrl+Enter to preview blueprint</span>
         <button
           onClick={() => setShowAdvancedControls((value) => !value)}
           className="text-[10px] px-2.5 py-1 rounded-full border border-[var(--border)] text-[var(--foreground-soft)] hover:text-[var(--foreground)] transition-colors"
@@ -351,16 +463,6 @@ export function GoalInput({ onGoalCreated }: { onGoalCreated?: (goalId: string) 
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mt-2">
             <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
-              <p className="mono-face text-[9px] uppercase tracking-[0.08em] text-[var(--muted-foreground)]">Phases</p>
-              <ul className="space-y-1 mt-1">
-                {previewPlan.phases.map((phase) => (
-                  <li key={phase} className="text-[11px] text-[var(--foreground-soft)]">
-                    {phase}
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
               <p className="mono-face text-[9px] uppercase tracking-[0.08em] text-[var(--muted-foreground)]">Deliverables</p>
               <ul className="space-y-1 mt-1">
                 {previewPlan.deliverables.map((item) => (
@@ -379,6 +481,10 @@ export function GoalInput({ onGoalCreated }: { onGoalCreated?: (goalId: string) 
                   </li>
                 ))}
               </ul>
+            </div>
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2 md:col-span-2">
+              <p className="mono-face text-[9px] uppercase tracking-[0.08em] text-[var(--muted-foreground)] mb-1">Timeline</p>
+              <Timeline items={previewTimelineItems} />
             </div>
           </div>
         </div>
@@ -567,20 +673,18 @@ export function GoalInput({ onGoalCreated }: { onGoalCreated?: (goalId: string) 
       <div className="flex items-center justify-between mt-3 pt-3 border-t border-[var(--border)]">
         <span className="mono-face text-[10px] text-[var(--muted-foreground)]">Preview first. Launch only when confident.</span>
         <div className="flex items-center gap-2">
-          <button
+          <SecondaryButton
             onClick={() => previewGoalFlow(input)}
             disabled={!input.trim() || isPreviewing || isSubmitting}
-            className="px-3 py-1.5 text-xs rounded-full border border-[var(--border)] text-[var(--foreground-soft)] hover:text-[var(--foreground)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           >
             {isPreviewing ? 'Mapping...' : 'Show Build Blueprint'}
-          </button>
-          <button
+          </SecondaryButton>
+          <PrimaryButton
             onClick={() => void handleSubmit()}
             disabled={!input.trim() || isSubmitting || !previewPlan}
-            className="px-4 py-1.5 text-xs font-medium rounded-full border border-[var(--accent)] text-[var(--foreground)] hover:bg-[var(--surface-strong)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           >
             {isSubmitting ? 'Launching...' : 'Begin Development'}
-          </button>
+          </PrimaryButton>
         </div>
       </div>
     </div>

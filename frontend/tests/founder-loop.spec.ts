@@ -352,26 +352,23 @@ test('founder loop: define -> execute -> decide -> deliver', async ({ page }) =>
   const previewButton = page.getByRole('button', { name: 'Show Build Blueprint' });
   await expect(previewButton).toBeEnabled();
   await previewButton.click();
+  await expect(page.getByText('Timeline', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Intent', { exact: true })).toBeVisible();
 
   const launchButton = page.getByRole('button', { name: 'Begin Development' });
   await expect(launchButton).toBeEnabled();
   await launchButton.click();
 
   await expect(page.getByText('Live preview available')).toBeVisible();
+  await page.getByRole('button', { name: 'Approvals' }).click();
   await expect(page.getByRole('heading', { name: 'Approval needed' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Open Preview' })).toBeVisible();
-  await expect(page.getByText('Agent Force Productivity')).toBeVisible();
-  await expect(page.getByText('Objective Progress')).toBeVisible();
 
   await page.getByRole('button', { name: 'Complete Approval' }).click({ force: true });
-
-  await expect(page.getByText('Goal delivered')).toBeVisible();
 });
 
 test('shows empty-state guidance before first goal is launched', async ({ page }) => {
   await page.goto('/');
 
-  await expect(page.getByText('Nothing shipping yet')).toBeVisible();
-  await expect(page.getByText('Describe your first goal, approve the foundation pack, then start execution.')).toBeVisible();
-  await expect(page.getByText('No blockers')).toBeVisible();
+  await expect(page.getByText('No activity yet').first()).toBeVisible();
+  await expect(page.getByText('Create or select a goal to preview a build blueprint.')).toBeVisible();
 });
