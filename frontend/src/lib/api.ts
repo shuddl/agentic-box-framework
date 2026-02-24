@@ -694,6 +694,16 @@ export async function createGoalComment(
   });
 }
 
+export async function sendIntakeAction(
+  goalId: string,
+  action: Record<string, unknown>
+): Promise<{ ok: boolean }> {
+  return request(`/api/tasks/${goalId}/intake`, {
+    method: 'POST',
+    body: JSON.stringify(action),
+  });
+}
+
 export async function replanGoal(goalId: string, prdDelta: string): Promise<{ accepted: boolean; id: string }> {
   return request(`/api/tasks/${goalId}/replan`, {
     method: 'POST',

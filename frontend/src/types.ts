@@ -129,9 +129,70 @@ export interface ActivityEvent {
   timestamp: string;
 }
 
+// === Intake engine types ===
+
+export type DesignPhilosophy = 'void_glass' | 'editorial_precision' | 'raw_signal' | 'terra_warmth' | 'neon_flux';
+
+export interface IntakeOption {
+  id: string;
+  label: string;
+  description: string;
+  previewHtml?: string;
+}
+
+export interface IntakeQuestion {
+  id: string;
+  question: string;
+  type: 'single_choice' | 'multi_choice' | 'freeform' | 'philosophy';
+  required: boolean;
+  options?: IntakeOption[];
+}
+
+export interface PrdPage {
+  name: string;
+  path: string;
+  sections: string[];
+}
+
+export interface PhaseGate {
+  phase: number;
+  name: string;
+  acceptanceCriteria: string[];
+}
+
+export interface CanonicalPrd {
+  appName: string;
+  tagline: string;
+  designPhilosophy: DesignPhilosophy;
+  pages: PrdPage[];
+  phaseGates: PhaseGate[];
+  designTokens: Record<string, string>;
+  fontImports: string;
+  priceCents: number;
+  estimatedTokens: number;
+}
+
+export interface PhaseCheckpointData {
+  phase: number;
+  phaseName: string;
+  criteria: Array<{ criterion: string; status: 'pass' | 'warn' | 'fail'; detail: string }>;
+  overallStatus: 'pass' | 'warn' | 'fail';
+  previewUrl?: string;
+}
+
 // === Builder UI types (new) ===
 
-export type ChatMessageType = 'user' | 'assistant' | 'progress' | 'approval' | 'version' | 'error' | 'variants';
+export type ChatMessageType =
+  | 'user'
+  | 'assistant'
+  | 'progress'
+  | 'approval'
+  | 'version'
+  | 'error'
+  | 'variants'
+  | 'intake_question'
+  | 'intake_prd_review'
+  | 'phase_checkpoint';
 
 export interface BuildStep {
   id: string;
@@ -159,5 +220,13 @@ export interface ChatMessage {
   versionLabel?: string;
   previewUrl?: string;
   variants?: VariantInfo[];
+  // Intake fields
+  intakeQuestions?: IntakeQuestion[];
+  intakeRound?: number;
+  intakeTotalRounds?: number;
+  intakePrd?: CanonicalPrd;
+  intakePriceCents?: number;
+  intakeIsSmartShortcut?: boolean;
+  phaseCheckpoint?: PhaseCheckpointData;
   timestamp: string;
 }

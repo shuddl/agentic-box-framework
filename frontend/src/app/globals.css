@@ -188,6 +188,157 @@ body {
   }
 }
 
+/* ======================================================
+   DESIGN PHILOSOPHY THEMES
+   Applied via html[data-theme="..."] by useStreamToChat
+   600ms cinematic transition on theme switch
+   ====================================================== */
+
+/* Theme transition class (JS adds/removes) */
+html.theme-transitioning,
+html.theme-transitioning * {
+  transition:
+    background-color 600ms cubic-bezier(0.4, 0, 0.2, 1),
+    color 600ms cubic-bezier(0.4, 0, 0.2, 1),
+    border-color 600ms cubic-bezier(0.4, 0, 0.2, 1),
+    box-shadow 600ms cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+/* Philosophy 1: Void Glass — dark obsidian + electric blue */
+html[data-theme="void_glass"] {
+  --bg-primary: #050508;
+  --bg-secondary: #0d0d14;
+  --bg-tertiary: #13131e;
+  --bg-hover: #1a1a2a;
+  --text-primary: #e8e8f0;
+  --text-secondary: #6666a0;
+  --text-tertiary: #3a3a5c;
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-soft: rgba(59,130,246,0.08);
+  --accent-glow: rgba(59,130,246,0.20);
+  --border: rgba(100,100,255,0.07);
+  --border-hover: rgba(100,100,255,0.14);
+  --border-strong: rgba(100,100,255,0.22);
+  --surface: rgba(59,130,246,0.04);
+  --surface-hover: rgba(59,130,246,0.08);
+}
+
+/* Philosophy 2: Editorial Precision — pure white with ink black */
+html[data-theme="editorial_precision"] {
+  --bg-primary: #fafafa;
+  --bg-secondary: #f4f4f4;
+  --bg-tertiary: #ebebeb;
+  --bg-hover: #e0e0e0;
+  --text-primary: #111111;
+  --text-secondary: #666666;
+  --text-tertiary: #aaaaaa;
+  --accent: #111111;
+  --accent-hover: #333333;
+  --accent-soft: rgba(17,17,17,0.06);
+  --accent-glow: rgba(17,17,17,0.10);
+  --border: rgba(0,0,0,0.08);
+  --border-hover: rgba(0,0,0,0.16);
+  --border-strong: rgba(0,0,0,0.26);
+  --surface: rgba(0,0,0,0.03);
+  --surface-hover: rgba(0,0,0,0.06);
+  --background: var(--bg-primary);
+  --foreground: var(--text-primary);
+  --muted-foreground: var(--text-secondary);
+}
+
+/* Philosophy 3: Raw Signal — terminal green on near-black */
+html[data-theme="raw_signal"] {
+  --bg-primary: #040f04;
+  --bg-secondary: #081208;
+  --bg-tertiary: #0d180d;
+  --bg-hover: #142014;
+  --text-primary: #c8f0c8;
+  --text-secondary: #5a8a5a;
+  --text-tertiary: #2e4a2e;
+  --accent: #22c55e;
+  --accent-hover: #4ade80;
+  --accent-soft: rgba(34,197,94,0.08);
+  --accent-glow: rgba(34,197,94,0.20);
+  --border: rgba(34,197,94,0.08);
+  --border-hover: rgba(34,197,94,0.16);
+  --border-strong: rgba(34,197,94,0.24);
+  --surface: rgba(34,197,94,0.04);
+  --surface-hover: rgba(34,197,94,0.08);
+}
+
+/* Philosophy 4: Terra Warmth — warm stone + deep amber */
+html[data-theme="terra_warmth"] {
+  --bg-primary: #0f0c09;
+  --bg-secondary: #161209;
+  --bg-tertiary: #1e180e;
+  --bg-hover: #261f14;
+  --text-primary: #f0e8d8;
+  --text-secondary: #9a8870;
+  --text-tertiary: #5a4e3a;
+  --accent: #d97706;
+  --accent-hover: #f59e0b;
+  --accent-soft: rgba(217,119,6,0.10);
+  --accent-glow: rgba(217,119,6,0.20);
+  --border: rgba(217,119,6,0.08);
+  --border-hover: rgba(217,119,6,0.16);
+  --border-strong: rgba(217,119,6,0.26);
+  --surface: rgba(217,119,6,0.04);
+  --surface-hover: rgba(217,119,6,0.08);
+}
+
+/* Philosophy 5: Neon Flux — deep violet + hot magenta */
+html[data-theme="neon_flux"] {
+  --bg-primary: #07030f;
+  --bg-secondary: #0d0618;
+  --bg-tertiary: #130a22;
+  --bg-hover: #1a0f2e;
+  --text-primary: #f0e0ff;
+  --text-secondary: #8060a0;
+  --text-tertiary: #4a2e6a;
+  --accent: #e040fb;
+  --accent-hover: #ea80fc;
+  --accent-soft: rgba(224,64,251,0.08);
+  --accent-glow: rgba(224,64,251,0.22);
+  --border: rgba(224,64,251,0.08);
+  --border-hover: rgba(224,64,251,0.16);
+  --border-strong: rgba(224,64,251,0.26);
+  --surface: rgba(224,64,251,0.04);
+  --surface-hover: rgba(224,64,251,0.08);
+}
+
+/* Philosophy preview cards */
+@keyframes philosophy-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-philosophy-enter {
+  animation: philosophy-enter 350ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+/* Intake question card entrance */
+@keyframes intake-card-enter {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-intake-card-enter {
+  animation: intake-card-enter 400ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
 /* Split pane divider */
 .split-divider {
   cursor: col-resize;

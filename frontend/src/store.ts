@@ -1,10 +1,11 @@
 import { create } from 'zustand';
-import type { Goal, HumanTask, ChatMessage } from './types';
+import type { Goal, HumanTask, ChatMessage, DesignPhilosophy } from './types';
 
 interface BuilderState {
   // View state
   selectedProjectId: string | null;
   previewMode: 'preview' | 'code';
+  activeTheme: DesignPhilosophy | null;
 
   // Projects (renamed from goals for builder framing, same data)
   projects: Goal[];
@@ -25,6 +26,7 @@ interface BuilderState {
   // Actions: view
   setSelectedProject: (id: string | null) => void;
   setPreviewMode: (mode: 'preview' | 'code') => void;
+  setActiveTheme: (theme: DesignPhilosophy | null) => void;
 
   // Actions: projects
   setProjects: (projects: Goal[]) => void;
@@ -50,6 +52,7 @@ interface BuilderState {
 export const useStore = create<BuilderState>((set) => ({
   selectedProjectId: null,
   previewMode: 'preview',
+  activeTheme: null,
   projects: [],
   messagesByProject: {},
   humanTasks: [],
@@ -59,6 +62,7 @@ export const useStore = create<BuilderState>((set) => ({
 
   setSelectedProject: (id) => set({ selectedProjectId: id }),
   setPreviewMode: (mode) => set({ previewMode: mode }),
+  setActiveTheme: (theme) => set({ activeTheme: theme }),
 
   setProjects: (projects) => set({ projects }),
   addProject: (project) => set((s) => ({ projects: [project, ...s.projects] })),
