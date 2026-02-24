@@ -93,6 +93,13 @@ export default {
         if (path.match(/^\/api\/tasks\/[\w-]+\/replan$/) && request.method === 'POST') {
           return handleTaskReplan(request, path.split('/')[3], env, requestContext);
         }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/files$/) && request.method === 'GET') {
+          return handleListTaskFiles(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/files\/.+/) && request.method === 'GET') {
+          const filePath = path.replace(/^\/api\/tasks\/[\w-]+\/files\//, '');
+          return handleGetTaskFile(request, path.split('/')[3], filePath, env, requestContext);
+        }
         if (path.match(/^\/api\/tasks\/[\w-]+\/deliverables$/) && request.method === 'GET') {
           return handleListTaskDeliverables(request, path.split('/')[3], env, requestContext);
         }
@@ -615,6 +622,59 @@ async function handleTaskStream(
   );
 }
 
+async function handleListTaskFiles(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const preview = await env.DB.prepare(
+    'SELECT id, r2_prefix, file_manifest FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
+  )
+    .bind(taskId)
+    .first<{ id: string; r2_prefix: string; file_manifest: string }>();
+
+  if (!preview) {
+    return json(request, env, { previewId: null, files: [] });
+  }
+
+  let files: unknown;
+  try {
+    files = JSON.parse(preview.file_manifest || '[]');
+  } catch {
+    files = [];
+  }
+  return json(request, env, { previewId: preview.id, files });
+}
+
+async function handleGetTaskFile(
+  request: Request,
+  taskId: string,
+  filePath: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const preview = await env.DB.prepare(
+    'SELECT r2_prefix FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
+  )
+    .bind(taskId)
+    .first<{ r2_prefix: string }>();
+
+  if (!preview) return json(request, env, { error: 'No preview found' }, 404);
+
+  const obj = await env.WORKSPACES.get(`${preview.r2_prefix}/${decodeURIComponent(filePath)}`);
+  if (!obj) return json(request, env, { error: 'File not found' }, 404);
+
+  const text = await obj.text();
+  return json(request, env, { path: filePath, content: text });
+}
+
 async function handleListTaskComments(
   request: Request,
   taskId: string,
@@ -690,12 +750,21 @@ async function handleCreateTaskComment(
     .bind(taskId, now, taskId)
     .run();
 
+  // For completed tasks with a preview, use lightweight iterative update
+  const taskRow = await env.DB.prepare('SELECT status FROM tasks WHERE id = ?').bind(taskId).first<{ status: string }>();
+  const hasPreview = await env.DB.prepare('SELECT id FROM previews WHERE task_id = ? LIMIT 1').bind(taskId).first();
+  const useIterate = taskRow?.status === 'completed' && hasPreview;
+
   const orchestrator = env.TASK_ORCHESTRATOR.get(env.TASK_ORCHESTRATOR.idFromName(taskId));
   await orchestrator.fetch(
-    new Request('https://internal/comment', {
+    new Request(`https://internal/${useIterate ? 'iterate' : 'comment'}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ commentId: id, message, intent, userId: requestContext.userId, createdAt: now }),
+      body: JSON.stringify(
+        useIterate
+          ? { comment: message }
+          : { commentId: id, message, intent, userId: requestContext.userId, createdAt: now }
+      ),
     })
   );
   await logMetric(env, 'comment_queue_count', 1, { taskId, userId: requestContext.userId, intent });

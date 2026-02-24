@@ -966,6 +966,21 @@ interface StreamHandlers {
     runtimePolicyId?: string | null;
     reason: string;
   }) => void;
+  onPreviewUpdated?: (data: {
+    previewUrl: string;
+    changedFiles: string[];
+    explanation: string;
+  }) => void;
+  onVariantsReady?: (data: {
+    variantGroupId: string;
+    variants: Array<{
+      id: string;
+      label: string;
+      headline: string;
+      approach: string;
+      previewUrl: string;
+    }>;
+  }) => void;
   onComplete?: (data: {
     status: string;
     totalTokens: number;
@@ -1167,6 +1182,16 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
         reason: 'Runtime policy violation',
       });
       if (remember('runtime_policy_violation', data)) handlers.onRuntimePolicyViolation?.(data);
+    });
+
+    eventSource.addEventListener('preview_updated', (e) => {
+      if (!remember('preview_updated', e.data)) return;
+      handlers.onPreviewUpdated?.(parseEventData(e.data, { previewUrl: '', changedFiles: [], explanation: '' }));
+    });
+
+    eventSource.addEventListener('variants_ready', (e) => {
+      if (!remember('variants_ready', e.data)) return;
+      handlers.onVariantsReady?.(parseEventData(e.data, { variantGroupId: '', variants: [] }));
     });
 
     eventSource.addEventListener('complete', (e) => {

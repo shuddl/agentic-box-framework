@@ -236,6 +236,35 @@ export function useStreamToChat(projectId: string | null) {
           timestamp: new Date().toISOString(),
         });
       },
+
+      onPreviewUpdated: (data) => {
+        if (data.previewUrl) {
+          const cacheBust = `${data.previewUrl}${data.previewUrl.includes('?') ? '&' : '?'}_t=${Date.now()}`;
+          setPreviewUrl(cacheBust);
+          setPreviewLoading(true);
+        }
+
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'version',
+          content: data.explanation || 'Preview updated',
+          versionLabel: `Updated ${data.changedFiles?.length || 0} file(s)`,
+          previewUrl: data.previewUrl,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onVariantsReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'variants',
+          content: `Generated ${data.variants.length} landing page variants. Click to preview each one.`,
+          variants: data.variants,
+          timestamp: new Date().toISOString(),
+        });
+      },
     });
 
     return () => {

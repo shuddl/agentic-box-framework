@@ -113,6 +113,37 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     );
   }
 
+  // Variants comparison (growth engine)
+  if (message.type === 'variants' && message.variants) {
+    return (
+      <div className="animate-message-enter max-w-[90%]">
+        <p className="mb-3 text-sm text-[var(--text-secondary)]">{message.content}</p>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {message.variants.map((v) => (
+            <button
+              key={v.id}
+              onClick={() => {
+                useStore.getState().setPreviewUrl(v.previewUrl);
+                useStore.getState().setPreviewLoading(true);
+              }}
+              className="flex flex-col gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg-secondary)] p-3 text-left transition-all hover:border-[var(--accent)] hover:shadow-md"
+            >
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+                {v.label}
+              </span>
+              <span className="text-sm font-medium text-[var(--text-primary)] line-clamp-2">
+                {v.headline}
+              </span>
+              <span className="text-xs text-[var(--text-tertiary)]">
+                {v.approach}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   // Progress message (build checklist)
   if (message.type === 'progress' && message.steps) {
     return (

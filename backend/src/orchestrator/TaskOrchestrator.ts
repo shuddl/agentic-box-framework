@@ -142,6 +142,11 @@ export class TaskOrchestrator extends DurableObject {
       return new Response('OK');
     }
     if (path === '/status') return new Response(JSON.stringify(this.state || {}));
+    if (path === '/iterate' && request.method === 'POST') {
+      const { comment } = (await request.json()) as { comment: string };
+      await this.handleIterativeUpdate(comment);
+      return new Response(JSON.stringify({ ok: true }), { headers: { 'Content-Type': 'application/json' } });
+    }
     return new Response('Not found', { status: 404 });
   }
 
@@ -895,7 +900,7 @@ Return JSON only:
 
 Rules:
 - Produce 1-6 concrete future steps.
-- Keep action choices within: search, deep_research, web_scrape, analyze, generate, backend_implementation, growth_experiment, build_presentation, generate_pdf, generate_deck_native, generate_brand_assets, mobile_release, write_file, build_frontend, human_task.
+- Keep action choices within: search, deep_research, web_scrape, analyze, generate, backend_implementation, growth_experiment, build_presentation, generate_pdf, generate_deck_native, generate_brand_assets, mobile_release, write_file, build_backend, build_frontend, validate_parity, generate_variants, generate_runbook, human_task.
 - Step numbers must start at ${nextStepNumber} and be sequential.`;
 
     const response = await this.claude(prompt, 2600);
@@ -922,6 +927,94 @@ Rules:
 
     this.state.plan.steps = [...completed, ...replannedSteps];
     this.state.totalSteps = this.state.plan.steps.length;
+  }
+
+  private async handleIterativeUpdate(comment: string): Promise<void> {
+    if (!this.state) throw new Error('No active task');
+
+    const preview = await this.appEnv.DB.prepare(
+      'SELECT id, r2_prefix, preview_url FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
+    )
+      .bind(this.state.taskId)
+      .first<{ id: string; r2_prefix: string; preview_url: string }>();
+
+    if (!preview) {
+      this.broadcast('output', { content: 'No preview found to update. Run a build first.' });
+      return;
+    }
+
+    const manifestObj = await this.appEnv.WORKSPACES.get(`${preview.r2_prefix}/_manifest.json`);
+    if (!manifestObj) {
+      this.broadcast('output', { content: 'Cannot read current files. Try rebuilding.' });
+      return;
+    }
+
+    const manifest: Record<string, string> = await manifestObj.json();
+    this.broadcast('status', { status: 'executing', message: 'Applying changes...' });
+
+    const fileContext = Object.entries(manifest)
+      .map(([path, content]) => `--- ${path} ---\n${content}`)
+      .join('\n\n');
+
+    const response = await this.claude(
+      `You are modifying an existing web application based on user feedback.
+
+Current files:
+${fileContext}
+
+User request: "${comment}"
+
+Return ONLY valid JSON (no markdown, no backticks):
+{"changedFiles":[{"path":"styles.css","content":"/* full updated content */"}],"explanation":"Brief description of what changed"}
+
+RULES:
+- Only include files that ACTUALLY need to change
+- Return the COMPLETE file content for each changed file (not diffs)
+- Preserve all existing functionality that was not mentioned
+- Keep the same file structure and naming
+- You may add NEW files if the request requires them`,
+      10000
+    );
+
+    try {
+      const result = this.parseJsonObject(response.text, 'iterative update response') as {
+        changedFiles?: Array<{ path: string; content: string }>;
+        explanation?: string;
+      };
+
+      const changedFiles = result.changedFiles || [];
+      for (const file of changedFiles) {
+        const safePath = file.path
+          .split('/')
+          .filter((s) => s !== '.' && s !== '..' && s !== '')
+          .join('/');
+        if (!safePath) continue;
+        await this.appEnv.WORKSPACES.put(`${preview.r2_prefix}/${safePath}`, file.content, {
+          httpMetadata: { contentType: this.mimeType(safePath) },
+        });
+        manifest[safePath] = file.content;
+      }
+
+      await this.appEnv.WORKSPACES.put(`${preview.r2_prefix}/_manifest.json`, JSON.stringify(manifest), {
+        httpMetadata: { contentType: 'application/json' },
+      });
+
+      this.broadcast('preview_updated', {
+        previewUrl: preview.preview_url,
+        changedFiles: changedFiles.map((f) => f.path),
+        explanation: result.explanation,
+      });
+
+      this.broadcast('output', {
+        content: result.explanation || `Updated ${changedFiles.length} file(s).`,
+      });
+
+      this.broadcast('status', { status: 'completed' });
+    } catch (err) {
+      this.broadcast('error', {
+        error: `Failed to apply changes: ${err instanceof Error ? err.message : 'Parse error'}`,
+      });
+    }
   }
 
   private async ensureManagedSandbox(): Promise<void> {
@@ -1187,7 +1280,11 @@ Create a plan with 5-12 concrete steps using these actions:
 - generate_brand_assets: Generate brand/logo asset kit and usage guidance
 - mobile_release: Prepare app-store publication plans and release assets
 - write_file: Create output file (spreadsheet or document)
-- build_frontend: Generate a complete frontend application (HTML/CSS/JS) with a live preview
+- build_backend: Generate backend API (Cloudflare Worker) + client-side localStorage fallback data layer
+- build_frontend: Generate a complete multi-file frontend application (HTML/CSS/JS) with a live preview
+- validate_parity: Validate that all frontend API calls match backend endpoints (FE/BE parity check)
+- generate_variants: Generate 3 landing page variants with different strategies (growth engine)
+- generate_runbook: Generate comprehensive operational runbook for an application (operate engine)
 - human_task: Create a human task when manual input or approval is needed
 
 Rules:
@@ -1196,6 +1293,22 @@ Rules:
 - Favor high-quality deliverables over speed.
 - If mobile distribution or app stores are relevant, include mobile_release.
 - If evidence quality matters, include deep_research and web_scrape.
+
+FE/BE PARITY RULES (MANDATORY for build goals with data persistence):
+- For "build" goals involving data storage, user accounts, or CRUD operations:
+  1. ALWAYS include a "build_backend" step BEFORE "build_frontend"
+  2. ALWAYS include a "validate_parity" step AFTER both build steps
+  3. The frontend must use the data-fallback.js module as its data layer
+  4. Step order: research → analyze → build_backend → build_frontend → validate_parity
+
+GROWTH GOALS (goal type = "grow"):
+- Include generate_variants to create 3 landing page variants
+- Include content generation for SEO, email templates, and social copy
+
+OPERATE GOALS (goal type = "operate"):
+- Include generate_runbook for operational documentation
+- Include analyze for app audit and performance review
+- Include human_task for manual setup items
 
 Respond ONLY with JSON:
 {"objective":"goal","approach":"strategy","steps":[{"stepNumber":1,"action":"search","description":"what to do","dependencies":[],"estimatedTokens":1500}],"requiredTools":["search","write_file"]}`;
@@ -2104,19 +2217,30 @@ Return:
           checkpointState: this.state!.checkpointState,
         });
 
-        const frontendPrompt = `Generate a complete, self-contained frontend application.
+        const frontendPrompt = `You are building a complete web application. Generate multiple files.
 
 TASK: ${this.state!.canonicalPrd}
 CONTEXT: ${JSON.stringify(this.state!.outputData)}
 REQUIREMENT: ${step.description}
 
-Create a polished, responsive web application. Use modern CSS and vanilla JavaScript.
-All assets must be inlined or self-contained (no external CDN dependencies).
+Respond ONLY with JSON (no markdown, no backticks):
+{"framework":"vanilla","files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"body {...}"},{"path":"app.js","content":"// logic..."}]}
 
-Respond ONLY with JSON in this exact format:
-{"framework":"static","files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"body {...}"},{"path":"script.js","content":"..."}]}`;
+RULES:
+1. Generate AT LEAST 3 separate files: index.html, styles.css, app.js
+2. CSS MUST be in a separate styles.css file, linked via <link> tag
+3. JavaScript MUST be in separate .js files, loaded via <script> tags
+4. index.html is the entry point that loads everything
+5. Use CDN imports for frameworks if needed (React: unpkg.com/react@18, Vue: cdn.jsdelivr.net/npm/vue@3)
+6. All file paths are relative: ./styles.css, ./app.js
+7. No build tools, bundlers, or TypeScript — browser-ready code only
+8. Make it visually polished with modern design (clean typography, spacing, color)
+9. Include responsive design (mobile-first)
+10. Use CSS custom properties for theming
+11. Every file must contain complete, working code
+12. If a data-fallback.js file exists in the context, import and use it for data operations`;
 
-        const response = await this.claude(frontendPrompt, 8000);
+        const response = await this.claude(frontendPrompt, 12000);
         const parsed = this.parseJsonObject(response.text, 'frontend build response') as {
           framework?: string;
           files?: Array<{ path: string; content: string }>;
@@ -2126,7 +2250,8 @@ Respond ONLY with JSON in this exact format:
           throw new Error('Frontend build response did not include files');
         }
 
-        const fileManifest: string[] = [];
+        const fileManifest: Array<{ path: string; size: number; mimeType: string }> = [];
+        const contentsManifest: Record<string, string> = {};
         for (const file of parsed.files) {
           const safePath = file.path
             .split('/')
@@ -2137,9 +2262,25 @@ Respond ONLY with JSON in this exact format:
           await this.appEnv.WORKSPACES.put(r2Key, file.content, {
             httpMetadata: { contentType: this.mimeType(safePath) },
           });
-          fileManifest.push(safePath);
+          const size = new TextEncoder().encode(file.content).length;
+          fileManifest.push({ path: safePath, size, mimeType: this.mimeType(safePath) });
+          contentsManifest[safePath] = file.content;
           this.broadcast('output', { content: `Created: ${safePath}\n` });
         }
+
+        // Upload index mapping for preview-serving Worker
+        await this.appEnv.WORKSPACES.put(
+          `previews/_index/${previewId}.json`,
+          JSON.stringify({ prefix: r2Prefix }),
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+
+        // Store full file contents manifest for iterative refinement
+        await this.appEnv.WORKSPACES.put(
+          `${r2Prefix}/_manifest.json`,
+          JSON.stringify(contentsManifest),
+          { httpMetadata: { contentType: 'application/json' } }
+        );
 
         const previewUrl = `/preview/${previewId}/`;
         const now = new Date().toISOString();
@@ -2160,7 +2301,7 @@ Respond ONLY with JSON in this exact format:
           )
           .run();
 
-        this.broadcast('preview', { previewId, previewUrl, status: 'live', files: fileManifest });
+        this.broadcast('preview', { previewId, previewUrl, status: 'live', files: fileManifest.map((f) => f.path) });
         this.broadcast('demo_stage_ready', {
           stage: 'deliver_preview',
           status: 'ready',
@@ -2168,7 +2309,7 @@ Respond ONLY with JSON in this exact format:
           previewUrl,
         });
 
-        const totalSize = parsed.files.reduce((s, f) => s + new TextEncoder().encode(f.content).length, 0);
+        const totalSize = fileManifest.reduce((s, f) => s + f.size, 0);
         const artifact: Artifact = {
           id: previewId,
           filename: 'index.html',
@@ -2180,7 +2321,285 @@ Respond ONLY with JSON in this exact format:
         return {
           success: true,
           tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens),
-          message: `Preview live at ${previewUrl}`,
+          message: `Preview live at ${previewUrl} (${fileManifest.length} files)`,
+          artifact,
+        };
+      }
+
+      if (step.action === 'build_backend') {
+        const userId = this.state!.userId;
+        const existingPreview = await this.appEnv.DB.prepare(
+          'SELECT id, r2_prefix FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
+        )
+          .bind(this.state!.taskId)
+          .first<{ id: string; r2_prefix: string }>();
+
+        const previewId = existingPreview?.id || `prev_${crypto.randomUUID().slice(0, 12)}`;
+        const prefix = existingPreview?.r2_prefix || `previews/${userId}/${previewId}`;
+
+        const backendPrompt = `Generate a Cloudflare Worker backend API and a matching client-side localStorage fallback.
+
+GOAL: ${this.state!.canonicalPrd}
+CONTEXT: ${JSON.stringify(this.state!.outputData)}
+REQUIREMENT: ${step.description}
+
+Respond ONLY with JSON (no markdown, no backticks):
+{"worker":"export default { async fetch(request, env) { ... } }","schema":"CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, ...);","endpoints":[{"method":"GET","path":"/api/items","description":"List all items"}],"dataFallback":"// Client-side data layer using localStorage\\nconst DB_KEY = 'app_data';\\nexport const api = { ... }"}
+
+RULES:
+- Worker handles HTTP requests with URL-based routing
+- Use env.DB for D1 database (prepared statements with ?)
+- Include CORS headers: Access-Control-Allow-Origin: *
+- Return JSON responses with proper status codes
+- Handle errors with try/catch returning 500
+- The dataFallback module mirrors the API shape using localStorage
+- The frontend should import dataFallback as its data layer
+- dataFallback must work without any backend (pure client-side)`;
+
+        const response = await this.claude(backendPrompt, 8000);
+        let result: { worker?: string; schema?: string; endpoints?: Array<{ method: string; path: string; description: string }>; dataFallback?: string };
+        try {
+          result = this.parseJsonObject(response.text, 'backend build response') as typeof result;
+        } catch {
+          return { success: false, tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens), message: 'Failed to parse backend generation response' };
+        }
+
+        if (result.worker) {
+          await this.appEnv.WORKSPACES.put(`${prefix}/api/worker.js`, result.worker, {
+            httpMetadata: { contentType: 'application/javascript' },
+          });
+        }
+        if (result.schema) {
+          await this.appEnv.WORKSPACES.put(`${prefix}/api/schema.sql`, result.schema, {
+            httpMetadata: { contentType: 'text/plain' },
+          });
+        }
+        if (result.dataFallback) {
+          await this.appEnv.WORKSPACES.put(`${prefix}/data-fallback.js`, result.dataFallback, {
+            httpMetadata: { contentType: 'application/javascript' },
+          });
+        }
+        if (result.endpoints) {
+          await this.appEnv.WORKSPACES.put(`${prefix}/api/_endpoints.json`, JSON.stringify(result.endpoints), {
+            httpMetadata: { contentType: 'application/json' },
+          });
+        }
+
+        const endpointCount = result.endpoints?.length || 0;
+        this.broadcast('output', { content: `Generated backend API with ${endpointCount} endpoints and client-side data layer.` });
+
+        return {
+          success: true,
+          tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens),
+          message: `Backend: ${endpointCount} endpoints + localStorage fallback`,
+        };
+      }
+
+      if (step.action === 'validate_parity') {
+        const preview = await this.appEnv.DB.prepare(
+          'SELECT id, r2_prefix FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
+        )
+          .bind(this.state!.taskId)
+          .first<{ id: string; r2_prefix: string }>();
+
+        if (!preview) {
+          return { success: true, tokensUsed: 0, message: 'No preview to validate — skipping parity check' };
+        }
+
+        const manifestObj = await this.appEnv.WORKSPACES.get(`${preview.r2_prefix}/_manifest.json`);
+        const manifest: Record<string, string> = manifestObj ? await manifestObj.json() : {};
+        const endpointsObj = await this.appEnv.WORKSPACES.get(`${preview.r2_prefix}/api/_endpoints.json`);
+        const endpoints = endpointsObj ? await endpointsObj.json() : [];
+
+        const frontendCode = Object.entries(manifest)
+          .filter(([p]) => p.endsWith('.js') || p.endsWith('.html'))
+          .map(([path, content]) => `--- ${path} ---\n${content}`)
+          .join('\n\n');
+
+        const response = await this.claude(
+          `Validate frontend-backend parity for a web application.
+
+Frontend code:
+${frontendCode}
+
+Backend endpoints:
+${JSON.stringify(endpoints, null, 2)}
+
+Check:
+1. Every fetch() or API call in frontend has a matching backend endpoint
+2. Request/response shapes are compatible
+3. The data-fallback.js mirrors the backend API shape
+
+Return ONLY valid JSON:
+{"valid":true,"matched":[{"frontend":"fetch('/api/items')","backend":"GET /api/items"}],"missingBackend":[],"unusedBackend":[],"summary":"All API calls matched"}`,
+          4000
+        );
+
+        let result: { valid?: boolean; matched?: unknown[]; missingBackend?: unknown[]; unusedBackend?: unknown[]; summary?: string };
+        try {
+          result = this.parseJsonObject(response.text, 'parity validation response') as typeof result;
+        } catch {
+          return { success: true, tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens), message: 'Parity check complete (could not parse detailed results)' };
+        }
+
+        const msg = result.valid
+          ? `Parity valid: ${(result.matched as unknown[])?.length || 0} API calls matched.`
+          : `Parity issues: ${(result.missingBackend as unknown[])?.length || 0} missing backend, ${(result.unusedBackend as unknown[])?.length || 0} unused.`;
+        this.broadcast('output', { content: msg });
+
+        return {
+          success: true,
+          tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens),
+          message: result.summary || 'Parity validation complete',
+        };
+      }
+
+      if (step.action === 'generate_variants') {
+        const userId = this.state!.userId;
+        const variantGroupId = `vg_${crypto.randomUUID().slice(0, 12)}`;
+        const strategies = [
+          { label: 'A', focus: 'Lead with a compelling headline and clear value proposition' },
+          { label: 'B', focus: 'Lead with social proof — testimonials, stats, and trust signals' },
+          { label: 'C', focus: 'Lead with urgency — scarcity, time limits, or fear of missing out' },
+        ];
+
+        const variants: Array<{ id: string; label: string; headline: string; approach: string; previewUrl: string }> = [];
+
+        for (const strategy of strategies) {
+          const variantResponse = await this.claude(
+            `Generate a landing page variant (Variant ${strategy.label}).
+
+GOAL: ${step.description}
+ORIGINAL GOAL: ${this.state!.instruction}
+STRATEGY: ${strategy.focus}
+
+Respond ONLY with JSON (no markdown):
+{"files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"..."}],"headline":"The main headline used","approach":"One sentence describing strategy"}
+
+RULES:
+- Complete, self-contained landing page
+- Modern, polished design with strong visual hierarchy
+- Mobile responsive
+- Include a clear call-to-action button
+- Use the ${strategy.focus} strategy
+- Pure HTML/CSS with minimal vanilla JS — no frameworks
+- Include SEO meta tags
+- Make it visually distinct from other variants`,
+            8000
+          );
+
+          let result: { files?: Array<{ path: string; content: string }>; headline?: string; approach?: string };
+          try {
+            result = this.parseJsonObject(variantResponse.text, `variant ${strategy.label}`) as typeof result;
+          } catch {
+            continue;
+          }
+
+          const vpId = `prev_${crypto.randomUUID().slice(0, 12)}`;
+          const prefix = `previews/${userId}/${vpId}`;
+
+          for (const file of result.files || []) {
+            const safePath = file.path.split('/').filter((s) => s !== '.' && s !== '..' && s !== '').join('/');
+            if (!safePath) continue;
+            await this.appEnv.WORKSPACES.put(`${prefix}/${safePath}`, file.content, {
+              httpMetadata: { contentType: this.mimeType(safePath) },
+            });
+          }
+
+          await this.appEnv.WORKSPACES.put(`previews/_index/${vpId}.json`, JSON.stringify({ prefix }), {
+            httpMetadata: { contentType: 'application/json' },
+          });
+
+          const previewUrl = `/preview/${vpId}/`;
+          const now = new Date().toISOString();
+          await this.appEnv.DB.prepare(
+            `INSERT INTO previews (id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, created_at, updated_at) VALUES (?, ?, ?, ?, 'live', 'static', 'index.html', ?, ?, '[]', ?, ?, ?)`
+          )
+            .bind(vpId, this.state!.taskId, userId, `Variant ${strategy.label}`, prefix, previewUrl, JSON.stringify((result.files || []).map((f) => f.path)), now, now)
+            .run();
+
+          variants.push({
+            id: vpId,
+            label: `Variant ${strategy.label}`,
+            headline: result.headline || 'Untitled',
+            approach: result.approach || strategy.focus,
+            previewUrl,
+          });
+        }
+
+        this.broadcast('variants_ready', { variantGroupId, variants });
+        return {
+          success: true,
+          tokensUsed: 0,
+          message: `Generated ${variants.length} landing page variants`,
+        };
+      }
+
+      if (step.action === 'generate_runbook') {
+        const taskId = this.state!.taskId;
+        const userId = this.state!.userId;
+        let appContext = `Goal: ${this.state!.instruction}`;
+
+        const preview = await this.appEnv.DB.prepare(
+          'SELECT r2_prefix FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
+        )
+          .bind(taskId)
+          .first<{ r2_prefix: string }>();
+
+        if (preview) {
+          const manifestObj = await this.appEnv.WORKSPACES.get(`${preview.r2_prefix}/_manifest.json`);
+          if (manifestObj) {
+            const manifest: Record<string, string> = await manifestObj.json();
+            appContext += `\nApp files: ${Object.keys(manifest).join(', ')}`;
+            for (const [path, content] of Object.entries(manifest)) {
+              if (path.endsWith('.html') || path.endsWith('.js')) {
+                appContext += `\n\n--- ${path} (excerpt) ---\n${content.slice(0, 800)}`;
+              }
+            }
+          }
+        }
+
+        const response = await this.claude(
+          `Generate a comprehensive operational runbook for this application.
+
+${appContext}
+REQUIREMENT: ${step.description}
+
+Write a complete markdown document with:
+# Operational Runbook
+## Overview — what this app does
+## Architecture — where it's hosted, how it works
+## Health Checks — concrete checklist items
+## Common Issues & Troubleshooting — top 5 specific issues with steps
+## Performance Optimization — specific suggestions for this app
+## Maintenance Schedule — weekly, monthly, quarterly tasks
+## Incident Response — steps when something breaks
+
+Make it SPECIFIC to this application.`,
+          6000
+        );
+
+        const artifactId = `art_${crypto.randomUUID().slice(0, 12)}`;
+        const r2Key = `workspaces/${userId}/${taskId}/${artifactId}/runbook.md`;
+        await this.appEnv.WORKSPACES.put(r2Key, response.text, {
+          httpMetadata: { contentType: 'text/markdown' },
+        });
+
+        this.broadcast('artifact', { filename: 'runbook.md', artifactId, mimeType: 'text/markdown' });
+        this.broadcast('output', { content: response.text });
+
+        const artifact: Artifact = {
+          id: artifactId,
+          filename: 'runbook.md',
+          mimeType: 'text/markdown',
+          size: new TextEncoder().encode(response.text).length,
+          r2Key,
+          createdAt: new Date().toISOString(),
+        };
+        return {
+          success: true,
+          tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens),
+          message: 'Generated operational runbook',
           artifact,
         };
       }

@@ -131,13 +131,21 @@ export interface ActivityEvent {
 
 // === Builder UI types (new) ===
 
-export type ChatMessageType = 'user' | 'assistant' | 'progress' | 'approval' | 'version' | 'error';
+export type ChatMessageType = 'user' | 'assistant' | 'progress' | 'approval' | 'version' | 'error' | 'variants';
 
 export interface BuildStep {
   id: string;
   description: string;
   status: 'pending' | 'running' | 'completed' | 'failed';
   detail?: string;
+}
+
+export interface VariantInfo {
+  id: string;
+  label: string;
+  headline: string;
+  approach: string;
+  previewUrl: string;
 }
 
 export interface ChatMessage {
@@ -150,5 +158,6 @@ export interface ChatMessage {
   approvalStatus?: 'pending' | 'approved' | 'denied';
   versionLabel?: string;
   previewUrl?: string;
+  variants?: VariantInfo[];
   timestamp: string;
 }

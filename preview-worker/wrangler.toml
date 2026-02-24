@@ -1,0 +1,21 @@
+name = "agentbox-preview"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "agentbox-workspaces"
+
+[env.staging]
+name = "agentbox-preview-staging"
+
+[[env.staging.r2_buckets]]
+binding = "BUCKET"
+bucket_name = "agentbox-workspaces-staging"
+
+[env.production]
+name = "agentbox-preview"
+
+[[env.production.r2_buckets]]
+binding = "BUCKET"
+bucket_name = "agentbox-workspaces"

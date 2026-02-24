@@ -23,7 +23,8 @@
       "Bash(npx @cloudflare/next-on-pages:*)",
       "Bash(curl:*)",
       "mcp__plugin_superpowers-chrome_chrome__use_browser",
-      "Bash(npx tsc:*)"
+      "Bash(npx tsc:*)",
+      "Bash(npm install)"
     ]
   }
 }
