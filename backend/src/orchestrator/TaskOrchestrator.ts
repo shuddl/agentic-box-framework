@@ -206,9 +206,127 @@ interface QueuedComment {
   createdAt: string;
 }
 
+const DESIGN_TOKENS: Record<string, Record<string, string>> = {
+  void_glass: {
+    '--bg-primary': '#000000',
+    '--bg-secondary': '#0a0a0a',
+    '--surface': 'rgba(255,255,255,0.03)',
+    '--surface-hover': 'rgba(255,255,255,0.06)',
+    '--border': 'rgba(255,255,255,0.08)',
+    '--border-hover': 'rgba(255,255,255,0.15)',
+    '--text-primary': '#EDEDED',
+    '--text-secondary': '#A1A1A1',
+    '--text-tertiary': '#666666',
+    '--accent': '#7C6AFF',
+    '--accent-hover': '#9B8DFF',
+    '--accent-soft': 'rgba(124,106,255,0.12)',
+    '--accent-glow': 'rgba(124,106,255,0.15)',
+    '--radius-card': '12px',
+    '--radius-input': '8px',
+  },
+  editorial_precision: {
+    '--bg-primary': '#FFFFFF',
+    '--bg-secondary': '#F7F7F7',
+    '--surface': '#FFFFFF',
+    '--surface-hover': '#F7F7F7',
+    '--border': '#E5E5E5',
+    '--border-hover': '#D0D0D0',
+    '--text-primary': '#1A1A1A',
+    '--text-secondary': '#6B6B6B',
+    '--text-tertiary': '#9B9B9B',
+    '--accent': '#635BFF',
+    '--accent-hover': '#7C76FF',
+    '--accent-soft': 'rgba(99,91,255,0.08)',
+    '--accent-glow': 'rgba(99,91,255,0.08)',
+    '--radius-card': '8px',
+    '--radius-input': '6px',
+  },
+  raw_signal: {
+    '--bg-primary': '#FFFDF5',
+    '--bg-secondary': '#FFFFFF',
+    '--surface': '#FFFFFF',
+    '--surface-hover': '#FFF9E6',
+    '--border': '#1A1A1A',
+    '--border-hover': '#1A1A1A',
+    '--text-primary': '#1A1A1A',
+    '--text-secondary': '#555555',
+    '--text-tertiary': '#888888',
+    '--accent': '#FFE500',
+    '--accent-hover': '#FFD000',
+    '--accent-soft': 'rgba(255,229,0,0.15)',
+    '--accent-glow': 'rgba(255,229,0,0.10)',
+    '--radius-card': '0px',
+    '--radius-input': '0px',
+  },
+  terra_warmth: {
+    '--bg-primary': '#FAF6F1',
+    '--bg-secondary': '#F3ECE4',
+    '--surface': '#FFFFFF',
+    '--surface-hover': '#F9F4EE',
+    '--border': '#E0D6CB',
+    '--border-hover': '#D0C4B5',
+    '--text-primary': '#2C2418',
+    '--text-secondary': '#7A6E5D',
+    '--text-tertiary': '#A69882',
+    '--accent': '#C75D3A',
+    '--accent-hover': '#D97755',
+    '--accent-soft': 'rgba(199,93,58,0.10)',
+    '--accent-glow': 'rgba(199,93,58,0.08)',
+    '--radius-card': '16px',
+    '--radius-input': '12px',
+  },
+  neon_flux: {
+    '--bg-primary': '#06060A',
+    '--bg-secondary': '#0C0C14',
+    '--surface': 'rgba(255,255,255,0.04)',
+    '--surface-hover': 'rgba(255,255,255,0.08)',
+    '--border': 'rgba(255,255,255,0.06)',
+    '--border-hover': 'rgba(255,255,255,0.12)',
+    '--text-primary': '#FFFFFF',
+    '--text-secondary': '#8B8B9E',
+    '--text-tertiary': '#55556A',
+    '--accent': '#00F0FF',
+    '--accent-hover': '#33F3FF',
+    '--accent-soft': 'rgba(0,240,255,0.10)',
+    '--accent-glow': 'rgba(0,240,255,0.15)',
+    '--radius-card': '16px',
+    '--radius-input': '12px',
+  },
+};
+
+const FONT_IMPORTS: Record<string, string> = {
+  void_glass: 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap',
+  editorial_precision: 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Fraunces:ital,opsz,wght@0,9..144,400;1,9..144,400&display=swap',
+  raw_signal: 'https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&display=swap',
+  terra_warmth: 'https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,700&family=DM+Sans:wght@400;500&display=swap',
+  neon_flux: 'https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;700;900&family=JetBrains+Mono:wght@400&display=swap',
+};
+
+const PHILOSOPHY_INSTRUCTIONS: Record<string, string> = {
+  void_glass: 'Use backdrop-filter: blur(12px) on cards. Add SVG noise texture at 2-3% opacity. Use radial gradient mesh behind hero. All borders 1px rgba, never solid. Box shadows use glow: box-shadow: 0 0 20px var(--accent-glow).',
+  editorial_precision: 'Use box-shadow for elevation, never borders. Alternate section backgrounds white/#F7F7F7. Include scroll-triggered fade-up animations (translateY 20px, opacity 0→1). Max prose width 680px. Layered shadow: 0 1px 2px rgba(0,0,0,0.04), 0 4px 12px rgba(0,0,0,0.08).',
+  raw_signal: 'All borders 2-3px solid #1A1A1A. Hard offset shadows: 4px 4px 0 #1A1A1A. No gradients, no blur. Use solid color block sections (yellow, pink, blue). Oversized display text 72-120px. Hover: shadow increases to 8px 8px 0.',
+  terra_warmth: 'Use warm brown shadows rgba(44,36,24,0.08), not black. Include grain/noise texture at 4-5%. Organic border-radius on decorative shapes. Serif headings via Fraunces, sans body via DM Sans. Fully rounded buttons (border-radius: 9999px). Easing: 800ms cubic-bezier(0.16,1,0.3,1).',
+  neon_flux: 'Use gradient text on hero heading via background-clip: text. Animated gradient mesh background with @keyframes. Colored glow shadows. Glass cards with backdrop-filter: blur(16px). Include animated counter or metric. Gradient: linear-gradient(135deg, #00F0FF, #8B5CF6, #FF2A6D).',
+};
+
+const PHILOSOPHY_AUTO_SELECT: Record<string, DesignPhilosophy> = {
+  landing_page: 'editorial_precision',
+  web_app: 'void_glass',
+  dashboard: 'void_glass',
+  portfolio: 'editorial_precision',
+  ecommerce: 'terra_warmth',
+  blog: 'editorial_precision',
+  tool: 'void_glass',
+  saas: 'void_glass',
+  game: 'neon_flux',
+  other: 'void_glass',
+};
+
 export class TaskOrchestrator extends DurableObject {
   private state: TaskState | null = null;
   private aborted = false;
+  private intakeResolver: ((action: Record<string, unknown>) => void) | null = null;
   private connections: Set<ReadableStreamDefaultController<Uint8Array>> = new Set();
   private appEnv: AppEnv;
   private queuedComments: QueuedComment[] = [];
