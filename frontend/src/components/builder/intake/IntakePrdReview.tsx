@@ -46,10 +46,10 @@ export default function IntakePrdReview({
       </div>
 
       <div className="p-4 space-y-4">
-        {/* App name + tagline */}
+        {/* Product name + one-liner */}
         <div>
-          <h3 className="text-base font-semibold text-[var(--text-primary)]">{prd.appName}</h3>
-          <p className="mt-0.5 text-sm text-[var(--text-secondary)]">{prd.tagline}</p>
+          <h3 className="text-base font-semibold text-[var(--text-primary)]">{prd.productName}</h3>
+          <p className="mt-0.5 text-sm text-[var(--text-secondary)]">{prd.oneLiner}</p>
         </div>
 
         {/* Philosophy chip */}
@@ -67,7 +67,7 @@ export default function IntakePrdReview({
             <div className="flex flex-wrap gap-1.5">
               {prd.pages.map((p) => (
                 <span
-                  key={p.path}
+                  key={p.route}
                   className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-xs text-[var(--text-secondary)]"
                 >
                   {p.name}

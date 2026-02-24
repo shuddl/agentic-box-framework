@@ -156,7 +156,7 @@ export interface IntakeAnswer {
 
 export interface PrdPage {
   name: string;
-  path: string;
+  route: string;
   sections: string[];
 }
 
@@ -167,8 +167,8 @@ export interface PhaseGate {
 }
 
 export interface CanonicalPrd {
-  appName: string;
-  tagline: string;
+  productName: string;
+  oneLiner: string;
   designPhilosophy: DesignPhilosophy;
   pages: PrdPage[];
   phaseGates: PhaseGate[];

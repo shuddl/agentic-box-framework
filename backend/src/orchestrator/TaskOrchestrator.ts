@@ -208,6 +208,9 @@ interface QueuedComment {
   createdAt: string;
 }
 
+/** Markup multiplier: token cost × Anthropic rate × 150× markup, converted to cents */
+const PRICE_PER_TOKEN_CENTS = 0.0008 * 150 * 100;
+
 const DESIGN_TOKENS: Record<string, Record<string, string>> = {
   void_glass: {
     '--bg-primary': '#000000',
@@ -329,6 +332,7 @@ export class TaskOrchestrator extends DurableObject {
   private state: TaskState | null = null;
   private aborted = false;
   private intakeResolver: ((action: Record<string, unknown>) => void) | null = null;
+  private intakeAllowedActions: string[] | null = null;
   private connections: Set<ReadableStreamDefaultController<Uint8Array>> = new Set();
   private appEnv: AppEnv;
   private queuedComments: QueuedComment[] = [];
@@ -1208,7 +1212,7 @@ PHILOSOPHY SELECTION:
 
     const tokensByComplexity = { simple: 20000, medium: 60000, complex: 150000 };
     const estimatedTokens = (raw.estimatedTokens as number) || tokensByComplexity[complexity];
-    const priceCents = Math.round(estimatedTokens * 0.0008 * 150 * 100);
+    const priceCents = Math.round(estimatedTokens * PRICE_PER_TOKEN_CENTS);
 
     return {
       appType: (raw.appType as string) || 'web_app',
@@ -1290,7 +1294,7 @@ RULES:
     if (!Array.isArray(raw)) return [];
 
     const hasPhilosophy = (raw as IntakeQuestion[]).some((q) => q.id === 'design_philosophy');
-    if (!hasPhilosophy) {
+    if (!hasPhilosophy && !answeredIds.includes('design_philosophy')) {
       (raw as IntakeQuestion[]).push({
         id: 'design_philosophy',
         resolves: 'visual design direction',
@@ -1409,7 +1413,7 @@ RULES:
 
     const raw = this.parseJsonObject(response.text, 'canonical PRD') as Record<string, unknown>;
     const tokens = classification.estimatedTokens;
-    const priceCents = Math.round(tokens * 0.0008 * 150 * 100);
+    const priceCents = Math.round(tokens * PRICE_PER_TOKEN_CENTS);
 
     return {
       version: '1.0',
@@ -1501,10 +1505,12 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
   }
 
   private waitForIntakeAction(allowedActions: string[]): Promise<void> {
+    this.intakeAllowedActions = allowedActions;
     return new Promise((resolve) => {
       this.intakeResolver = (action) => {
         if (allowedActions.includes(action.type as string)) {
           this.intakeResolver = null;
+          this.intakeAllowedActions = null;
           resolve();
         }
       };
@@ -1638,8 +1644,20 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
 
     const actionType = body.type as string;
 
+    // Guard: if resolver is active, only allowed action types can proceed
+    const activeAllowed = this.intakeAllowedActions;
+    if (activeAllowed && !activeAllowed.includes(actionType)) {
+      return new Response(
+        JSON.stringify({ error: `Action '${actionType}' not expected now. Waiting for: ${activeAllowed.join(' or ')}` }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
     if (actionType === 'answers' && Array.isArray(body.answers)) {
-      const newAnswers = body.answers as IntakeAnswer[];
+      const newAnswers = (body.answers as IntakeAnswer[]).map((a) => ({
+        ...a,
+        freeformNote: typeof a.freeformNote === 'string' ? a.freeformNote.slice(0, 500) : undefined,
+      }));
       intake.answers = [...intake.answers, ...newAnswers];
 
       const philosophyAnswer = newAnswers.find((a) => a.questionId === 'design_philosophy');
@@ -1670,10 +1688,11 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     }
 
     if (actionType === 'revise' && body.feedback) {
+      const feedback = String(body.feedback).slice(0, 2000);
       intake.answers.push({
         questionId: `revision_${intake.prdRevisions}`,
         selectedOption: 'revision',
-        freeformNote: body.feedback as string,
+        freeformNote: feedback,
       });
       if (this.intakeResolver) this.intakeResolver({ type: 'revise' });
       return new Response(JSON.stringify({ ok: true }));
@@ -1688,8 +1707,9 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     }
 
     if (actionType === 'phase_revise' && body.feedback) {
+      const feedback = String(body.feedback).slice(0, 2000);
       intake.pendingPhaseAction = null;
-      this.handleIterativeUpdate(body.feedback as string).catch(() => {});
+      this.handleIterativeUpdate(feedback).catch(() => {});
       if (this.intakeResolver) this.intakeResolver({ type: 'phase_revise' });
       return new Response(JSON.stringify({ ok: true }));
     }
@@ -4077,7 +4097,7 @@ Make it SPECIFIC to this application.`,
     if (!this.state) return;
 
     await this.appEnv.DB.prepare(
-      `UPDATE tasks SET status=?, plan=?, current_step=?, total_steps=?, output_data=?, artifacts=?, execution_log=?, llm_tokens_used=?, cost_cents=?, checkpoint_mode=?, requirements_json=?, canonical_prd=?, active_phase=?, checkpoint_state=?, started_at=?, completed_at=?, error_message=?, updated_at=? WHERE id=?`
+      `UPDATE tasks SET status=?, plan=?, current_step=?, total_steps=?, output_data=?, artifacts=?, execution_log=?, llm_tokens_used=?, cost_cents=?, checkpoint_mode=?, requirements_json=?, canonical_prd=?, active_phase=?, checkpoint_state=?, started_at=?, completed_at=?, error_message=?, intake_state=?, updated_at=? WHERE id=?`
     )
       .bind(
         this.state.status,
@@ -4097,6 +4117,7 @@ Make it SPECIFIC to this application.`,
         this.state.startedAt,
         this.state.completedAt,
         this.state.errorMessage,
+        this.state.intakeState ? JSON.stringify(this.state.intakeState) : null,
         new Date().toISOString(),
         this.state.taskId
       )
