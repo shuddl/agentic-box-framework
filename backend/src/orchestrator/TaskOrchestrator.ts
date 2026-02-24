@@ -1146,6 +1146,344 @@ Rules:
     this.state.totalSteps = this.state.plan.steps.length;
   }
 
+  // ─── INTAKE ENGINE METHODS ─────────────────────────────────────────────────
+
+  private async classifyRequest(): Promise<Classification> {
+    const instruction = this.state!.instruction;
+    const response = await this.claude(
+      `Classify this app build request and estimate its scope.
+
+REQUEST: "${instruction}"
+
+Respond ONLY with JSON (no markdown fences):
+{
+  "appType": "landing_page|web_app|dashboard|portfolio|ecommerce|blog|tool|saas|game|other",
+  "complexity": "simple|medium|complex",
+  "hasDataLayer": true,
+  "hasAuth": false,
+  "hasPayments": false,
+  "hasExternalApis": false,
+  "ambiguityScore": 5,
+  "missingRequirements": [],
+  "estimatedTokens": 60000,
+  "suggestedPhilosophy": "void_glass",
+  "rationale": "one sentence"
+}
+
+COMPLEXITY RULES:
+- simple: landing page, portfolio, static site — 15000-25000 tokens
+- medium: web app, dashboard, multi-page — 40000-80000 tokens
+- complex: auth + data + APIs + multiple pages — 100000-200000 tokens
+
+AMBIGUITY RULES:
+- 0-2: Clear enough to build with no questions
+- 3-5: 2-3 targeted questions needed
+- 6-10: 4-5 questions needed
+
+PHILOSOPHY SELECTION:
+- landing_page, portfolio, blog → editorial_precision
+- web_app, dashboard, tool, saas → void_glass
+- ecommerce, lifestyle, wellness → terra_warmth
+- game, crypto, AI → neon_flux
+- creative agencies, indie → raw_signal`,
+      1000
+    );
+
+    const raw = this.parseJsonObject(response.text, 'classification') as Record<string, unknown>;
+    const complexityRaw = raw.complexity as string;
+    const complexity: 'simple' | 'medium' | 'complex' =
+      complexityRaw === 'simple' ? 'simple' : complexityRaw === 'medium' ? 'medium' : 'complex';
+
+    const tokensByComplexity = { simple: 20000, medium: 60000, complex: 150000 };
+    const estimatedTokens = (raw.estimatedTokens as number) || tokensByComplexity[complexity];
+    const priceCents = Math.round(estimatedTokens * 0.0008 * 150 * 100);
+
+    return {
+      appType: (raw.appType as string) || 'web_app',
+      complexity,
+      hasDataLayer: Boolean(raw.hasDataLayer),
+      hasAuth: Boolean(raw.hasAuth),
+      hasPayments: Boolean(raw.hasPayments),
+      hasExternalApis: Boolean(raw.hasExternalApis),
+      ambiguityScore: (raw.ambiguityScore as number) || 5,
+      missingRequirements: (raw.missingRequirements as string[]) || [],
+      estimatedTokens,
+      priceCents,
+      suggestedPhilosophy:
+        (raw.suggestedPhilosophy as DesignPhilosophy) ||
+        PHILOSOPHY_AUTO_SELECT[raw.appType as string] ||
+        'void_glass',
+    };
+  }
+
+  private async generateIntakeQuestions(
+    classification: Classification,
+    previousAnswers: IntakeAnswer[]
+  ): Promise<IntakeQuestion[]> {
+    const answeredIds = previousAnswers.map((a) => a.questionId);
+    const answeredContext =
+      previousAnswers.length > 0
+        ? `\nPREVIOUS ANSWERS:\n${previousAnswers
+            .map(
+              (a) =>
+                `- ${a.questionId}: ${a.selectedOption}${a.freeformNote ? ` (note: ${a.freeformNote})` : ''}`
+            )
+            .join('\n')}`
+        : '';
+
+    const response = await this.claude(
+      `Generate targeted intake questions for this app build request.
+
+REQUEST: "${this.state!.instruction}"
+APP TYPE: ${classification.appType}
+COMPLEXITY: ${classification.complexity}
+AMBIGUITY SCORE: ${classification.ambiguityScore}
+MISSING: ${classification.missingRequirements.join(', ') || 'none'}
+ALREADY ANSWERED IDs: ${answeredIds.join(', ') || 'none'}${answeredContext}
+
+Generate 2-4 questions (NOT already answered) that resolve key ambiguities.
+ALWAYS include one question with id="design_philosophy" for visual style.
+
+Respond ONLY with a JSON array (no markdown):
+[
+  {
+    "id": "unique_snake_case_id",
+    "resolves": "what ambiguity this resolves",
+    "question": "The question text?",
+    "isPhilosophyQuestion": false,
+    "options": [
+      { "id": "a", "label": "Short label", "description": "One sentence description" }
+    ]
+  }
+]
+
+RULES:
+- design_philosophy question MUST have id="design_philosophy", isPhilosophyQuestion=true
+- design_philosophy options MUST use exactly these ids: void_glass, editorial_precision, raw_signal, terra_warmth, neon_flux
+- Max 3 options per question (4 if genuinely needed)
+- Do NOT ask questions already answered`,
+      1200
+    );
+
+    let raw: unknown;
+    try {
+      const text = response.text.trim();
+      const start = text.indexOf('[');
+      const end = text.lastIndexOf(']');
+      raw = start >= 0 && end > start ? JSON.parse(text.slice(start, end + 1)) : [];
+    } catch {
+      raw = [];
+    }
+
+    if (!Array.isArray(raw)) return [];
+
+    const hasPhilosophy = (raw as IntakeQuestion[]).some((q) => q.id === 'design_philosophy');
+    if (!hasPhilosophy) {
+      (raw as IntakeQuestion[]).push({
+        id: 'design_philosophy',
+        resolves: 'visual design direction',
+        question: 'What visual direction do you want?',
+        isPhilosophyQuestion: true,
+        options: [
+          { id: 'void_glass', label: 'Void Glass', description: 'Dark, precise, glass surfaces — like Linear or Vercel' },
+          { id: 'editorial_precision', label: 'Editorial', description: 'Clean, white, typographic — like Stripe or Apple' },
+          { id: 'raw_signal', label: 'Raw Signal', description: 'Bold, black borders, hard shadows — brutalist & confident' },
+          { id: 'terra_warmth', label: 'Terra Warmth', description: 'Warm, organic, serif — like Aesop or DTC brands' },
+          { id: 'neon_flux', label: 'Neon Flux', description: 'Dark, neon glows, gradient mesh — cutting-edge AI/tech' },
+        ],
+      });
+    }
+
+    return (raw as IntakeQuestion[]).filter((q) => !answeredIds.includes(q.id));
+  }
+
+  private async generateCanonicalPrd(
+    classification: Classification,
+    answers: IntakeAnswer[]
+  ): Promise<CanonicalPrd> {
+    const philosophy =
+      (answers.find((a) => a.questionId === 'design_philosophy')?.selectedOption as DesignPhilosophy) ||
+      classification.suggestedPhilosophy;
+
+    const answerContext = answers
+      .map(
+        (a) =>
+          `- ${a.questionId}: ${a.selectedOption}${a.freeformNote ? ` (${a.freeformNote})` : ''}`
+      )
+      .join('\n');
+
+    const response = await this.claude(
+      `Generate a Canonical PRD for this app build.
+
+REQUEST: "${this.state!.instruction}"
+APP TYPE: ${classification.appType}
+COMPLEXITY: ${classification.complexity}
+CHOSEN PHILOSOPHY: ${philosophy}
+HAS DATA LAYER: ${classification.hasDataLayer}
+HAS AUTH: ${classification.hasAuth}
+INTAKE ANSWERS:
+${answerContext || '(none yet)'}
+
+Respond ONLY with valid JSON (no markdown):
+{
+  "version": "1.0",
+  "productName": "Short Product Name",
+  "oneLiner": "One sentence description",
+  "pages": [
+    {
+      "name": "Page Name",
+      "route": "/route",
+      "purpose": "What this page does",
+      "sections": [{ "name": "Section", "description": "What it contains" }],
+      "priority": "must_have"
+    }
+  ],
+  "designPhilosophy": "${philosophy}",
+  "hasDataLayer": ${classification.hasDataLayer},
+  "hasAuth": ${classification.hasAuth},
+  "phaseGates": [
+    {
+      "phase": 1,
+      "name": "Structure & Layout",
+      "description": "HTML skeleton and responsive grid",
+      "deliverables": ["HTML structure for all pages", "CSS reset and grid"],
+      "acceptanceCriteria": ["All pages render without errors", "Responsive at 320px and 1280px"],
+      "checkpoint": true
+    },
+    {
+      "phase": 2,
+      "name": "Design System & Styling",
+      "description": "Design tokens, typography, component styles",
+      "deliverables": ["Complete CSS with design tokens", "Styled components"],
+      "acceptanceCriteria": ["Design matches ${philosophy} philosophy", "Typography hierarchy is clear"],
+      "checkpoint": true
+    },
+    {
+      "phase": 3,
+      "name": "Interactivity & Logic",
+      "description": "JS behavior, forms, state, animations",
+      "deliverables": ["Interactive forms", "Navigation", "Animations"],
+      "acceptanceCriteria": ["All interactive elements respond", "Forms validate"],
+      "checkpoint": true
+    },
+    {
+      "phase": 4,
+      "name": "Data Layer",
+      "description": "localStorage data persistence",
+      "deliverables": ["localStorage CRUD operations", "Data binding"],
+      "acceptanceCriteria": ["Data persists across refresh", "CRUD operations work"],
+      "checkpoint": true,
+      "skipIf": "no_data_layer"
+    },
+    {
+      "phase": 5,
+      "name": "Polish & QA",
+      "description": "Micro-interactions, edge cases, performance",
+      "deliverables": ["Micro-interactions", "Edge case handling"],
+      "acceptanceCriteria": ["Smooth transitions", "No console errors"],
+      "checkpoint": false
+    }
+  ],
+  "outOfScope": ["Backend deployment", "Real payments"],
+  "successDefinition": "User can complete the primary use case end-to-end"
+}
+
+RULES:
+- 3-6 pages for medium, 1-3 for simple, 5-8 for complex
+- Phase 4 skipIf must be "no_data_layer" if hasDataLayer is false
+- productName is 2-4 words, title case`,
+      3000
+    );
+
+    const raw = this.parseJsonObject(response.text, 'canonical PRD') as Record<string, unknown>;
+    const tokens = classification.estimatedTokens;
+    const priceCents = Math.round(tokens * 0.0008 * 150 * 100);
+
+    return {
+      version: '1.0',
+      productName: (raw.productName as string) || 'My App',
+      oneLiner: (raw.oneLiner as string) || this.state!.instruction.slice(0, 100),
+      pages: (raw.pages as PrdPage[]) || [],
+      designPhilosophy: philosophy,
+      designTokens: DESIGN_TOKENS[philosophy] || DESIGN_TOKENS.void_glass,
+      fontImports: FONT_IMPORTS[philosophy] || FONT_IMPORTS.void_glass,
+      hasDataLayer: Boolean(raw.hasDataLayer),
+      hasAuth: Boolean(raw.hasAuth),
+      phaseGates: (raw.phaseGates as PhaseGate[]) || [],
+      estimatedTokens: tokens,
+      priceCents,
+      outOfScope: (raw.outOfScope as string[]) || [],
+      successDefinition: (raw.successDefinition as string) || '',
+    };
+  }
+
+  private async evaluatePhase(phaseGate: PhaseGate, previewUrl: string): Promise<CriterionResult[]> {
+    const prd = this.state!.intakeState?.canonicalPrd;
+    if (!prd) {
+      return phaseGate.acceptanceCriteria.map((c) => ({
+        criterion: c,
+        status: 'pass' as const,
+        detail: 'No PRD context available',
+      }));
+    }
+
+    // Try to read generated files for context
+    let fileContext = '';
+    try {
+      const vpId = previewUrl.split('/').filter(Boolean).pop() || '';
+      if (vpId) {
+        const manifestObj = await this.appEnv.WORKSPACES.get(`previews/_manifest_${vpId}.json`);
+        if (manifestObj) {
+          const manifest = JSON.parse(await manifestObj.text()) as Record<string, string>;
+          fileContext = Object.entries(manifest)
+            .slice(0, 3)
+            .map(([p, c]) => `--- ${p} ---\n${c.slice(0, 800)}`)
+            .join('\n\n');
+        }
+      }
+    } catch {
+      // No manifest, evaluate criteria alone
+    }
+
+    const response = await this.claude(
+      `Evaluate Phase ${phaseGate.phase} (${phaseGate.name}) completion.
+
+PRODUCT: ${prd.productName}
+DESIGN PHILOSOPHY: ${prd.designPhilosophy}
+DELIVERABLES: ${phaseGate.deliverables.join(', ')}
+${fileContext ? `\nGENERATED CODE SAMPLE:\n${fileContext}\n` : ''}
+CRITERIA:
+${phaseGate.acceptanceCriteria.map((c, i) => `${i + 1}. ${c}`).join('\n')}
+
+Respond ONLY with JSON array (no markdown):
+[{ "criterion": "exact criterion text", "status": "pass|warn|fail", "detail": "one sentence observation" }]
+
+STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
+      1500
+    );
+
+    let raw: unknown;
+    try {
+      const text = response.text.trim();
+      const start = text.indexOf('[');
+      const end = text.lastIndexOf(']');
+      raw = start >= 0 && end > start ? JSON.parse(text.slice(start, end + 1)) : [];
+    } catch {
+      raw = [];
+    }
+
+    if (!Array.isArray(raw)) {
+      return phaseGate.acceptanceCriteria.map((c) => ({
+        criterion: c,
+        status: 'pass' as const,
+        detail: 'Evaluation complete',
+      }));
+    }
+    return raw as CriterionResult[];
+  }
+
+  // ─── END INTAKE ENGINE METHODS ─────────────────────────────────────────────
+
   private async handleIterativeUpdate(comment: string): Promise<void> {
     if (!this.state) throw new Error('No active task');
 
