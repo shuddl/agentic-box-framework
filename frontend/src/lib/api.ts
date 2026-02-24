@@ -1000,6 +1000,26 @@ interface StreamHandlers {
     totalSteps?: number;
   }) => void;
   onError?: (data: { error: string }) => void;
+  onIntakeQuestion?: (data: {
+    round: number;
+    totalRounds: number;
+    questions: unknown[];
+    progress?: string;
+  }) => void;
+  onIntakePrdReview?: (data: {
+    prd: unknown;
+    summary: string;
+    priceCents: number;
+    isSmartShortcut: boolean;
+  }) => void;
+  onPhaseCheckpoint?: (data: {
+    phase: number;
+    phaseName: string;
+    criteria: Array<{ criterion: string; status: string; detail: string }>;
+    overallStatus: string;
+    previewUrl?: string;
+  }) => void;
+  onThemeSelected?: (data: { philosophy: string }) => void;
 }
 
 export function streamGoal(goalId: string, handlers: StreamHandlers): () => void {
@@ -1202,6 +1222,26 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     eventSource.addEventListener('variants_ready', (e) => {
       const data = parseEventData(e.data, { variantGroupId: '', variants: [] });
       if (remember('variants_ready', data)) handlers.onVariantsReady?.(data);
+    });
+
+    eventSource.addEventListener('intake_question', (e) => {
+      const data = parseEventData(e.data, { round: 1, totalRounds: 1, questions: [], progress: '' });
+      if (remember('intake_question', data)) handlers.onIntakeQuestion?.(data);
+    });
+
+    eventSource.addEventListener('intake_prd_review', (e) => {
+      const data = parseEventData(e.data, { prd: null, summary: '', priceCents: 0, isSmartShortcut: false });
+      if (remember('intake_prd_review', data)) handlers.onIntakePrdReview?.(data);
+    });
+
+    eventSource.addEventListener('phase_checkpoint', (e) => {
+      const data = parseEventData(e.data, { phase: 0, phaseName: '', criteria: [], overallStatus: 'pass' });
+      if (remember('phase_checkpoint', data)) handlers.onPhaseCheckpoint?.(data);
+    });
+
+    eventSource.addEventListener('theme_selected', (e) => {
+      const data = parseEventData(e.data, { philosophy: '' });
+      handlers.onThemeSelected?.(data);
     });
 
     eventSource.addEventListener('complete', (e) => {

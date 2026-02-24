@@ -1,8 +1,11 @@
 'use client';
 
-import type { ChatMessage as ChatMessageType } from '@/types';
+import type { ChatMessage as ChatMessageType, IntakeAnswer } from '@/types';
 import BuildProgress from './BuildProgress';
-import { completeHumanTask as completeHumanTaskApi } from '@/lib/api';
+import IntakeQuestionCard from './intake/IntakeQuestionCard';
+import IntakePrdReview from './intake/IntakePrdReview';
+import PhaseCheckpoint from './intake/PhaseCheckpoint';
+import { completeHumanTask as completeHumanTaskApi, sendIntakeAction } from '@/lib/api';
 import { useStore } from '@/store';
 import { useState } from 'react';
 
@@ -14,6 +17,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
   const updateMessage = useStore((s) => s.updateMessage);
   const completeHumanTask = useStore((s) => s.completeHumanTask);
   const [approving, setApproving] = useState(false);
+  const [intakeSubmitting, setIntakeSubmitting] = useState(false);
 
   const handleApprove = async () => {
     if (!message.humanTask || approving) return;
@@ -24,6 +28,66 @@ export default function ChatMessage({ message }: ChatMessageProps) {
       updateMessage(message.projectId, message.id, { approvalStatus: 'approved' });
     } catch {
       setApproving(false);
+    }
+  };
+
+  const handleIntakeAnswers = async (answers: IntakeAnswer[]) => {
+    setIntakeSubmitting(true);
+    try {
+      await sendIntakeAction(message.projectId, { type: 'answers', answers });
+      updateMessage(message.projectId, message.id, { approvalStatus: 'approved' });
+    } catch {
+      // Keep visible
+    } finally {
+      setIntakeSubmitting(false);
+    }
+  };
+
+  const handleIntakeApprove = async () => {
+    setIntakeSubmitting(true);
+    try {
+      await sendIntakeAction(message.projectId, { type: 'approve' });
+      updateMessage(message.projectId, message.id, { approvalStatus: 'approved' });
+    } catch {
+      // Keep visible
+    } finally {
+      setIntakeSubmitting(false);
+    }
+  };
+
+  const handleIntakeRevise = async (feedback: string) => {
+    setIntakeSubmitting(true);
+    try {
+      await sendIntakeAction(message.projectId, { type: 'revise', feedback });
+      updateMessage(message.projectId, message.id, { approvalStatus: 'denied' });
+    } catch {
+      // Keep visible
+    } finally {
+      setIntakeSubmitting(false);
+    }
+  };
+
+  const handlePhaseApprove = async () => {
+    setIntakeSubmitting(true);
+    try {
+      await sendIntakeAction(message.projectId, { type: 'phase_approve' });
+      updateMessage(message.projectId, message.id, { approvalStatus: 'approved' });
+    } catch {
+      // Keep visible
+    } finally {
+      setIntakeSubmitting(false);
+    }
+  };
+
+  const handlePhaseRevise = async (feedback: string) => {
+    setIntakeSubmitting(true);
+    try {
+      await sendIntakeAction(message.projectId, { type: 'phase_revise', feedback });
+      updateMessage(message.projectId, message.id, { approvalStatus: 'denied' });
+    } catch {
+      // Keep visible
+    } finally {
+      setIntakeSubmitting(false);
     }
   };
 
@@ -140,6 +204,52 @@ export default function ChatMessage({ message }: ChatMessageProps) {
             </button>
           ))}
         </div>
+      </div>
+    );
+  }
+
+  // Intake: questions round
+  if (message.type === 'intake_question' && message.intakeQuestions && message.approvalStatus !== 'approved') {
+    return (
+      <div className="animate-message-enter flex justify-start">
+        <IntakeQuestionCard
+          questions={message.intakeQuestions}
+          round={message.intakeRound ?? 1}
+          totalRounds={message.intakeTotalRounds ?? 1}
+          progress={message.content || undefined}
+          onSubmit={handleIntakeAnswers}
+          isSubmitting={intakeSubmitting}
+        />
+      </div>
+    );
+  }
+
+  // Intake: PRD review + price gate
+  if (message.type === 'intake_prd_review' && message.intakePrd && message.approvalStatus !== 'approved') {
+    return (
+      <div className="animate-message-enter flex justify-start">
+        <IntakePrdReview
+          prd={message.intakePrd}
+          priceCents={message.intakePriceCents ?? message.intakePrd.priceCents}
+          isSmartShortcut={message.intakeIsSmartShortcut}
+          onApprove={handleIntakeApprove}
+          onRevise={handleIntakeRevise}
+          isSubmitting={intakeSubmitting}
+        />
+      </div>
+    );
+  }
+
+  // Phase checkpoint
+  if (message.type === 'phase_checkpoint' && message.phaseCheckpoint && message.approvalStatus !== 'approved') {
+    return (
+      <div className="animate-message-enter flex justify-start">
+        <PhaseCheckpoint
+          checkpoint={message.phaseCheckpoint}
+          onApprove={handlePhaseApprove}
+          onRevise={handlePhaseRevise}
+          isSubmitting={intakeSubmitting}
+        />
       </div>
     );
   }

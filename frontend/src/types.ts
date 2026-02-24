@@ -148,6 +148,12 @@ export interface IntakeQuestion {
   options?: IntakeOption[];
 }
 
+export interface IntakeAnswer {
+  questionId: string;
+  selectedOption: string;
+  freeformNote?: string;
+}
+
 export interface PrdPage {
   name: string;
   path: string;

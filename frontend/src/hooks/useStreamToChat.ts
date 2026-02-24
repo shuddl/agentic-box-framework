@@ -3,10 +3,18 @@
 import { useEffect, useRef } from 'react';
 import { useStore } from '@/store';
 import { streamGoal } from '@/lib/api';
-import type { BuildStep, ChatMessage } from '@/types';
+import type { BuildStep, ChatMessage, DesignPhilosophy, IntakeQuestion, CanonicalPrd } from '@/types';
 
 function makeId() {
   return `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function applyTheme(philosophy: string) {
+  const el = document.documentElement;
+  el.classList.add('theme-transitioning');
+  el.setAttribute('data-theme', philosophy);
+  try { localStorage.setItem('agentbox-theme', philosophy); } catch { /* ignore */ }
+  setTimeout(() => el.classList.remove('theme-transitioning'), 650);
 }
 
 export function useStreamToChat(projectId: string | null) {
@@ -17,6 +25,7 @@ export function useStreamToChat(projectId: string | null) {
   const setPreviewLoading = useStore((s) => s.setPreviewLoading);
   const setConnected = useStore((s) => s.setConnected);
   const upsertHumanTask = useStore((s) => s.upsertHumanTask);
+  const setActiveTheme = useStore((s) => s.setActiveTheme);
 
   // Track the current progress message so steps can update it
   const progressMsgIdRef = useRef<string | null>(null);
@@ -265,6 +274,60 @@ export function useStreamToChat(projectId: string | null) {
           timestamp: new Date().toISOString(),
         });
       },
+
+      onIntakeQuestion: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'intake_question',
+          content: data.progress || '',
+          intakeQuestions: data.questions as IntakeQuestion[],
+          intakeRound: data.round,
+          intakeTotalRounds: data.totalRounds,
+          approvalStatus: 'pending',
+          timestamp: new Date().toISOString(),
+        });
+        updateProject(projectId, { status: 'planning' as any });
+      },
+
+      onIntakePrdReview: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'intake_prd_review',
+          content: data.summary,
+          intakePrd: data.prd as CanonicalPrd,
+          intakePriceCents: data.priceCents,
+          intakeIsSmartShortcut: data.isSmartShortcut,
+          approvalStatus: 'pending',
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onPhaseCheckpoint: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'phase_checkpoint',
+          content: `Phase ${data.phase}: ${data.phaseName}`,
+          phaseCheckpoint: {
+            phase: data.phase,
+            phaseName: data.phaseName,
+            criteria: data.criteria as Array<{ criterion: string; status: 'pass' | 'warn' | 'fail'; detail: string }>,
+            overallStatus: data.overallStatus as 'pass' | 'warn' | 'fail',
+            previewUrl: data.previewUrl,
+          },
+          approvalStatus: 'pending',
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onThemeSelected: (data) => {
+        if (data.philosophy) {
+          setActiveTheme(data.philosophy as DesignPhilosophy);
+          applyTheme(data.philosophy);
+        }
+      },
     });
 
     return () => {
@@ -273,5 +336,5 @@ export function useStreamToChat(projectId: string | null) {
       progressMsgIdRef.current = null;
       stepsRef.current = [];
     };
-  }, [projectId, addMessage, updateMessage, updateProject, setPreviewUrl, setPreviewLoading, setConnected, upsertHumanTask]);
+  }, [projectId, addMessage, updateMessage, updateProject, setPreviewUrl, setPreviewLoading, setConnected, upsertHumanTask, setActiveTheme]);
 }
