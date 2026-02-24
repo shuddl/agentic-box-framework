@@ -31,10 +31,14 @@ function getMimeType(path: string): string {
   return MIME_TYPES[ext] || 'application/octet-stream';
 }
 
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
 function securityHeaders(): Record<string, string> {
   return {
     'X-Content-Type-Options': 'nosniff',
-    'X-Frame-Options': 'SAMEORIGIN',
+    'Content-Security-Policy': "frame-ancestors https://agentbox-app.pages.dev https://agentbox.prettygood.work https://box.j--a.net 'self'; form-action 'self'",
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Access-Control-Allow-Origin': '*',
   };
@@ -98,7 +102,7 @@ export default {
       status: 200,
       headers: {
         'Content-Type': contentType,
-        'Cache-Control': 'public, max-age=3600, s-maxage=86400',
+        'Cache-Control': 'public, max-age=10, s-maxage=60, stale-while-revalidate=3600',
         ...securityHeaders(),
       },
     });
@@ -110,5 +114,5 @@ function notFoundPage(previewId: string): string {
 <html><head><meta charset="utf-8"><title>Preview Not Found</title>
 <style>body{font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#0a0a0a;color:#999}
 .c{text-align:center}h1{color:#fff;font-size:1.5rem;margin-bottom:0.5rem}p{font-size:0.875rem}</style>
-</head><body><div class="c"><h1>Preview not found</h1><p>${previewId}</p></div></body></html>`;
+</head><body><div class="c"><h1>Preview not found</h1><p>${escapeHtml(previewId)}</p></div></body></html>`;
 }

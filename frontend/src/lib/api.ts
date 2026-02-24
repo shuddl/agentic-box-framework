@@ -1185,13 +1185,13 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     });
 
     eventSource.addEventListener('preview_updated', (e) => {
-      if (!remember('preview_updated', e.data)) return;
-      handlers.onPreviewUpdated?.(parseEventData(e.data, { previewUrl: '', changedFiles: [], explanation: '' }));
+      const data = parseEventData(e.data, { previewUrl: '', changedFiles: [], explanation: '' });
+      if (remember('preview_updated', data)) handlers.onPreviewUpdated?.(data);
     });
 
     eventSource.addEventListener('variants_ready', (e) => {
-      if (!remember('variants_ready', e.data)) return;
-      handlers.onVariantsReady?.(parseEventData(e.data, { variantGroupId: '', variants: [] }));
+      const data = parseEventData(e.data, { variantGroupId: '', variants: [] });
+      if (remember('variants_ready', data)) handlers.onVariantsReady?.(data);
     });
 
     eventSource.addEventListener('complete', (e) => {

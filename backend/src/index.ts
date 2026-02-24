@@ -668,7 +668,13 @@ async function handleGetTaskFile(
 
   if (!preview) return json(request, env, { error: 'No preview found' }, 404);
 
-  const obj = await env.WORKSPACES.get(`${preview.r2_prefix}/${decodeURIComponent(filePath)}`);
+  const safePath = decodeURIComponent(filePath)
+    .split('/')
+    .filter((s) => s !== '.' && s !== '..' && s !== '')
+    .join('/');
+  if (!safePath) return json(request, env, { error: 'Invalid path' }, 400);
+
+  const obj = await env.WORKSPACES.get(`${preview.r2_prefix}/${safePath}`);
   if (!obj) return json(request, env, { error: 'File not found' }, 404);
 
   const text = await obj.text();

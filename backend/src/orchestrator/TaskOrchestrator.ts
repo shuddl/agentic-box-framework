@@ -2513,9 +2513,9 @@ RULES:
           const previewUrl = `/preview/${vpId}/`;
           const now = new Date().toISOString();
           await this.appEnv.DB.prepare(
-            `INSERT INTO previews (id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, created_at, updated_at) VALUES (?, ?, ?, ?, 'live', 'static', 'index.html', ?, ?, '[]', ?, ?, ?)`
+            `INSERT INTO previews (id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, variant_group, created_at, updated_at) VALUES (?, ?, ?, ?, 'live', 'static', 'index.html', ?, ?, '[]', ?, ?, ?, ?)`
           )
-            .bind(vpId, this.state!.taskId, userId, `Variant ${strategy.label}`, prefix, previewUrl, JSON.stringify((result.files || []).map((f) => f.path)), now, now)
+            .bind(vpId, this.state!.taskId, userId, `Variant ${strategy.label}`, prefix, previewUrl, JSON.stringify((result.files || []).map((f) => f.path)), variantGroupId, now, now)
             .run();
 
           variants.push({
