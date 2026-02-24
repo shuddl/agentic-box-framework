@@ -34,6 +34,104 @@ interface TaskRequirements {
   autonomousIteration?: AutonomousIterationConfig;
 }
 
+interface IntakeOption {
+  id: string;
+  label: string;
+  description: string;
+}
+
+interface IntakeQuestion {
+  id: string;
+  resolves: string;
+  question: string;
+  isPhilosophyQuestion?: boolean;
+  options: IntakeOption[];
+}
+
+interface IntakeAnswer {
+  questionId: string;
+  selectedOption: string;
+  freeformNote?: string;
+}
+
+type DesignPhilosophy =
+  | 'void_glass'
+  | 'editorial_precision'
+  | 'raw_signal'
+  | 'terra_warmth'
+  | 'neon_flux';
+
+interface PrdPage {
+  name: string;
+  route: string;
+  purpose: string;
+  sections: Array<{
+    name: string;
+    description: string;
+  }>;
+  priority: 'must_have' | 'nice_to_have';
+}
+
+interface PhaseGate {
+  phase: number;
+  name: string;
+  description: string;
+  deliverables: string[];
+  acceptanceCriteria: string[];
+  checkpoint: boolean;
+  skipIf?: string;
+}
+
+interface CanonicalPrd {
+  version: '1.0';
+  productName: string;
+  oneLiner: string;
+  pages: PrdPage[];
+  designPhilosophy: DesignPhilosophy;
+  designTokens: Record<string, string>;
+  fontImports: string;
+  hasDataLayer: boolean;
+  hasAuth: boolean;
+  phaseGates: PhaseGate[];
+  estimatedTokens: number;
+  priceCents: number;
+  outOfScope: string[];
+  successDefinition: string;
+}
+
+interface Classification {
+  appType: string;
+  complexity: 'simple' | 'medium' | 'complex';
+  hasDataLayer: boolean;
+  hasAuth: boolean;
+  hasPayments: boolean;
+  hasExternalApis: boolean;
+  ambiguityScore: number;
+  missingRequirements: string[];
+  estimatedTokens: number;
+  priceCents: number;
+  suggestedPhilosophy: DesignPhilosophy;
+}
+
+interface CriterionResult {
+  criterion: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+
+interface IntakeState {
+  classification?: Classification;
+  questions?: IntakeQuestion[];
+  answers: IntakeAnswer[];
+  canonicalPrd?: CanonicalPrd;
+  prdApproved: boolean;
+  prdRevisions: number;
+  currentPhase: number;
+  phaseApprovals: Record<number, boolean>;
+  agreedPriceCents: number;
+  pendingPhaseAction?: 'awaiting_phase_approve' | null;
+}
+
 interface TaskState {
   taskId: string;
   userId: string;
@@ -45,7 +143,7 @@ interface TaskState {
   canonicalPrd: string;
   activePhase: Phase;
   checkpointState: CheckpointState;
-  status: 'pending' | 'planning' | 'executing' | 'completed' | 'failed' | 'cancelled';
+  status: 'pending' | 'intake' | 'planning' | 'executing' | 'completed' | 'failed' | 'cancelled';
   plan: { objective: string; approach: string; steps: Step[]; requiredTools: string[] } | null;
   currentStep: number;
   totalSteps: number;
@@ -58,6 +156,7 @@ interface TaskState {
   completedAt: string | null;
   errorMessage: string | null;
   iterationCycle: number;
+  intakeState?: IntakeState;
 }
 
 interface Step {
