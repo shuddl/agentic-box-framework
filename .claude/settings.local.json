@@ -24,7 +24,9 @@
       "Bash(curl:*)",
       "mcp__plugin_superpowers-chrome_chrome__use_browser",
       "Bash(npx tsc:*)",
-      "Bash(npm install)"
+      "Bash(npm install)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)"
     ]
   }
 }
