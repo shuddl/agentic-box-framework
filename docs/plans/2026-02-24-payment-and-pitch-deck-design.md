@@ -201,6 +201,123 @@ CREATE TABLE IF NOT EXISTS deliverables (
 
 ---
 
+## Part 3: Pitch Deck Intelligence Layer
+
+The six capabilities that separate this from every other deck tool. All are LLM-based — no external data science infrastructure required. Claude does the reasoning; the system orchestrates it.
+
+### 1. Investor-Specific Cognitive Attack Simulation
+
+After the deck is generated, the system runs it through investor profile models:
+
+```
+Investor = a16z partner
+Prior belief = marketplaces commoditize
+Risk bias = execution > technology
+Historical portfolio = B2B infra, API tools
+
+→ probability of disbelief in your moat claim: 72%
+→ dominant objection: distribution fragility
+→ recommended slide adjustment: move competitive asymmetry slide earlier, reframe moat as workflow lock-in not network effects
+```
+
+**Implementation:** A Claude evaluation prompt with a structured investor profile JSON. The system ships with profiles for 12 archetypal investor types (seed generalist, a16z thesis-driven, Sequoia operator-focused, corporate strategic, etc.). User selects which investor they're pitching → system re-evaluates each slide claim → outputs per-claim credibility scores + dominant objection + recommended rewrite.
+
+**Output:** An "Investor Report Card" — each slide rated 0–100 for credibility given this investor type, with specific language recommendations.
+
+### 2. Narrative Coherence Gradient Mapping
+
+Before generating the final deck, the system validates causal consistency across all intake answers:
+
+```
+DETECTED: Narrative entropy
+  Market Size = "Huge TAM ($80B)"
+  Go To Market = "Niche enterprise wedge"
+  Moat = "Network effects at scale"
+  Roadmap = "Enterprise pivot in Year 2"
+
+CONFLICT: Moat depends on network scale.
+          Niche wedge constrains scale timeline.
+          Enterprise pivot breaks moat accumulation pathway.
+
+RESOLUTION: Rewrite GTM to explain wedge → platform expansion → network moat sequence.
+```
+
+**Implementation:** A structured Claude evaluation pass run on the intake answers before generation. Outputs a `{conflicts: [], resolved: [], rewrites: {}}` JSON. Conflicts are surfaced to the user as an "Inconsistency found" chat message with proposed resolutions. User can accept or override.
+
+### 3. Fundability Scoring
+
+The deck is evaluated through a simulated investment committee model:
+
+```
+Target Raise = $2M
+Stage = Pre-Seed
+Sector = AI Infrastructure
+Climate = Tightening (2025)
+Team = 2 technical founders, no enterprise background
+
+→ Current fundability estimate: 18%
+→ Post-rewrite estimate: 41%
+→ With milestone "3 enterprise LOIs": 63%
+```
+
+**Implementation:** Structured Claude prompt acting as "a veteran investment analyst." Inputs: the canonical PRD, investor type, market conditions (encoded as a constant updated quarterly), team profile from intake. Outputs: `{currentProbability, postRewriteProbability, keyMilestone, milestoneImpact}`. Displayed as an "Investor Readiness Score" in the sidebar of the deck preview.
+
+### 4. Traction Requirement Backsolving
+
+Instead of asking "what traction do you have," the system computes what traction you *need*:
+
+```
+Given:
+  Target = $2M raise
+  Stage = Pre-Seed
+  Sector = AI Infra
+  Climate = tightening
+
+→ Minimum confidence threshold = 0.71
+
+Required traction (achieve any one):
+  • $18k MRR, growing 15%+ MoM
+  • 3 signed enterprise LOIs ($50k+ ACV)
+  • API integration with 1 platform partner (Shopify, Salesforce, etc.)
+
+The deck will tell you what to build to make itself believable.
+```
+
+**Implementation:** Runs before generating the deck. Output is injected into the "Traction" slide copy with language like "Our current traction of X positions us above the minimum confidence threshold for this raise." If traction is below threshold, the system flags it and shows what would move the needle — giving the founder a roadmap, not just a slide.
+
+### 5. Meeting-Adaptive Live Deck Mode
+
+A presenter mode URL (e.g., `preview.agentbox.io/deck/{id}/present`) with:
+- Full-screen slide display
+- A small floating AI input in corner: "Ask the AI to adjust"
+- User types investor's live objection → system injects a response slide or reorders the next 3 slides
+
+**Implementation:** The present-mode page listens to a WebSocket channel. User input triggers `POST /api/tasks/{id}/deck-adapt` → Claude generates a "bridge slide" (one-slide insert) or reorders remaining slides → WebSocket pushes updated slide JSON to the presenter view. Diff-animated so the slide change is smooth, not jarring.
+
+### 6. Belief Delta Instrumentation
+
+Post-meeting debrief flow in the chat:
+
+```
+After your meeting, tell me:
+  What did they say? (free text)
+
+Estimated belief shift:
+  Initial conviction: 0.34
+  Final conviction:   0.52
+  Primary shift driver: market inevitability framing
+  Unresolved objection: defensibility ("what stops Google?")
+
+Recommended deck updates:
+  → Move roadmap slide 2 positions earlier
+  → Replace TAM chart with adoption curve
+  → Add "switching cost" narrative to Moat slide
+```
+
+**Implementation:** Post-meeting, a "How did it go?" prompt appears in chat (triggered by a timer or explicit "I just had a meeting" message). User pastes notes or free-describes. Claude estimates conviction delta and outputs structured recommendations. Recommendations are stored and can be applied in one click ("Apply all recommendations → regenerate affected slides").
+
+---
+
 ## Out of Scope (This Design)
 
 - Saved card / Stripe Customer (add later as "remember my card" opt-in)
