@@ -90,6 +90,9 @@ export default {
         if (path.match(/^\/api\/tasks\/[\w-]+\/comments$/) && request.method === 'POST') {
           return handleCreateTaskComment(request, path.split('/')[3], env, requestContext);
         }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/intake$/) && request.method === 'POST') {
+          return handleTaskIntake(request, path.split('/')[3], env, requestContext);
+        }
         if (path.match(/^\/api\/tasks\/[\w-]+\/replan$/) && request.method === 'POST') {
           return handleTaskReplan(request, path.split('/')[3], env, requestContext);
         }
@@ -776,6 +779,30 @@ async function handleCreateTaskComment(
   await logMetric(env, 'comment_queue_count', 1, { taskId, userId: requestContext.userId, intent });
 
   return json(request, env, { id, taskId, message, intent, createdAt: now }, 201);
+}
+
+async function handleTaskIntake(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const existing = await env.DB.prepare('SELECT id FROM tasks WHERE id = ? AND user_id = ?')
+    .bind(taskId, requestContext.userId)
+    .first();
+  if (!existing) return json(request, env, { error: 'Task not found' }, 404);
+
+  const body = (await request.json()) as Record<string, unknown>;
+  const orchestrator = env.TASK_ORCHESTRATOR.get(env.TASK_ORCHESTRATOR.idFromName(taskId));
+  const resp = await orchestrator.fetch(
+    new Request('https://internal/intake', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  );
+  const result = await resp.json();
+  return json(request, env, result);
 }
 
 async function handleTaskReplan(

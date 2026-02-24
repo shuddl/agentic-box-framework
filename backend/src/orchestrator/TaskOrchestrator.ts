@@ -120,10 +120,12 @@ interface CriterionResult {
 }
 
 interface IntakeState {
+  status: 'in_progress' | 'confirmed' | 'abandoned';
   classification?: Classification;
   questions?: IntakeQuestion[];
   answers: IntakeAnswer[];
   canonicalPrd?: CanonicalPrd;
+  selectedPhilosophy?: DesignPhilosophy;
   prdApproved: boolean;
   prdRevisions: number;
   currentPhase: number;
@@ -364,6 +366,10 @@ export class TaskOrchestrator extends DurableObject {
       await this.handleIterativeUpdate(comment);
       return new Response(JSON.stringify({ ok: true }), { headers: { 'Content-Type': 'application/json' } });
     }
+    if (path === '/intake' && request.method === 'POST') {
+      const body = (await request.json()) as Record<string, unknown>;
+      return this.handleIntake(body);
+    }
     return new Response('Not found', { status: 404 });
   }
 
@@ -475,6 +481,12 @@ export class TaskOrchestrator extends DurableObject {
       await this.ensureManagedSandbox();
       await this.ensureAgentSquad();
       await this.ensureRequiredSecrets();
+
+      // Run intake if not yet completed
+      if (!this.state.intakeState || this.state.intakeState.status !== 'confirmed') {
+        await this.runIntake();
+        if (this.aborted) return;
+      }
 
       const maxCycles = this.resolveMaxCycles();
 
@@ -1480,6 +1492,209 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
       }));
     }
     return raw as CriterionResult[];
+  }
+
+  private formatPrdSummary(prd: CanonicalPrd): string {
+    const pages = prd.pages.map((p) => `${p.name} (${p.route})`).join(', ');
+    const price = (prd.priceCents / 100).toFixed(2);
+    return `**${prd.productName}** — ${prd.oneLiner}\n\nPages: ${pages}\nDesign: ${prd.designPhilosophy.replace(/_/g, ' ')}\nEstimated cost: $${price}`;
+  }
+
+  private waitForIntakeAction(allowedActions: string[]): Promise<void> {
+    return new Promise((resolve) => {
+      this.intakeResolver = (action) => {
+        if (allowedActions.includes(action.type as string)) {
+          this.intakeResolver = null;
+          resolve();
+        }
+      };
+    });
+  }
+
+  private async waitForPhaseApproval(phase: number, previewUrl: string, phaseGate: PhaseGate): Promise<void> {
+    if (!this.state?.intakeState) return;
+    const intake = this.state.intakeState;
+    intake.currentPhase = phase;
+    intake.pendingPhaseAction = 'awaiting_phase_approve';
+
+    const evaluation = await this.evaluatePhase(phaseGate, previewUrl);
+
+    this.broadcast('phase_checkpoint', {
+      phase,
+      phaseName: phaseGate.name,
+      evaluation,
+      previewUrl,
+      prompt: `Phase ${phase} complete. Check the preview and let me know if this looks right, or describe what to change.`,
+    });
+
+    await this.waitForIntakeAction(['phase_approve', 'phase_revise']);
+  }
+
+  private async runIntake(): Promise<void> {
+    if (!this.state) return;
+
+    const intake: IntakeState = this.state.intakeState ?? {
+      status: 'in_progress',
+      answers: [],
+      prdApproved: false,
+      prdRevisions: 0,
+      currentPhase: 0,
+      phaseApprovals: {},
+      agreedPriceCents: 0,
+    };
+    this.state.intakeState = intake;
+
+    if (intake.prdApproved) return;
+
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Analyzing your request...',
+      stepNumber: 0,
+      totalSteps: 0,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const classification = await this.classifyRequest();
+    intake.classification = classification;
+    await this.persist();
+
+    // Smart shortcut for unambiguous requests
+    if (classification.ambiguityScore <= 2 && classification.missingRequirements.length === 0) {
+      const prd = await this.generateCanonicalPrd(classification, []);
+      intake.canonicalPrd = prd;
+      await this.persist();
+
+      this.broadcast('intake_prd_review', {
+        prd,
+        summary: this.formatPrdSummary(prd),
+        priceCents: prd.priceCents,
+        isSmartShortcut: true,
+      });
+
+      await this.waitForIntakeAction(['approve', 'revise']);
+      return;
+    }
+
+    // Question rounds
+    let round = 1;
+    const maxRounds = 2;
+
+    while (round <= maxRounds) {
+      const questions = await this.generateIntakeQuestions(classification, intake.answers);
+      if (questions.length === 0) break;
+
+      this.broadcast('intake_question', {
+        round,
+        totalRounds: maxRounds,
+        questions,
+        progress:
+          round === 1
+            ? `I understand — let me ask a few quick questions to make sure I build exactly what you need.`
+            : `Almost there. One more thing:`,
+      });
+
+      await this.waitForIntakeAction(['answers']);
+
+      const philosophyAnswer = intake.answers.find((a) => a.questionId === 'design_philosophy');
+      if (philosophyAnswer) {
+        this.broadcast('theme_selected', { philosophy: philosophyAnswer.selectedOption });
+      }
+
+      round++;
+      const hasPhilosophy = intake.answers.some((a) => a.questionId === 'design_philosophy');
+      if (hasPhilosophy && intake.answers.length >= 2) break;
+    }
+
+    // Generate + confirm PRD
+    let prdConfirmed = false;
+    while (!prdConfirmed && intake.prdRevisions <= 2) {
+      const prd = await this.generateCanonicalPrd(classification, intake.answers);
+      intake.canonicalPrd = prd;
+      intake.prdRevisions++;
+      await this.persist();
+
+      this.broadcast('intake_prd_review', {
+        prd,
+        summary: this.formatPrdSummary(prd),
+        priceCents: prd.priceCents,
+        isSmartShortcut: false,
+      });
+
+      await this.waitForIntakeAction(['approve', 'revise']);
+      if (intake.prdApproved) prdConfirmed = true;
+    }
+  }
+
+  private handleIntake(body: Record<string, unknown>): Response {
+    if (!this.state) {
+      return new Response(JSON.stringify({ error: 'Task not started' }), { status: 400 });
+    }
+
+    const intake = this.state.intakeState;
+    if (!intake) {
+      return new Response(JSON.stringify({ error: 'No active intake' }), { status: 400 });
+    }
+
+    const actionType = body.type as string;
+
+    if (actionType === 'answers' && Array.isArray(body.answers)) {
+      const newAnswers = body.answers as IntakeAnswer[];
+      intake.answers = [...intake.answers, ...newAnswers];
+
+      const philosophyAnswer = newAnswers.find((a) => a.questionId === 'design_philosophy');
+      if (philosophyAnswer) {
+        intake.selectedPhilosophy = philosophyAnswer.selectedOption as DesignPhilosophy;
+        this.broadcast('theme_selected', { philosophy: philosophyAnswer.selectedOption });
+      }
+
+      if (this.intakeResolver) this.intakeResolver({ type: 'answers' });
+      return new Response(JSON.stringify({ ok: true, answersReceived: newAnswers.length }));
+    }
+
+    if (actionType === 'approve') {
+      intake.prdApproved = true;
+      intake.status = 'confirmed';
+      intake.agreedPriceCents = intake.canonicalPrd?.priceCents || 0;
+      if (intake.canonicalPrd) {
+        this.state.canonicalPrd = JSON.stringify(intake.canonicalPrd);
+        this.state.inputs = {
+          ...this.state.inputs,
+          designPhilosophy: intake.canonicalPrd.designPhilosophy,
+          designTokens: intake.canonicalPrd.designTokens,
+          fontImports: intake.canonicalPrd.fontImports,
+        };
+      }
+      if (this.intakeResolver) this.intakeResolver({ type: 'approve' });
+      return new Response(JSON.stringify({ ok: true, agreedPriceCents: intake.agreedPriceCents }));
+    }
+
+    if (actionType === 'revise' && body.feedback) {
+      intake.answers.push({
+        questionId: `revision_${intake.prdRevisions}`,
+        selectedOption: 'revision',
+        freeformNote: body.feedback as string,
+      });
+      if (this.intakeResolver) this.intakeResolver({ type: 'revise' });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+
+    if (actionType === 'phase_approve') {
+      const phase = intake.currentPhase;
+      intake.phaseApprovals[phase] = true;
+      intake.pendingPhaseAction = null;
+      if (this.intakeResolver) this.intakeResolver({ type: 'phase_approve' });
+      return new Response(JSON.stringify({ ok: true, approvedPhase: phase }));
+    }
+
+    if (actionType === 'phase_revise' && body.feedback) {
+      intake.pendingPhaseAction = null;
+      this.handleIterativeUpdate(body.feedback as string).catch(() => {});
+      if (this.intakeResolver) this.intakeResolver({ type: 'phase_revise' });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+
+    return new Response(JSON.stringify({ error: `Unknown action: ${actionType}` }), { status: 400 });
   }
 
   // ─── END INTAKE ENGINE METHODS ─────────────────────────────────────────────
@@ -2772,12 +2987,30 @@ Return:
           checkpointState: this.state!.checkpointState,
         });
 
+        // Build design token injection from intake state
+        const philosophy = this.state!.intakeState?.selectedPhilosophy;
+        const designTokenBlock = philosophy
+          ? `
+DESIGN PHILOSOPHY: ${philosophy}
+FONT IMPORT: ${FONT_IMPORTS[philosophy] || ''}
+DESIGN SYSTEM TOKENS (inject as :root CSS custom properties):
+${Object.entries(DESIGN_TOKENS[philosophy] || {})
+  .map(([k, v]) => `  ${k}: ${v};`)
+  .join('\n')}
+SIGNATURE EFFECTS: ${PHILOSOPHY_INSTRUCTIONS[philosophy] || ''}
+`
+          : '';
+
+        const canonicalPrdText = this.state!.intakeState?.canonicalPrd
+          ? this.formatPrdSummary(this.state!.intakeState.canonicalPrd)
+          : (this.state!.canonicalPrd ?? '');
+
         const frontendPrompt = `You are building a complete web application. Generate multiple files.
 
-TASK: ${this.state!.canonicalPrd}
+TASK: ${canonicalPrdText}
 CONTEXT: ${JSON.stringify(this.state!.outputData)}
 REQUIREMENT: ${step.description}
-
+${designTokenBlock}
 Respond ONLY with JSON (no markdown, no backticks):
 {"framework":"vanilla","files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"body {...}"},{"path":"app.js","content":"// logic..."}]}
 
@@ -2789,11 +3022,10 @@ RULES:
 5. Use CDN imports for frameworks if needed (React: unpkg.com/react@18, Vue: cdn.jsdelivr.net/npm/vue@3)
 6. All file paths are relative: ./styles.css, ./app.js
 7. No build tools, bundlers, or TypeScript — browser-ready code only
-8. Make it visually polished with modern design (clean typography, spacing, color)
+8. Apply the design tokens above as CSS custom properties in :root — use them throughout the stylesheet
 9. Include responsive design (mobile-first)
-10. Use CSS custom properties for theming
-11. Every file must contain complete, working code
-12. If a data-fallback.js file exists in the context, import and use it for data operations`;
+10. Every file must contain complete, working code
+11. If a data-fallback.js file exists in the context, import and use it for data operations`;
 
         const response = await this.claude(frontendPrompt, 12000);
         const parsed = this.parseJsonObject(response.text, 'frontend build response') as {
