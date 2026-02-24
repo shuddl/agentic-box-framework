@@ -9,7 +9,21 @@
       "Bash(chmod:*)",
       "Bash(cd:*)",
       "Bash(bash:*)",
-      "mcp__plugin_episodic-memory_episodic-memory__search"
+      "mcp__plugin_episodic-memory_episodic-memory__search",
+      "Bash(find:*)",
+      "WebFetch(domain:epic-lamb-25.clerk.accounts.dev)",
+      "Bash(npx wrangler:*)",
+      "Bash(node -e \"console.log\\(require\\(''crypto''\\).randomBytes\\(32\\).toString\\(''base64''\\)\\)\")",
+      "Bash(npm run typecheck:*)",
+      "Bash(npm run build:*)",
+      "Bash(node -e:*)",
+      "Bash(for f in migrations/001_tasks.sql migrations/002_templates.sql migrations/003_previews.sql migrations/004_goals_and_human_tasks.sql)",
+      "Bash(do echo \"=== Running $f ===\")",
+      "Bash(done)",
+      "Bash(npx @cloudflare/next-on-pages:*)",
+      "Bash(curl:*)",
+      "mcp__plugin_superpowers-chrome_chrome__use_browser",
+      "Bash(npx tsc:*)"
     ]
   }
 }

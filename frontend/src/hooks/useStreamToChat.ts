@@ -1,0 +1,248 @@
+'use client';
+
+import { useEffect, useRef } from 'react';
+import { useStore } from '@/store';
+import { streamGoal } from '@/lib/api';
+import type { BuildStep, ChatMessage } from '@/types';
+
+function makeId() {
+  return `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function useStreamToChat(projectId: string | null) {
+  const addMessage = useStore((s) => s.addMessage);
+  const updateMessage = useStore((s) => s.updateMessage);
+  const updateProject = useStore((s) => s.updateProject);
+  const setPreviewUrl = useStore((s) => s.setPreviewUrl);
+  const setPreviewLoading = useStore((s) => s.setPreviewLoading);
+  const setConnected = useStore((s) => s.setConnected);
+  const upsertHumanTask = useStore((s) => s.upsertHumanTask);
+
+  // Track the current progress message so steps can update it
+  const progressMsgIdRef = useRef<string | null>(null);
+  const stepsRef = useRef<BuildStep[]>([]);
+
+  useEffect(() => {
+    if (!projectId) return;
+
+    setConnected(true);
+
+    const cleanup = streamGoal(projectId, {
+      onStatus: (data) => {
+        const statusMap: Record<string, string> = {
+          queued: 'queued',
+          planning: 'planning',
+          running: 'building',
+          executing: 'building',
+          deploying: 'deploying',
+          completed: 'completed',
+          failed: 'failed',
+          paused: 'paused',
+        };
+        const mapped = statusMap[data.status] ?? data.status;
+        updateProject(projectId, {
+          status: mapped as any,
+          ...(data.totalSteps ? { totalSteps: data.totalSteps } : {}),
+          ...(data.checkpointState ? { checkpointState: data.checkpointState as any } : {}),
+        });
+
+        if (data.message) {
+          addMessage(projectId, {
+            id: makeId(),
+            projectId,
+            type: 'assistant',
+            content: data.message,
+            timestamp: new Date().toISOString(),
+          });
+        }
+      },
+
+      onPlan: (data) => {
+        const msgId = makeId();
+        progressMsgIdRef.current = msgId;
+        const steps: BuildStep[] = data.plan.steps.map((s, i) => ({
+          id: `step_${i}`,
+          description: s.description,
+          status: 'pending' as const,
+        }));
+        stepsRef.current = steps;
+
+        addMessage(projectId, {
+          id: msgId,
+          projectId,
+          type: 'progress',
+          content: `Planning ${steps.length} steps`,
+          steps,
+          timestamp: new Date().toISOString(),
+        });
+
+        updateProject(projectId, {
+          status: 'planning',
+          totalSteps: data.totalSteps ?? steps.length,
+        });
+      },
+
+      onStep: (data) => {
+        const msgId = progressMsgIdRef.current;
+        if (msgId && stepsRef.current.length > 0) {
+          const stepIdx = (data.stepNumber ?? 1) - 1;
+          const updatedSteps = stepsRef.current.map((s, i) => {
+            if (i < stepIdx) return { ...s, status: 'completed' as const };
+            if (i === stepIdx) return { ...s, status: data.status === 'completed' ? 'completed' as const : 'running' as const, description: data.description || s.description };
+            return s;
+          });
+          stepsRef.current = updatedSteps;
+          updateMessage(projectId, msgId, { steps: updatedSteps });
+        }
+
+        const progress = data.totalSteps
+          ? Math.round(((data.stepNumber ?? 0) / data.totalSteps) * 100)
+          : undefined;
+
+        updateProject(projectId, {
+          status: 'building',
+          currentStep: data.description,
+          ...(progress !== undefined ? { progress } : {}),
+        });
+      },
+
+      onPreview: (data) => {
+        setPreviewUrl(data.previewUrl);
+        setPreviewLoading(true);
+        updateProject(projectId, { previewUrl: data.previewUrl });
+
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'version',
+          content: 'Live preview is ready',
+          previewUrl: data.previewUrl,
+          versionLabel: 'Preview ready',
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onHumanTask: (data) => {
+        const task = {
+          id: data.id,
+          goalId: data.goalId || projectId,
+          goalTitle: data.goalTitle || '',
+          task: data.task,
+          reason: data.reason || '',
+          context: data.context || '',
+          afterCompletion: data.afterCompletion || '',
+          priority: (data.priority || 'medium') as any,
+          timeSensitive: data.timeSensitive ?? false,
+          status: 'pending' as const,
+          createdAt: data.createdAt || new Date().toISOString(),
+        };
+        upsertHumanTask(task);
+
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'approval',
+          content: task.task,
+          humanTask: task,
+          approvalStatus: 'pending',
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onCheckpoint: (data) => {
+        updateProject(projectId, {
+          checkpointState: data.status as any,
+          pendingCommentCount: data.pendingCommentCount,
+        });
+
+        if (data.message) {
+          addMessage(projectId, {
+            id: makeId(),
+            projectId,
+            type: 'assistant',
+            content: data.message,
+            timestamp: new Date().toISOString(),
+          });
+        }
+      },
+
+      onArtifact: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'version',
+          content: `Created ${data.filename}`,
+          versionLabel: data.filename,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onComplete: (data) => {
+        // Mark all remaining steps as completed
+        const msgId = progressMsgIdRef.current;
+        if (msgId && stepsRef.current.length > 0) {
+          const allDone = stepsRef.current.map((s) => ({ ...s, status: 'completed' as const }));
+          stepsRef.current = allDone;
+          updateMessage(projectId, msgId, { steps: allDone });
+        }
+
+        updateProject(projectId, { status: 'completed', progress: 100 });
+
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: `Done. ${data.totalTokens ? `Used ${Math.round(data.totalTokens / 1000)}K tokens.` : ''}`,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onError: (data) => {
+        updateProject(projectId, { status: 'failed' });
+
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'error',
+          content: data.error || 'Something went wrong',
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onDemoStageReady: (data) => {
+        if (data.previewUrl) {
+          setPreviewUrl(data.previewUrl);
+          setPreviewLoading(true);
+          updateProject(projectId, { latestDemoUrl: data.previewUrl, previewUrl: data.previewUrl });
+        }
+      },
+
+      onSecretsMissing: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'error',
+          content: `Missing API keys: ${data.missingProviders.join(', ')}. Add them in settings.`,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onOutput: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: data.content,
+          timestamp: new Date().toISOString(),
+        });
+      },
+    });
+
+    return () => {
+      cleanup();
+      setConnected(false);
+      progressMsgIdRef.current = null;
+      stepsRef.current = [];
+    };
+  }, [projectId, addMessage, updateMessage, updateProject, setPreviewUrl, setPreviewLoading, setConnected, upsertHumanTask]);
+}

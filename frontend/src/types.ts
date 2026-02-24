@@ -1,3 +1,5 @@
+// === Goal & Task types (existing, preserved for API compat) ===
+
 export type GoalStatus =
   | 'queued'
   | 'planning'
@@ -124,5 +126,29 @@ export interface ActivityEvent {
   milestoneType?: MilestoneType;
   message: string;
   detail?: string;
+  timestamp: string;
+}
+
+// === Builder UI types (new) ===
+
+export type ChatMessageType = 'user' | 'assistant' | 'progress' | 'approval' | 'version' | 'error';
+
+export interface BuildStep {
+  id: string;
+  description: string;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+  detail?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  projectId: string;
+  type: ChatMessageType;
+  content: string;
+  steps?: BuildStep[];
+  humanTask?: HumanTask;
+  approvalStatus?: 'pending' | 'approved' | 'denied';
+  versionLabel?: string;
+  previewUrl?: string;
   timestamp: string;
 }

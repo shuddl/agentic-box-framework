@@ -2490,8 +2490,27 @@ Respond ONLY with JSON in this exact format:
       if (block.type === 'text' && typeof block.text === 'string') {
         lines.push(block.text);
       }
-      if (block.type?.includes('tool') && typeof block.text === 'string') {
-        lines.push(block.text);
+      if (block.type === 'tool_use') {
+        const input = block.input as Record<string, unknown> | undefined;
+        if (input && typeof input.query === 'string') {
+          lines.push(`[Search: ${input.query}]`);
+        }
+      }
+      if (block.type === 'server_tool_result' || block.type === 'tool_result') {
+        const nested = block.content;
+        if (Array.isArray(nested)) {
+          for (const item of nested) {
+            const entry = item as Record<string, unknown>;
+            if (entry.type === 'text' && typeof entry.text === 'string') {
+              lines.push(entry.text);
+            }
+            if (entry.type === 'web_search_result' && typeof entry.title === 'string') {
+              lines.push(`${entry.title}: ${typeof entry.snippet === 'string' ? entry.snippet : ''}`);
+            }
+          }
+        } else if (typeof nested === 'string') {
+          lines.push(nested);
+        }
       }
     }
 
@@ -2816,8 +2835,8 @@ Respond ONLY with JSON in this exact format:
           );
         }
       },
-      cancel: () => {
-        // Cloudflare closes stream.
+      cancel: (controller) => {
+        this.connections.delete(controller);
       },
     });
 

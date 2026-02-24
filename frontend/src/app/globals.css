@@ -3,92 +3,61 @@
 @tailwind utilities;
 
 :root {
-  --background: #0c0c0d;
-  --background-alt: #131315;
-  --surface: rgba(255, 255, 255, 0.04);
-  --surface-strong: rgba(255, 255, 255, 0.08);
-  --foreground: #f4f1ea;
-  --foreground-soft: #cbc8c1;
-  --muted-foreground: #9e9c97;
-  --border: rgba(255, 255, 255, 0.12);
-  --border-strong: rgba(255, 255, 255, 0.22);
-  --accent: #d9d1be;
-  --accent-muted: #b7ae98;
-  --danger: #f08080;
-  --warning: #f4c278;
-  --ok: #91c9ac;
+  --bg-primary: #0a0a0f;
+  --bg-secondary: #111118;
+  --bg-tertiary: #1a1a25;
+  --bg-hover: #222233;
+
+  --text-primary: #f0f0f5;
+  --text-secondary: #8888a0;
+  --text-tertiary: #55556a;
+
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-soft: rgba(59, 130, 246, 0.12);
+  --accent-glow: rgba(59, 130, 246, 0.15);
+
+  --success: #22c55e;
+  --success-soft: rgba(34, 197, 94, 0.12);
+  --warning: #f59e0b;
+  --warning-soft: rgba(245, 158, 11, 0.12);
+  --error: #ef4444;
+  --error-soft: rgba(239, 68, 68, 0.12);
+
+  --border: rgba(255, 255, 255, 0.06);
+  --border-hover: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.18);
+
+  --surface: rgba(255, 255, 255, 0.03);
+  --surface-hover: rgba(255, 255, 255, 0.06);
+
+  /* Mapped for Tailwind */
+  --background: var(--bg-primary);
+  --foreground: var(--text-primary);
+  --muted-foreground: var(--text-secondary);
 }
 
 * {
   box-sizing: border-box;
 }
 
-html,
-body {
+html, body {
   height: 100%;
 }
 
 body {
-  color: var(--foreground);
-  background:
-    radial-gradient(circle at 15% -10%, rgba(255, 255, 255, 0.11), transparent 42%),
-    radial-gradient(circle at 90% 10%, rgba(250, 230, 190, 0.09), transparent 36%),
-    linear-gradient(180deg, var(--background-alt) 0%, var(--background) 100%);
-  font-family: var(--font-geist-sans), 'Avenir Next', 'Segoe UI', sans-serif;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   letter-spacing: 0.005em;
+  -webkit-font-smoothing: antialiased;
 }
 
-.display-face {
-  font-family: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Garamond, serif;
-  letter-spacing: -0.01em;
-}
-
-.mono-face {
-  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
-.panel {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.02));
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  backdrop-filter: blur(10px);
-}
-
-.panel-strong {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.04));
-  border: 1px solid var(--border-strong);
-  border-radius: 18px;
-  backdrop-filter: blur(14px);
-}
-
-.surface-glow {
-  position: relative;
-  isolation: isolate;
-}
-
-.surface-glow::before {
-  content: '';
-  position: absolute;
-  inset: -1px;
-  border-radius: inherit;
-  z-index: -1;
-  opacity: 0;
-  transition: opacity 260ms ease;
-  background: linear-gradient(125deg, rgba(255, 255, 255, 0.18), rgba(210, 202, 177, 0.22), transparent 60%);
-}
-
-.surface-glow:hover::before {
-  opacity: 1;
-}
-
-.timeline-enter {
-  animation: timeline-enter 420ms ease both;
-}
-
-@keyframes timeline-enter {
+/* Chat message entrance */
+@keyframes message-enter {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
@@ -96,15 +65,77 @@ body {
   }
 }
 
-@keyframes pulse-dot {
-  0%,
+.animate-message-enter {
+  animation: message-enter 280ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+/* Checklist checkmark pop */
+@keyframes check-in {
+  0% {
+    transform: scale(0);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.15);
+  }
   100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-check-in {
+  animation: check-in 320ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+/* Preview loading shimmer */
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.animate-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--bg-secondary) 25%,
+    var(--bg-tertiary) 50%,
+    var(--bg-secondary) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.5s ease-in-out infinite;
+}
+
+/* Typing indicator */
+@keyframes typing-dot {
+  0%, 60%, 100% {
+    opacity: 0.3;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+.typing-dot {
+  animation: typing-dot 1.2s ease-in-out infinite;
+}
+.typing-dot:nth-child(2) { animation-delay: 0.15s; }
+.typing-dot:nth-child(3) { animation-delay: 0.3s; }
+
+/* Pulsing status dot */
+@keyframes pulse-dot {
+  0%, 100% {
     opacity: 1;
     transform: scale(1);
   }
   50% {
-    opacity: 0.45;
-    transform: scale(0.92);
+    opacity: 0.4;
+    transform: scale(0.85);
   }
 }
 
@@ -112,6 +143,23 @@ body {
   animation: pulse-dot 1.8s ease-in-out infinite;
 }
 
+/* View transition */
+@keyframes view-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-view-enter {
+  animation: view-enter 250ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+/* Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -122,21 +170,32 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.15);
   border-radius: 20px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.28);
 }
 
+/* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  *, *::before, *::after {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Split pane divider */
+.split-divider {
+  cursor: col-resize;
+  background: var(--border);
+  transition: background 150ms;
+}
+
+.split-divider:hover,
+.split-divider.dragging {
+  background: var(--accent);
 }

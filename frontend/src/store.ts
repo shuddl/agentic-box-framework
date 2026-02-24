@@ -1,66 +1,113 @@
 import { create } from 'zustand';
-import type { Goal, HumanTask, ActivityEvent } from './types';
+import type { Goal, HumanTask, ChatMessage } from './types';
 
-interface AgentBoxState {
-  goals: Goal[];
+interface BuilderState {
+  // View state
+  selectedProjectId: string | null;
+  previewMode: 'preview' | 'code';
+
+  // Projects (renamed from goals for builder framing, same data)
+  projects: Goal[];
+
+  // Chat messages per project
+  messagesByProject: Record<string, ChatMessage[]>;
+
+  // Human tasks (kept for API compat)
   humanTasks: HumanTask[];
-  activity: ActivityEvent[];
+
+  // Connection
   isConnected: boolean;
 
-  setGoals: (goals: Goal[]) => void;
-  addGoal: (goal: Goal) => void;
-  updateGoal: (id: string, updates: Partial<Goal>) => void;
-  removeGoal: (id: string) => void;
+  // Preview
+  previewUrl: string | null;
+  previewLoading: boolean;
 
+  // Actions: view
+  setSelectedProject: (id: string | null) => void;
+  setPreviewMode: (mode: 'preview' | 'code') => void;
+
+  // Actions: projects
+  setProjects: (projects: Goal[]) => void;
+  addProject: (project: Goal) => void;
+  updateProject: (id: string, updates: Partial<Goal>) => void;
+  removeProject: (id: string) => void;
+
+  // Actions: chat messages
+  addMessage: (projectId: string, message: ChatMessage) => void;
+  updateMessage: (projectId: string, messageId: string, updates: Partial<ChatMessage>) => void;
+
+  // Actions: human tasks
   setHumanTasks: (tasks: HumanTask[]) => void;
   upsertHumanTask: (task: HumanTask) => void;
-  addHumanTask: (task: HumanTask) => void;
   completeHumanTask: (id: string) => void;
 
-  addActivity: (event: ActivityEvent) => void;
+  // Actions: connection & preview
   setConnected: (connected: boolean) => void;
+  setPreviewUrl: (url: string | null) => void;
+  setPreviewLoading: (loading: boolean) => void;
 }
 
-export const useStore = create<AgentBoxState>((set) => ({
-  goals: [],
+export const useStore = create<BuilderState>((set) => ({
+  selectedProjectId: null,
+  previewMode: 'preview',
+  projects: [],
+  messagesByProject: {},
   humanTasks: [],
-  activity: [],
   isConnected: false,
+  previewUrl: null,
+  previewLoading: false,
 
-  setGoals: (goals) => set({ goals }),
+  setSelectedProject: (id) => set({ selectedProjectId: id }),
+  setPreviewMode: (mode) => set({ previewMode: mode }),
 
-  addGoal: (goal) => set((state) => ({ goals: [goal, ...state.goals] })),
+  setProjects: (projects) => set({ projects }),
+  addProject: (project) => set((s) => ({ projects: [project, ...s.projects] })),
+  updateProject: (id, updates) =>
+    set((s) => ({
+      projects: s.projects.map((p) => (p.id === id ? { ...p, ...updates } : p)),
+    })),
+  removeProject: (id) => set((s) => ({ projects: s.projects.filter((p) => p.id !== id) })),
 
-  updateGoal: (id, updates) =>
-    set((state) => ({
-      goals: state.goals.map((g) => (g.id === id ? { ...g, ...updates } : g)),
+  addMessage: (projectId, message) =>
+    set((s) => ({
+      messagesByProject: {
+        ...s.messagesByProject,
+        [projectId]: [...(s.messagesByProject[projectId] ?? []), message],
+      },
     })),
 
-  removeGoal: (id) => set((state) => ({ goals: state.goals.filter((g) => g.id !== id) })),
-
-  setHumanTasks: (tasks) => set({ humanTasks: tasks }),
-
-  upsertHumanTask: (task) =>
-    set((state) => {
-      const exists = state.humanTasks.some((t) => t.id === task.id);
+  updateMessage: (projectId, messageId, updates) =>
+    set((s) => {
+      const msgs = s.messagesByProject[projectId];
+      if (!msgs) return s;
       return {
-        humanTasks: exists
-          ? state.humanTasks.map((t) => (t.id === task.id ? { ...t, ...task } : t))
-          : [task, ...state.humanTasks],
+        messagesByProject: {
+          ...s.messagesByProject,
+          [projectId]: msgs.map((m) =>
+            m.id === messageId ? { ...m, ...updates } : m,
+          ),
+        },
       };
     }),
 
-  addHumanTask: (task) => set((state) => ({ humanTasks: [task, ...state.humanTasks] })),
-
+  setHumanTasks: (tasks) => set({ humanTasks: tasks }),
+  upsertHumanTask: (task) =>
+    set((s) => {
+      const exists = s.humanTasks.some((t) => t.id === task.id);
+      return {
+        humanTasks: exists
+          ? s.humanTasks.map((t) => (t.id === task.id ? { ...t, ...task } : t))
+          : [task, ...s.humanTasks],
+      };
+    }),
   completeHumanTask: (id) =>
-    set((state) => ({
-      humanTasks: state.humanTasks.map((t) => (t.id === id ? { ...t, status: 'completed' as const } : t)),
-    })),
-
-  addActivity: (event) =>
-    set((state) => ({
-      activity: [event, ...state.activity].slice(0, 200),
+    set((s) => ({
+      humanTasks: s.humanTasks.map((t) =>
+        t.id === id ? { ...t, status: 'completed' as const } : t,
+      ),
     })),
 
   setConnected: (connected) => set({ isConnected: connected }),
+  setPreviewUrl: (url) => set({ previewUrl: url }),
+  setPreviewLoading: (loading) => set({ previewLoading: loading }),
 }));
