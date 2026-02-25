@@ -1669,6 +1669,144 @@ If no conflicts, return {"conflicts": [], "coherenceScore": 95, "overallAssessme
     }
   }
 
+  private inferStage(askText: string): string {
+    const lower = askText.toLowerCase();
+    if (lower.includes('pre-seed') || lower.includes('250k') || lower.includes('500k')) return 'Pre-seed';
+    if (lower.includes('seed') || lower.includes('1m') || lower.includes('2m') || lower.includes('3m')) return 'Seed';
+    if (lower.includes('series a') || lower.includes('5m') || lower.includes('10m') || lower.includes('15m')) return 'Series A';
+    return 'Seed (inferred)';
+  }
+
+  private async computeFundabilityScore(answerMap: Record<string, string>): Promise<{
+    currentProbability: number;
+    postRewriteProbability: number;
+    keyMilestone: string;
+    milestoneImpact: number;
+  }> {
+    const raiseAmount = answerMap.raise_amount || answerMap.ask || 'unknown';
+    const stage = this.inferStage(raiseAmount);
+    const team = answerMap.team || answerMap.founders || 'Not provided';
+    const traction = answerMap.traction || answerMap.metrics || 'Not provided';
+    const market = answerMap.market || answerMap.tam || 'Not provided';
+
+    const FUNDABILITY_PROMPT = `You are an experienced seed-stage VC analyst. Given the following startup information, estimate the probability of a successful fundraise.
+
+RAISE AMOUNT: ${raiseAmount}
+INFERRED STAGE: ${stage}
+TEAM: ${team}
+TRACTION: ${traction}
+MARKET: ${market}
+
+ADDITIONAL CONTEXT:
+${Object.entries(answerMap)
+  .filter(([k]) => !['design_philosophy', 'investor_type', 'raise_amount', 'ask', 'team', 'founders', 'traction', 'metrics', 'market', 'tam'].includes(k))
+  .map(([k, v]) => `${k.toUpperCase()}: ${v}`)
+  .join('\n')}
+
+Estimate:
+1. Current probability of successful raise (0-100) given the information as-is
+2. Post-rewrite probability (0-100) if the deck is optimally rewritten with the same underlying facts
+3. The single most impactful milestone the founder could hit to increase raise probability
+4. How many percentage points that milestone would add
+
+Respond with JSON only:
+{
+  "currentProbability": 0-100,
+  "postRewriteProbability": 0-100,
+  "keyMilestone": "description of milestone",
+  "milestoneImpact": 0-100
+}`;
+
+    try {
+      const data = await this.callAnthropic({
+        model: 'claude-haiku-4-5-20251001',
+        max_tokens: 1024,
+        messages: [{ role: 'user', content: FUNDABILITY_PROMPT }],
+      });
+
+      const text = this.extractText(data);
+      const cleaned = text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
+      const parsed = JSON.parse(cleaned);
+
+      return {
+        currentProbability: typeof parsed.currentProbability === 'number' ? parsed.currentProbability : 25,
+        postRewriteProbability: typeof parsed.postRewriteProbability === 'number' ? parsed.postRewriteProbability : 40,
+        keyMilestone: typeof parsed.keyMilestone === 'string' ? parsed.keyMilestone : 'Reach product-market fit signal',
+        milestoneImpact: typeof parsed.milestoneImpact === 'number' ? parsed.milestoneImpact : 15,
+      };
+    } catch (err) {
+      return {
+        currentProbability: 25,
+        postRewriteProbability: 40,
+        keyMilestone: 'Unable to determine key milestone.',
+        milestoneImpact: 15,
+      };
+    }
+  }
+
+  private async backsolveTractionRequirements(answerMap: Record<string, string>): Promise<{
+    confidenceThreshold: number;
+    requiredTractionOptions: string[];
+    currentTractionGap: string;
+  }> {
+    const raiseAmount = answerMap.raise_amount || answerMap.ask || 'unknown';
+    const stage = this.inferStage(raiseAmount);
+    const traction = answerMap.traction || answerMap.metrics || 'Not provided';
+    const market = answerMap.market || answerMap.tam || 'Not provided';
+    const businessModel = answerMap.business_model || answerMap.monetization || 'Not provided';
+
+    const BACKSOLVE_PROMPT = `You are an experienced VC analyst. Given a startup's current state, determine what traction milestones would push investor confidence past the threshold for this raise.
+
+RAISE AMOUNT: ${raiseAmount}
+INFERRED STAGE: ${stage}
+CURRENT TRACTION: ${traction}
+MARKET: ${market}
+BUSINESS MODEL: ${businessModel}
+
+ADDITIONAL CONTEXT:
+${Object.entries(answerMap)
+  .filter(([k]) => !['design_philosophy', 'investor_type', 'raise_amount', 'ask', 'traction', 'metrics', 'market', 'tam', 'business_model', 'monetization'].includes(k))
+  .map(([k, v]) => `${k.toUpperCase()}: ${v}`)
+  .join('\n')}
+
+Determine:
+1. The confidence threshold (0.0-1.0) an investor needs to write a check at this stage
+2. At least 3 alternative traction milestones that would independently push the founder past that threshold
+3. A gap assessment of current traction vs. what's needed
+
+Respond with JSON only:
+{
+  "confidenceThreshold": 0.0-1.0,
+  "requiredTractionOptions": ["milestone 1", "milestone 2", "milestone 3"],
+  "currentTractionGap": "assessment of gap"
+}`;
+
+    try {
+      const data = await this.callAnthropic({
+        model: 'claude-haiku-4-5-20251001',
+        max_tokens: 1024,
+        messages: [{ role: 'user', content: BACKSOLVE_PROMPT }],
+      });
+
+      const text = this.extractText(data);
+      const cleaned = text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
+      const parsed = JSON.parse(cleaned);
+
+      const options = Array.isArray(parsed.requiredTractionOptions) ? parsed.requiredTractionOptions : [];
+      return {
+        confidenceThreshold: typeof parsed.confidenceThreshold === 'number' ? parsed.confidenceThreshold : 0.7,
+        requiredTractionOptions: options.length >= 2 ? options : ['Demonstrate 15%+ MoM revenue growth', 'Secure 3+ enterprise LOIs or design partners'],
+        currentTractionGap: typeof parsed.currentTractionGap === 'string' ? parsed.currentTractionGap : 'Unable to assess traction gap.',
+      };
+    } catch (err) {
+      return {
+        confidenceThreshold: 0.7,
+        requiredTractionOptions: ['Demonstrate 15%+ MoM revenue growth', 'Secure 3+ enterprise LOIs or design partners'],
+        currentTractionGap: 'Unable to assess traction gap.',
+      };
+    }
+  }
+
   private async runCognitiveAttackSimulation(
     deckContent: string,
     investorType: string,
@@ -2068,6 +2206,18 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
           coherenceScore: coherence.coherenceScore,
         });
       }
+    }
+
+    // Fundability scoring + traction backsolving for pitch decks (run in parallel)
+    if (isPitchDeck) {
+      const answerMap = Object.fromEntries(
+        intake.answers.map((a) => [a.questionId, a.freeformNote || a.selectedOption])
+      );
+      const [fundability, tractionReq] = await Promise.all([
+        this.computeFundabilityScore(answerMap),
+        this.backsolveTractionRequirements(answerMap),
+      ]);
+      this.broadcast('fundability_analysis', { fundability, tractionRequirements: tractionReq });
     }
 
     // Generate + confirm PRD
