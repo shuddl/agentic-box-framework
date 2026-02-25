@@ -42,6 +42,13 @@ ROLLBACK_OWNER = "spencer@prettygood.work"
 # Add OPS_TRIGGER_TOKEN via: wrangler secret put OPS_TRIGGER_TOKEN
 # Add SLACK_ALERT_WEBHOOK via: wrangler secret put SLACK_ALERT_WEBHOOK
 # Add STRIPE_SECRET_KEY via: wrangler secret put STRIPE_SECRET_KEY
+# Add STRIPE_PUBLISHABLE_KEY via: wrangler secret put STRIPE_PUBLISHABLE_KEY
+# Add STRIPE_WEBHOOK_SECRET via: wrangler secret put STRIPE_WEBHOOK_SECRET
+
+# Browser Rendering API (for PDF export)
+# Note: Browser Rendering requires a paid Workers plan
+# [[browser]]
+# binding = "BROWSER"
 
 [env.staging]
 name = "agentbox-engine-staging"
