@@ -6,6 +6,7 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { createStripeService } from './stripe';
 import { generateShareToken, hashViewer, isExpired, detectForwarded } from './share-links';
 import type { ShareLinkRow } from './share-links';
+import type { SlideSpec } from './pitch-deck/types';
 
 export type Env = AppEnv;
 
@@ -125,6 +126,10 @@ export default {
         if (path.match(/^\/api\/tasks\/[\w-]+\/export-pdf$/) && request.method === 'POST') {
           const taskId = path.split('/')[3];
           return handleExportPdf(request, taskId, env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/export-pptx$/) && request.method === 'POST') {
+          const taskId = path.split('/')[3];
+          return handleExportPptx(request, taskId, env, requestContext);
         }
         if (path.match(/^\/api\/tasks\/[\w-]+\/debrief$/) && request.method === 'POST') {
           const taskId = path.split('/')[3];
@@ -1047,6 +1052,39 @@ async function handleExportPdf(
   ).bind(crypto.randomUUID(), taskId, requestContext.userId, 'pdf', 'pitch-deck.pdf', pdfKey, downloadUrl, now).run();
 
   return json(request, env, { downloadUrl });
+}
+
+async function handleExportPptx(
+  request: Request, taskId: string, env: Env, requestContext: RequestContext
+): Promise<Response> {
+  const deck = await env.DB.prepare(
+    'SELECT deck_spec_json, brand_kit_json FROM pitch_decks WHERE task_id = ? ORDER BY version DESC LIMIT 1'
+  ).bind(taskId).first() as { deck_spec_json: string; brand_kit_json: string | null } | null;
+  if (!deck?.deck_spec_json) return json(request, env, { error: 'No deck found' }, 404);
+
+  const task = await env.DB.prepare('SELECT title FROM tasks WHERE id = ? AND user_id = ?')
+    .bind(taskId, requestContext.userId).first() as { title: string } | null;
+  if (!task) return json(request, env, { error: 'Task not found' }, 404);
+
+  const slides = JSON.parse(deck.deck_spec_json) as SlideSpec[];
+  const brandKit = deck.brand_kit_json ? JSON.parse(deck.brand_kit_json) : null;
+
+  const { generatePptx } = await import('./pitch-deck/pptx-export');
+  const pptxBuffer = await generatePptx(slides, task.title, brandKit);
+
+  const pptxKey = `deliverables/${taskId}/deck-v${Date.now()}.pptx`;
+  await env.WORKSPACES.put(pptxKey, pptxBuffer, {
+    httpMetadata: { contentType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' },
+  });
+
+  const downloadUrl = `https://preview.agentbox.io/${pptxKey}`;
+  const now = new Date().toISOString();
+  const deliverableId = crypto.randomUUID();
+  await env.DB.prepare(
+    'INSERT INTO deliverables (id, task_id, user_id, type, filename, r2_key, download_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).bind(deliverableId, taskId, requestContext.userId, 'pptx', 'pitch-deck.pptx', pptxKey, downloadUrl, now).run();
+
+  return json(request, env, { downloadUrl, deliverableId });
 }
 
 async function handleMeetingDebrief(
