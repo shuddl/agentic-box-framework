@@ -13,7 +13,7 @@ export interface DeckSlideSpec {
   lintIssues: string[];
 }
 
-export type ActiveModule = 'default' | 'pitch_deck';
+export type ActiveModule = 'default' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate';
 
 interface BuilderState {
   // View state

@@ -9,6 +9,9 @@ import TopBar from './TopBar';
 import ChatPane from './ChatPane';
 import PreviewPane from './PreviewPane';
 import DeckWorkspace from './workspaces/DeckWorkspace';
+import PrdWorkspace from './workspaces/PrdWorkspace';
+import GrowthWorkspace from './workspaces/GrowthWorkspace';
+import OperateWorkspace from './workspaces/OperateWorkspace';
 import type { ChatMessage } from '@/types';
 
 interface BuilderViewProps {
@@ -65,7 +68,21 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
     [selectedProjectId],
   );
 
-  const showDeckWorkspace = activeModule === 'pitch_deck' && deckSlides.length > 0;
+  const renderWorkspace = () => {
+    if (activeModule === 'pitch_deck' && deckSlides.length > 0) {
+      return <DeckWorkspace slides={deckSlides} onSlideAction={handleSlideAction} />;
+    }
+    if (activeModule === 'prd_studio') {
+      return <PrdWorkspace prdMarkdown="" taskId={selectedProjectId!} evaluatorScores={{}} />;
+    }
+    if (activeModule === 'growth_lab') {
+      return <GrowthWorkspace funnelStages={[]} biggestDropOff="" experiments={[]} onLogResult={() => {}} />;
+    }
+    if (activeModule === 'deploy_operate') {
+      return <OperateWorkspace taskId={selectedProjectId!} slos={[]} checklist={[]} playbooks={[]} />;
+    }
+    return <PreviewPane />;
+  };
 
   return (
     <div className="flex h-screen flex-col animate-view-enter">
@@ -92,13 +109,9 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
           className="split-divider w-1 shrink-0"
         />
 
-        {/* Preview pane / Deck workspace */}
+        {/* Right pane — routes by module */}
         <div className="flex-1 overflow-hidden bg-[var(--bg-secondary)]">
-          {showDeckWorkspace ? (
-            <DeckWorkspace slides={deckSlides} onSlideAction={handleSlideAction} />
-          ) : (
-            <PreviewPane />
-          )}
+          {renderWorkspace()}
         </div>
       </div>
     </div>

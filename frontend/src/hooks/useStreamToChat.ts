@@ -330,6 +330,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onDeckOutlineReady: (data) => {
+        useStore.getState().setActiveModule('pitch_deck');
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -442,6 +443,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onPrdOutlineReady: (data) => {
+        useStore.getState().setActiveModule('prd_studio');
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -488,6 +490,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onFunnelDiagnosisReady: (data) => {
+        useStore.getState().setActiveModule('growth_lab');
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -519,6 +522,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onRunbookReady: (data) => {
+        useStore.getState().setActiveModule('deploy_operate');
         addMessage(projectId, {
           id: makeId(),
           projectId,
