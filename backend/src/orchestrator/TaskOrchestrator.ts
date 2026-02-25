@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { AppEnv, GoalType } from '../env';
 import { parseAllowedOrigins, resolveAllowedOrigin } from '../env';
+import { createStripeService } from '../stripe';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -372,7 +373,7 @@ export class TaskOrchestrator extends DurableObject {
     }
     if (path === '/intake' && request.method === 'POST') {
       const body = (await request.json()) as Record<string, unknown>;
-      return this.handleIntake(body);
+      return await this.handleIntake(body);
     }
     return new Response('Not found', { status: 404 });
   }
@@ -1632,7 +1633,7 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     }
   }
 
-  private handleIntake(body: Record<string, unknown>): Response {
+  private async handleIntake(body: Record<string, unknown>): Promise<Response> {
     if (!this.state) {
       return new Response(JSON.stringify({ error: 'Task not started' }), { status: 400 });
     }
@@ -1671,6 +1672,44 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     }
 
     if (actionType === 'approve') {
+      // ── Payment verification guard ──────────────────────────────────
+      const paymentIntentId = body.paymentIntentId as string | undefined;
+      if (!paymentIntentId) {
+        return new Response(
+          JSON.stringify({ error: 'Payment required before approving build' }),
+          { status: 402, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      const paymentRecord = await this.appEnv.DB.prepare(
+        'SELECT id FROM build_payments WHERE task_id = ? AND stripe_payment_intent_id = ?'
+      )
+        .bind(this.state.taskId, paymentIntentId)
+        .first();
+      if (!paymentRecord) {
+        return new Response(
+          JSON.stringify({ error: 'Payment record not found' }),
+          { status: 402, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      const stripeService = createStripeService(this.appEnv.STRIPE_SECRET_KEY!);
+      const verified = await stripeService.verifyPayment(paymentIntentId);
+      if (!verified) {
+        return new Response(
+          JSON.stringify({ error: 'Payment not yet confirmed by Stripe' }),
+          { status: 402, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      // Mark payment as succeeded
+      await this.appEnv.DB.prepare(
+        'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ?'
+      )
+        .bind('succeeded', new Date().toISOString(), paymentIntentId)
+        .run();
+      // ── End payment verification ────────────────────────────────────
+
       intake.prdApproved = true;
       intake.status = 'confirmed';
       intake.agreedPriceCents = intake.canonicalPrd?.priceCents || 0;

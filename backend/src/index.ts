@@ -59,6 +59,11 @@ export default {
         return withCors(request, env, new Response(null, { status: 204 }));
       }
 
+      // Stripe webhook — must be before auth middleware (webhooks don't carry user auth)
+      if (path === '/api/webhooks/stripe' && request.method === 'POST') {
+        return handleStripeWebhook(request, env);
+      }
+
       try {
         const auth = await requireAuth(request, env, path);
         if (!auth.ok) {
@@ -837,6 +842,35 @@ async function handleCreatePaymentIntent(
     .run();
 
   return json(request, env, { clientSecret: pi.client_secret, publishableKey: env.STRIPE_PUBLISHABLE_KEY });
+}
+
+async function handleStripeWebhook(request: Request, env: Env): Promise<Response> {
+  const body = await request.text();
+  const sig = request.headers.get('stripe-signature');
+  if (!sig) return new Response('Missing signature', { status: 400 });
+
+  let event: { type: string; data: { object: Record<string, unknown> } };
+  try {
+    const Stripe = (await import('stripe')).default;
+    const stripe = new Stripe(env.STRIPE_SECRET_KEY!, {
+      apiVersion: '2025-02-24.acacia',
+      httpClient: Stripe.createFetchHttpClient(),
+    });
+    event = (await stripe.webhooks.constructEventAsync(body, sig, env.STRIPE_WEBHOOK_SECRET!)) as unknown as typeof event;
+  } catch {
+    return new Response('Invalid signature', { status: 400 });
+  }
+
+  if (event.type === 'charge.refunded') {
+    const pi = (event.data.object as { payment_intent?: string }).payment_intent;
+    if (pi) {
+      await env.DB.prepare(
+        'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ?'
+      ).bind('refunded', new Date().toISOString(), pi).run();
+    }
+  }
+
+  return new Response('ok');
 }
 
 async function handleTaskReplan(
