@@ -1,7 +1,9 @@
 'use client';
 
 import { useState } from 'react';
+import { CardElement } from '@stripe/react-stripe-js';
 import type { CanonicalPrd } from '@/types';
+import { useStripePayment } from '@/hooks/useStripePayment';
 import { PHILOSOPHY_META } from './philosophyPreviews';
 
 interface IntakePrdReviewProps {
@@ -9,7 +11,8 @@ interface IntakePrdReviewProps {
   summary?: string;
   priceCents: number;
   isSmartShortcut?: boolean;
-  onApprove: () => void;
+  clientSecret?: string;
+  onApprove: (paymentIntentId?: string) => void;
   onRevise: (feedback: string) => void;
   isSubmitting?: boolean;
 }
@@ -22,6 +25,7 @@ export default function IntakePrdReview({
   prd,
   priceCents,
   isSmartShortcut,
+  clientSecret,
   onApprove,
   onRevise,
   isSubmitting,
@@ -29,6 +33,8 @@ export default function IntakePrdReview({
   const [revising, setRevising] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [agreed, setAgreed] = useState(false);
+  const { confirmPayment, error: cardError, processing } = useStripePayment();
+  const [paymentIntentId, setPaymentIntentId] = useState<string | null>(null);
 
   const philosophyMeta = PHILOSOPHY_META[prd.designPhilosophy];
 
@@ -116,6 +122,22 @@ export default function IntakePrdReview({
           </label>
         </div>
 
+        {/* Card element for Stripe payment */}
+        {agreed && clientSecret && !paymentIntentId && (
+          <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg-tertiary)] px-3 py-2.5">
+            <CardElement options={{
+              style: {
+                base: {
+                  color: 'var(--text-primary)',
+                  fontSize: '14px',
+                  '::placeholder': { color: 'var(--text-tertiary)' },
+                }
+              }
+            }} />
+            {cardError && <p className="mt-1.5 text-xs text-[var(--error)]">{cardError}</p>}
+          </div>
+        )}
+
         {/* Revision input */}
         {revising && (
           <div className="space-y-2">
@@ -135,11 +157,20 @@ export default function IntakePrdReview({
           {!revising ? (
             <>
               <button
-                onClick={() => onApprove()}
-                disabled={!agreed || isSubmitting}
+                onClick={async () => {
+                  if (clientSecret && !paymentIntentId) {
+                    const piId = await confirmPayment(clientSecret);
+                    if (!piId) return; // payment failed, cardError is set
+                    setPaymentIntentId(piId);
+                    onApprove(piId);
+                  } else {
+                    onApprove(paymentIntentId ?? undefined);
+                  }
+                }}
+                disabled={!agreed || isSubmitting || processing}
                 className="flex-1 rounded-xl bg-[var(--accent)] py-2.5 text-sm font-medium text-white transition-all hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                {isSubmitting ? 'Starting build...' : 'Approve & Build'}
+                {processing ? 'Processing payment...' : isSubmitting ? 'Starting build...' : clientSecret && !paymentIntentId ? 'Pay & Build' : 'Approve & Build'}
               </button>
               <button
                 onClick={() => setRevising(true)}

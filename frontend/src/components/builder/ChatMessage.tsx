@@ -5,9 +5,10 @@ import BuildProgress from './BuildProgress';
 import IntakeQuestionCard from './intake/IntakeQuestionCard';
 import IntakePrdReview from './intake/IntakePrdReview';
 import PhaseCheckpoint from './intake/PhaseCheckpoint';
-import { completeHumanTask as completeHumanTaskApi, sendIntakeAction } from '@/lib/api';
+import StripeWrapper from './StripeWrapper';
+import { completeHumanTask as completeHumanTaskApi, sendIntakeAction, createPaymentIntent } from '@/lib/api';
 import { useStore } from '@/store';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 
 interface ChatMessageProps {
   message: ChatMessageType;
@@ -18,6 +19,24 @@ export default function ChatMessage({ message }: ChatMessageProps) {
   const completeHumanTask = useStore((s) => s.completeHumanTask);
   const [approving, setApproving] = useState(false);
   const [intakeSubmitting, setIntakeSubmitting] = useState(false);
+  const [stripeClientSecret, setStripeClientSecret] = useState<string | null>(null);
+
+  // Fetch Stripe PaymentIntent when intake_prd_review card mounts
+  const priceCents = message.intakePriceCents ?? message.intakePrd?.priceCents;
+  useEffect(() => {
+    if (message.type !== 'intake_prd_review' || !message.intakePrd || message.approvalStatus === 'approved') return;
+    if (stripeClientSecret || !priceCents) return;
+
+    let cancelled = false;
+    createPaymentIntent(message.projectId, priceCents)
+      .then((res) => {
+        if (!cancelled) setStripeClientSecret(res.clientSecret);
+      })
+      .catch(() => {
+        // Payment intent creation failed — user can still approve without Stripe
+      });
+    return () => { cancelled = true; };
+  }, [message.type, message.intakePrd, message.approvalStatus, message.projectId, priceCents, stripeClientSecret]);
 
   const handleApprove = async () => {
     if (!message.humanTask || approving) return;
@@ -43,10 +62,13 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     }
   };
 
-  const handleIntakeApprove = async () => {
+  const handleIntakeApprove = async (paymentIntentId?: string) => {
     setIntakeSubmitting(true);
     try {
-      await sendIntakeAction(message.projectId, { type: 'approve' });
+      await sendIntakeAction(message.projectId, {
+        type: 'approve',
+        ...(paymentIntentId ? { paymentIntentId } : {}),
+      });
       updateMessage(message.projectId, message.id, { approvalStatus: 'approved' });
     } catch {
       // Keep visible
@@ -228,14 +250,17 @@ export default function ChatMessage({ message }: ChatMessageProps) {
   if (message.type === 'intake_prd_review' && message.intakePrd && message.approvalStatus !== 'approved') {
     return (
       <div className="animate-message-enter flex justify-start">
-        <IntakePrdReview
-          prd={message.intakePrd}
-          priceCents={message.intakePriceCents ?? message.intakePrd.priceCents}
-          isSmartShortcut={message.intakeIsSmartShortcut}
-          onApprove={handleIntakeApprove}
-          onRevise={handleIntakeRevise}
-          isSubmitting={intakeSubmitting}
-        />
+        <StripeWrapper clientSecret={stripeClientSecret ?? ''}>
+          <IntakePrdReview
+            prd={message.intakePrd}
+            priceCents={message.intakePriceCents ?? message.intakePrd.priceCents}
+            isSmartShortcut={message.intakeIsSmartShortcut}
+            clientSecret={stripeClientSecret ?? undefined}
+            onApprove={handleIntakeApprove}
+            onRevise={handleIntakeRevise}
+            isSubmitting={intakeSubmitting}
+          />
+        </StripeWrapper>
       </div>
     );
   }

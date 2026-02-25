@@ -704,6 +704,16 @@ export async function sendIntakeAction(
   });
 }
 
+export async function createPaymentIntent(
+  taskId: string,
+  amountCents: number
+): Promise<{ clientSecret: string; publishableKey: string }> {
+  return request(`/api/tasks/${taskId}/payment-intent`, {
+    method: 'POST',
+    body: JSON.stringify({ amountCents }),
+  });
+}
+
 export async function replanGoal(goalId: string, prdDelta: string): Promise<{ accepted: boolean; id: string }> {
   return request(`/api/tasks/${goalId}/replan`, {
     method: 'POST',
