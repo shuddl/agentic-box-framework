@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { AppEnv, GoalType } from '../env';
 import { parseAllowedOrigins, resolveAllowedOrigin } from '../env';
-import { createStripeService } from '../stripe';
+import { createStripeService } from '../stripe-service';
 import { buildOutlinePrompt, parseOutlineResponse } from '../pitch-deck/outline-agent';
 import { buildResearchPrompt, parseResearchResponse } from '../pitch-deck/research-agent';
 import type { DeckResearch } from '../pitch-deck/types';

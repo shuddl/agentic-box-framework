@@ -3,7 +3,7 @@ import type { AppEnv, GoalType } from './env';
 import { parseAllowedOrigins, resolveAllowedOrigin } from './env';
 import { handleStage2Route } from './stage2/routes';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { createStripeService } from './stripe';
+import { createStripeService } from './stripe-service';
 import { generateShareToken, hashViewer, isExpired, detectForwarded } from './share-links';
 import type { ShareLinkRow } from './share-links';
 import type { SlideSpec } from './pitch-deck/types';
