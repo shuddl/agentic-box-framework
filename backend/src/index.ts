@@ -11,6 +11,7 @@ import type { SlideSpec } from './pitch-deck/types';
 export type Env = AppEnv;
 
 export { TaskOrchestrator };
+export { CollaborationDO } from './collaboration-do';
 
 const CORS_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
 const CORS_HEADERS =
@@ -70,6 +71,18 @@ export default {
       // Share link events — must be before auth (anonymous viewers post events via share token)
       if (path.match(/^\/api\/share-links\/[\w]+\/events$/) && request.method === 'POST') {
         return handleShareLinkEvents(request, path.split('/')[3], env);
+      }
+
+      // WebSocket upgrade for collaboration — before auth (userId passed in query)
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborate$/) && request.headers.get('Upgrade') === 'websocket') {
+        const taskId = path.split('/')[3];
+        if (!env.COLLABORATION_DO) return new Response('Collaboration not configured', { status: 503 });
+        const doId = env.COLLABORATION_DO.idFromName(taskId);
+        const stub = env.COLLABORATION_DO.get(doId);
+        const userId = url.searchParams.get('userId') ?? 'anonymous';
+        return stub.fetch(new Request(`${url.origin}/ws?userId=${encodeURIComponent(userId)}`, {
+          headers: request.headers,
+        }));
       }
 
       try {
