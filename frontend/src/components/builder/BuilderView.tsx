@@ -8,6 +8,7 @@ import { createGoalComment } from '@/lib/api';
 import TopBar from './TopBar';
 import ChatPane from './ChatPane';
 import PreviewPane from './PreviewPane';
+import DeckWorkspace from './workspaces/DeckWorkspace';
 import type { ChatMessage } from '@/types';
 
 interface BuilderViewProps {
@@ -18,6 +19,8 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
   const selectedProjectId = useStore((s) => s.selectedProjectId);
   const projects = useStore((s) => s.projects);
   const addMessage = useStore((s) => s.addMessage);
+  const activeModule = useStore((s) => s.activeModule);
+  const deckSlides = useStore((s) => s.deckSlides);
   const project = projects.find((p) => p.id === selectedProjectId);
 
   const { ratio, containerRef, onMouseDown } = useSplitPane();
@@ -50,6 +53,20 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
     [selectedProjectId, addMessage],
   );
 
+  const handleSlideAction = useCallback(
+    (slideIndex: number, action: string) => {
+      if (!selectedProjectId) return;
+      // Send slide action as a comment so the backend can process it
+      const message = `[slide-action] slide=${slideIndex} action=${action}`;
+      createGoalComment(selectedProjectId, message, 'change_request').catch(() => {
+        // Action failed silently; user can retry
+      });
+    },
+    [selectedProjectId],
+  );
+
+  const showDeckWorkspace = activeModule === 'pitch_deck' && deckSlides.length > 0;
+
   return (
     <div className="flex h-screen flex-col animate-view-enter">
       <TopBar
@@ -75,9 +92,13 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
           className="split-divider w-1 shrink-0"
         />
 
-        {/* Preview pane */}
+        {/* Preview pane / Deck workspace */}
         <div className="flex-1 overflow-hidden bg-[var(--bg-secondary)]">
-          <PreviewPane />
+          {showDeckWorkspace ? (
+            <DeckWorkspace slides={deckSlides} onSlideAction={handleSlideAction} />
+          ) : (
+            <PreviewPane />
+          )}
         </div>
       </div>
     </div>

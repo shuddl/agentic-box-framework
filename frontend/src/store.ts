@@ -1,11 +1,29 @@
 import { create } from 'zustand';
 import type { Goal, HumanTask, ChatMessage, DesignPhilosophy } from './types';
 
+export interface DeckSlideSpec {
+  index: number;
+  slideType: string;
+  headline: string;
+  bullets: string[];
+  visualSlot: string;
+  speakerNotes: string;
+  citations: Array<{ claim: string; source: string; url: string }>;
+  lintStatus: 'pass' | 'warn' | 'needs_work';
+  lintIssues: string[];
+}
+
+export type ActiveModule = 'default' | 'pitch_deck';
+
 interface BuilderState {
   // View state
   selectedProjectId: string | null;
   previewMode: 'preview' | 'code';
   activeTheme: DesignPhilosophy | null;
+  activeModule: ActiveModule;
+
+  // Deck workspace
+  deckSlides: DeckSlideSpec[];
 
   // Projects (renamed from goals for builder framing, same data)
   projects: Goal[];
@@ -47,18 +65,24 @@ interface BuilderState {
   setConnected: (connected: boolean) => void;
   setPreviewUrl: (url: string | null) => void;
   setPreviewLoading: (loading: boolean) => void;
+
+  // Actions: deck workspace
+  setActiveModule: (module: ActiveModule) => void;
+  setDeckSlides: (slides: DeckSlideSpec[]) => void;
 }
 
 export const useStore = create<BuilderState>((set) => ({
   selectedProjectId: null,
   previewMode: 'preview',
   activeTheme: null,
+  activeModule: 'default',
   projects: [],
   messagesByProject: {},
   humanTasks: [],
   isConnected: false,
   previewUrl: null,
   previewLoading: false,
+  deckSlides: [],
 
   setSelectedProject: (id) => set({ selectedProjectId: id }),
   setPreviewMode: (mode) => set({ previewMode: mode }),
@@ -114,4 +138,7 @@ export const useStore = create<BuilderState>((set) => ({
   setConnected: (connected) => set({ isConnected: connected }),
   setPreviewUrl: (url) => set({ previewUrl: url }),
   setPreviewLoading: (loading) => set({ previewLoading: loading }),
+
+  setActiveModule: (module) => set({ activeModule: module }),
+  setDeckSlides: (slides) => set({ deckSlides: slides }),
 }));
