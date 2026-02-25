@@ -1476,5 +1476,31 @@ export async function getShareAnalytics(token: string) {
   }>(`/api/share-links/${encodeURIComponent(token)}/analytics`);
 }
 
+export async function uploadBrandKit(taskId: string, data: FormData) {
+  const clerkToken = await resolveAuthToken();
+  const headers: Record<string, string> = { 'x-user-id': USER_ID };
+  if (clerkToken) headers['Authorization'] = `Bearer ${clerkToken}`;
+
+  const res = await fetch(`${API_BASE}/api/tasks/${encodeURIComponent(taskId)}/brand-kit`, {
+    method: 'POST',
+    headers,
+    body: data,
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Upload failed' }));
+    throw new ApiError(res.status, err.error || `HTTP ${res.status}`, err.code);
+  }
+
+  return res.json() as Promise<{
+    brandKit: {
+      logoUrl?: string;
+      primaryColor: string;
+      accentColor: string;
+      fontFamily: string;
+    };
+  }>;
+}
+
 export { API_BASE };
 export { USER_ID };

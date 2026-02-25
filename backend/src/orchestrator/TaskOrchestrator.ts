@@ -44,14 +44,22 @@ interface IntakeOption {
   description: string;
 }
 
+interface IntakeSubfield {
+  id: string;
+  label: string;
+  type: 'file' | 'color' | 'text';
+  default?: string;
+}
+
 interface IntakeQuestion {
   id: string;
   resolves: string;
   question: string;
-  type?: 'freeform' | 'single_choice' | 'philosophy';
+  type?: 'freeform' | 'single_choice' | 'philosophy' | 'brand_upload';
   required?: boolean;
   isPhilosophyQuestion?: boolean;
   options: IntakeOption[];
+  subfields?: IntakeSubfield[];
 }
 
 interface IntakeAnswer {
@@ -1402,6 +1410,12 @@ PHILOSOPHY SELECTION:
         { id: 'seed', label: 'Seed / Pre-seed', description: 'Angel investors, pre-seed funds, YC' },
         { id: 'series_a', label: 'Series A / Growth', description: 'Institutional VCs with >$20M fund' },
         { id: 'strategic', label: 'Strategic / Corp Dev', description: 'Corporate partners, potential acquirers' },
+      ]},
+      { id: 'brand_kit', resolves: 'brand identity assets', question: 'Do you have brand assets? Upload your logo and set your brand colors.', type: 'brand_upload', required: false, options: [], subfields: [
+        { id: 'logo', label: 'Logo (PNG/SVG)', type: 'file' },
+        { id: 'primary_color', label: 'Primary color', type: 'color', default: '#1e293b' },
+        { id: 'accent_color', label: 'Accent color', type: 'color', default: '#3b82f6' },
+        { id: 'font_family', label: 'Font', type: 'text', default: 'Inter' },
       ]},
       { id: 'design_philosophy', resolves: 'visual design direction', question: 'Choose the visual aesthetic for your deck', type: 'philosophy', required: true, isPhilosophyQuestion: true, options: [
         { id: 'void_glass', label: 'Void Glass', description: 'Dark, precise, glass surfaces — like Linear or Vercel' },

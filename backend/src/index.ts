@@ -131,6 +131,10 @@ export default {
           const taskId = path.split('/')[3];
           return handleExportPptx(request, taskId, env, requestContext);
         }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/brand-kit$/) && request.method === 'POST') {
+          const taskId = path.split('/')[3];
+          return handleBrandKitUpload(request, taskId, env, requestContext);
+        }
         if (path.match(/^\/api\/tasks\/[\w-]+\/debrief$/) && request.method === 'POST') {
           const taskId = path.split('/')[3];
           return handleMeetingDebrief(request, taskId, env, requestContext);
@@ -1085,6 +1089,38 @@ async function handleExportPptx(
   ).bind(deliverableId, taskId, requestContext.userId, 'pptx', 'pitch-deck.pptx', pptxKey, downloadUrl, now).run();
 
   return json(request, env, { downloadUrl, deliverableId });
+}
+
+async function handleBrandKitUpload(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const formData = await request.formData();
+  const logo = formData.get('logo') as File | null;
+  let logoUrl: string | undefined;
+
+  if (logo) {
+    const ext = logo.name.split('.').pop() || 'png';
+    const logoKey = `brand-kits/${taskId}/logo-${Date.now()}.${ext}`;
+    await env.WORKSPACES.put(logoKey, await logo.arrayBuffer(), {
+      httpMetadata: { contentType: logo.type },
+    });
+    logoUrl = `https://preview.agentbox.io/${logoKey}`;
+  }
+
+  const brandKit = {
+    logoUrl,
+    primaryColor: (formData.get('primaryColor') as string) || '#1e293b',
+    accentColor: (formData.get('accentColor') as string) || '#3b82f6',
+    fontFamily: (formData.get('fontFamily') as string) || 'Inter',
+  };
+
+  return json(request, env, { brandKit });
 }
 
 async function handleMeetingDebrief(
