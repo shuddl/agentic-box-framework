@@ -41,6 +41,7 @@ ROLLBACK_OWNER = "spencer@prettygood.work"
 # Add SECRETS_ENCRYPTION_KEY via: wrangler secret put SECRETS_ENCRYPTION_KEY
 # Add OPS_TRIGGER_TOKEN via: wrangler secret put OPS_TRIGGER_TOKEN
 # Add SLACK_ALERT_WEBHOOK via: wrangler secret put SLACK_ALERT_WEBHOOK
+# Add STRIPE_SECRET_KEY via: wrangler secret put STRIPE_SECRET_KEY
 
 [env.staging]
 name = "agentbox-engine-staging"
