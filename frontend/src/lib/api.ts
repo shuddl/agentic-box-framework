@@ -1030,6 +1030,7 @@ interface StreamHandlers {
     previewUrl?: string;
   }) => void;
   onThemeSelected?: (data: { philosophy: string }) => void;
+  onPdfReady?: (data: { downloadUrl: string }) => void;
 }
 
 export function streamGoal(goalId: string, handlers: StreamHandlers): () => void {
@@ -1252,6 +1253,11 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     eventSource.addEventListener('theme_selected', (e) => {
       const data = parseEventData(e.data, { philosophy: '' });
       handlers.onThemeSelected?.(data);
+    });
+
+    eventSource.addEventListener('pdf_ready', (e) => {
+      const data = parseEventData(e.data, { downloadUrl: '' });
+      if (remember('pdf_ready', data)) handlers.onPdfReady?.(data);
     });
 
     eventSource.addEventListener('complete', (e) => {

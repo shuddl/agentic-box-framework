@@ -328,6 +328,18 @@ export function useStreamToChat(projectId: string | null) {
           applyTheme(data.philosophy);
         }
       },
+
+      onPdfReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'version',
+          content: `Your pitch deck PDF is ready`,
+          versionLabel: 'Deck PDF ready',
+          previewUrl: data.downloadUrl,
+          timestamp: new Date().toISOString(),
+        });
+      },
     });
 
     return () => {

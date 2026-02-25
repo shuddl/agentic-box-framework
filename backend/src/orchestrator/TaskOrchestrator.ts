@@ -1732,6 +1732,45 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     return `**${prd.productName}** — ${prd.oneLiner}\n\nPages: ${pages}\nDesign: ${prd.designPhilosophy.replace(/_/g, ' ')}\nEstimated cost: $${price}`;
   }
 
+  private buildPitchDeckSystemPrompt(prd: CanonicalPrd & { variants?: PitchDeckVariant[] }, selectedVariant: string): string {
+    const variant = prd.variants?.find(v => v.investorType === selectedVariant) ?? prd.variants?.[0];
+    const tokens = prd.designTokens ?? {};
+
+    return `You are an elite pitch deck engineer. Generate a complete, investor-ready pitch deck as three files.
+
+COMPANY: ${prd.productName}
+ONE-LINER: ${prd.oneLiner}
+DESIGN PHILOSOPHY: ${prd.designPhilosophy}
+INVESTOR TYPE: ${variant?.label ?? 'Seed'}
+NARRATIVE EMPHASIS: ${variant?.narrativeEmphasis ?? ''}
+SLIDE ORDER: ${variant?.slideOrder?.join(' → ') ?? ''}
+
+CSS DESIGN TOKENS:
+${Object.entries(tokens).map(([k, v]) => `${k}: ${v}`).join('\n')}
+
+RULES:
+1. index.html: Full 10-slide deck. Each slide is a <section class="slide"> filling 100vw/100vh. Arrow keys + spacebar navigate. Slide counter bottom-right.
+2. styles.css: Apply the design tokens. Slides use the exact colors, fonts, and spacing defined. No fallback to Tailwind.
+3. app.js: Keyboard navigation, touch swipe, presenter mode (P key shows speaker notes), slide counter.
+
+CRITICAL OUTPUT FORMAT:
+Output exactly this structure — no markdown, no explanation:
+===FILE:index.html===
+[complete html]
+===FILE:styles.css===
+[complete css]
+===FILE:app.js===
+[complete js]
+
+ANTI-FILLER RULES:
+- Every number must be real (from founder answers) or clearly marked as "[TK]"
+- No "revolutionary", "game-changing", "disruptive"
+- One claim per sentence
+- Active voice only
+
+CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
+  }
+
   private waitForIntakeAction(allowedActions: string[]): Promise<void> {
     this.intakeAllowedActions = allowedActions;
     return new Promise((resolve) => {
@@ -3298,7 +3337,18 @@ SIGNATURE EFFECTS: ${PHILOSOPHY_INSTRUCTIONS[philosophy] || ''}
           ? this.formatPrdSummary(this.state!.intakeState.canonicalPrd)
           : (this.state!.canonicalPrd ?? '');
 
-        const frontendPrompt = `You are building a complete web application. Generate multiple files.
+        let frontendPrompt: string;
+
+        if (this.state?.intakeState?.classification?.buildType === 'pitch_deck') {
+          const answerMap = Object.fromEntries(
+            (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
+          );
+          frontendPrompt = this.buildPitchDeckSystemPrompt(
+            this.state.intakeState.canonicalPrd as CanonicalPrd & { variants?: PitchDeckVariant[] },
+            answerMap.investor_type ?? 'seed'
+          );
+        } else {
+          frontendPrompt = `You are building a complete web application. Generate multiple files.
 
 TASK: ${canonicalPrdText}
 CONTEXT: ${JSON.stringify(this.state!.outputData)}
@@ -3319,12 +3369,24 @@ RULES:
 9. Include responsive design (mobile-first)
 10. Every file must contain complete, working code
 11. If a data-fallback.js file exists in the context, import and use it for data operations`;
+        }
 
         const response = await this.claude(frontendPrompt, 12000);
-        const parsed = this.parseJsonObject(response.text, 'frontend build response') as {
-          framework?: string;
-          files?: Array<{ path: string; content: string }>;
-        };
+
+        let parsed: { framework?: string; files?: Array<{ path: string; content: string }> };
+
+        // Pitch deck responses use ===FILE:filename=== delimited format
+        if (this.state?.intakeState?.classification?.buildType === 'pitch_deck' && response.text.includes('===FILE:')) {
+          const fileRegex = /===FILE:([^=]+)===([\s\S]*?)(?====FILE:|$)/g;
+          const files: Array<{ path: string; content: string }> = [];
+          let match: RegExpExecArray | null;
+          while ((match = fileRegex.exec(response.text)) !== null) {
+            files.push({ path: match[1].trim(), content: match[2].trim() });
+          }
+          parsed = { framework: 'vanilla', files };
+        } else {
+          parsed = this.parseJsonObject(response.text, 'frontend build response') as typeof parsed;
+        }
 
         if (!Array.isArray(parsed.files) || parsed.files.length === 0) {
           throw new Error('Frontend build response did not include files');

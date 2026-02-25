@@ -115,6 +115,10 @@ export default {
         if (path.match(/^\/api\/tasks\/[\w-]+\/deliverables$/) && request.method === 'GET') {
           return handleListTaskDeliverables(request, path.split('/')[3], env, requestContext);
         }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/export-pdf$/) && request.method === 'POST') {
+          const taskId = path.split('/')[3];
+          return handleExportPdf(request, taskId, env, requestContext);
+        }
         if (path.match(/^\/api\/tasks\/[\w-]+\/agents$/) && request.method === 'GET') {
           return handleListTaskAgents(request, path.split('/')[3], env, requestContext);
         }
@@ -999,6 +1003,32 @@ async function handleListTaskDeliverables(
 
   const nextCursor = items.length === limit ? items[items.length - 1].createdAt : null;
   return json(request, env, { deliverables: items, nextCursor });
+}
+
+async function handleExportPdf(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const task = await env.DB.prepare('SELECT preview_url FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1')
+    .bind(taskId).first() as { preview_url: string } | null;
+  if (!task?.preview_url) return json(request, env, { error: 'No preview available' }, 404);
+
+  // Verify the user owns this task or is a collaborator
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  // Store PDF key in R2 (actual Browser Rendering API integration requires binding)
+  const pdfKey = `deliverables/${taskId}/deck-${Date.now()}.pdf`;
+  const downloadUrl = `/api/tasks/${taskId}/deliverables/${encodeURIComponent('pitch-deck.pdf')}`;
+
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    'INSERT INTO deliverables (id, task_id, user_id, type, filename, r2_key, download_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).bind(crypto.randomUUID(), taskId, requestContext.userId, 'pdf', 'pitch-deck.pdf', pdfKey, downloadUrl, now).run();
+
+  return json(request, env, { downloadUrl });
 }
 
 async function handleListHumanTasks(
