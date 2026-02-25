@@ -7,6 +7,7 @@ import { buildResearchPrompt, parseResearchResponse } from '../pitch-deck/resear
 import type { DeckResearch } from '../pitch-deck/types';
 import { PRD_OUTLINE_PROMPT, PRD_DRAFT_PROMPT, COMPETITIVE_ANALYSIS_PROMPT, getPrdIntakeQuestions } from '../prd-studio/orchestrator';
 import { checkAmbiguityScore } from '../prd-studio/evaluators';
+import { computeIceScore, getGrowthLabIntakeQuestions, FUNNEL_DIAGNOSIS_PROMPT, EXPERIMENT_GENERATOR_PROMPT, AD_CREATIVE_PROMPT } from '../growth-lab/orchestrator';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -135,7 +136,7 @@ interface Classification {
   estimatedTokens: number;
   priceCents: number;
   suggestedPhilosophy: DesignPhilosophy;
-  buildType?: 'general' | 'pitch_deck' | 'prd_studio';
+  buildType?: 'general' | 'pitch_deck' | 'prd_studio' | 'growth_lab';
 }
 
 interface CriterionResult {
@@ -1333,7 +1334,7 @@ Respond ONLY with JSON (no markdown fences):
   "missingRequirements": [],
   "estimatedTokens": 60000,
   "suggestedPhilosophy": "void_glass",
-  "buildType": "general|pitch_deck",
+  "buildType": "general|pitch_deck|growth_lab",
   "rationale": "one sentence"
 }
 
@@ -1380,7 +1381,7 @@ PHILOSOPHY SELECTION:
         (raw.suggestedPhilosophy as DesignPhilosophy) ||
         PHILOSOPHY_AUTO_SELECT[raw.appType as string] ||
         'void_glass',
-      buildType: (raw.buildType as 'general' | 'pitch_deck' | 'prd_studio') || 'general',
+      buildType: (raw.buildType as 'general' | 'pitch_deck' | 'prd_studio' | 'growth_lab') || 'general',
     };
 
     // Pitch deck detection override — keyword signals in the instruction
@@ -1401,6 +1402,13 @@ PHILOSOPHY SELECTION:
     const isPrd = PRD_SIGNALS.some(s => instructionLower.includes(s));
     if (isPrd && !isPitchDeck) {
       parsed.buildType = 'prd_studio';
+    }
+
+    // Growth Lab detection override — keyword signals in the instruction
+    const GROWTH_SIGNALS = ['growth', 'experiment', 'funnel', 'acquisition', 'retention', 'growth lab', 'marketing strategy'];
+    const isGrowthLab = GROWTH_SIGNALS.some(s => instructionLower.includes(s));
+    if (isGrowthLab && !isPitchDeck && !isPrd) {
+      parsed.buildType = 'growth_lab';
     }
 
     return parsed;
@@ -2174,9 +2182,10 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
 
     const isPitchDeck = classification.buildType === 'pitch_deck';
     const isPrdStudio = classification.buildType === 'prd_studio';
+    const isGrowthLab = classification.buildType === 'growth_lab';
 
-    // Smart shortcut for unambiguous requests (skip for pitch decks and PRD studio — always need intake questions)
-    if (!isPitchDeck && !isPrdStudio && classification.ambiguityScore <= 2 && classification.missingRequirements.length === 0) {
+    // Smart shortcut for unambiguous requests (skip for pitch decks, PRD studio, and growth lab — always need intake questions)
+    if (!isPitchDeck && !isPrdStudio && !isGrowthLab && classification.ambiguityScore <= 2 && classification.missingRequirements.length === 0) {
       const prd = await this.generateCanonicalPrd(classification, []);
       intake.canonicalPrd = prd;
       await this.persist();
@@ -2195,6 +2204,12 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
     // PRD Studio flow — intake questions, outline, competitive analysis, draft, evaluators, persist
     if (isPrdStudio) {
       await this.runPrdStudioIntake(intake);
+      return;
+    }
+
+    // Growth Lab flow — intake questions, funnel diagnosis, experiments, ad creative
+    if (isGrowthLab) {
+      await this.runGrowthLabIntake(intake);
       return;
     }
 
@@ -2452,6 +2467,231 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       competitive,
       evaluators: evaluatorScores,
       r2Key,
+    });
+  }
+
+  // ─── GROWTH LAB INTAKE ──────────────────────────────────────────────────────
+
+  private async runGrowthLabIntake(intake: IntakeState): Promise<void> {
+    if (!this.state) return;
+
+    // Phase 1: Gather growth lab intake answers
+    let round = 1;
+    const maxRounds = 2;
+
+    while (round <= maxRounds) {
+      const answeredIds = intake.answers.map(a => a.questionId);
+      const rawQuestions = getGrowthLabIntakeQuestions(answeredIds);
+      if (rawQuestions.length === 0) break;
+
+      const questions: IntakeQuestion[] = rawQuestions.map(q => ({
+        id: q.id,
+        resolves: q.id,
+        question: q.question,
+        type: q.type,
+        required: q.required,
+        options: [],
+      }));
+
+      this.broadcast('intake_question', {
+        round,
+        totalRounds: maxRounds,
+        questions,
+        progress: round === 1
+          ? 'Let me understand your growth funnel so I can diagnose bottlenecks and generate experiments.'
+          : 'A few more details about your funnel:',
+      });
+
+      await this.waitForIntakeAction(['answers']);
+      round++;
+
+      // Break early if all required questions answered
+      const answered = new Set(intake.answers.map(a => a.questionId));
+      const requiredIds = ['product_desc', 'icp', 'funnel_top', 'funnel_signup', 'funnel_activation', 'channels'];
+      if (requiredIds.every(id => answered.has(id))) break;
+    }
+
+    const answerMap = Object.fromEntries(
+      intake.answers.map(a => [a.questionId, a.freeformNote || a.selectedOption])
+    );
+
+    // Phase 2: Funnel diagnosis via LLM
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Diagnosing funnel bottlenecks...',
+      stepNumber: 1,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const diagnosisResponse = await this.claude(
+      FUNNEL_DIAGNOSIS_PROMPT(answerMap),
+      2000
+    );
+    const diagnosis = this.parseJsonObject(diagnosisResponse.text, 'funnel diagnosis') as Record<string, unknown>;
+    this.broadcast('funnel_diagnosis_ready', { diagnosis });
+
+    // Phase 3: Generate experiments with ICE scores
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Generating growth experiments...',
+      stepNumber: 2,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const experimentsResponse = await this.claude(
+      EXPERIMENT_GENERATOR_PROMPT(JSON.stringify(diagnosis), answerMap),
+      4000
+    );
+    const experimentsData = this.parseJsonObject(experimentsResponse.text, 'experiments') as Record<string, unknown>;
+    const rawExperiments = (experimentsData.experiments as Array<Record<string, unknown>>) || [];
+
+    interface ScoredExperiment {
+      title: string;
+      hypothesis: string;
+      metric: string;
+      target_value: string;
+      baseline_value: string;
+      impact: number;
+      confidence: number;
+      ease: number;
+      experiment_index: number;
+      ice_score: number;
+    }
+
+    // Compute ICE scores and sort descending
+    const scoredExperiments: ScoredExperiment[] = rawExperiments.map((exp, idx) => ({
+      title: String(exp.title || `Experiment ${idx + 1}`),
+      hypothesis: String(exp.hypothesis || ''),
+      metric: String(exp.metric || ''),
+      target_value: String(exp.target_value || ''),
+      baseline_value: String(exp.baseline_value || ''),
+      impact: Number(exp.impact) || 5,
+      confidence: Number(exp.confidence) || 5,
+      ease: Number(exp.ease) || 5,
+      experiment_index: idx,
+      ice_score: computeIceScore(
+        Number(exp.impact) || 5,
+        Number(exp.confidence) || 5,
+        Number(exp.ease) || 5
+      ),
+    }));
+    scoredExperiments.sort((a, b) => b.ice_score - a.ice_score);
+
+    // Categorize: top 3 run this week, next 4 ready, rest backlog
+    const categorized = {
+      runThisWeek: scoredExperiments.slice(0, 3),
+      ready: scoredExperiments.slice(3, 7),
+      backlog: scoredExperiments.slice(7),
+    };
+
+    this.broadcast('experiment_plan_ready', {
+      experiments: scoredExperiments,
+      categorized,
+    });
+
+    // Phase 4: Store experiments in growth_experiments table
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Saving experiment plan...',
+      stepNumber: 3,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const now = new Date().toISOString();
+    for (let i = 0; i < scoredExperiments.length; i++) {
+      const exp = scoredExperiments[i];
+      const status = i < 3 ? 'run_this_week' : i < 7 ? 'ready' : 'backlog';
+      await this.appEnv.DB.prepare(
+        `INSERT INTO growth_experiments (id, task_id, experiment_index, title, hypothesis, metric, target_value, baseline_value, impact, confidence, ease, ice_score, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          crypto.randomUUID(),
+          this.state.taskId,
+          i,
+          exp.title,
+          exp.hypothesis,
+          exp.metric,
+          exp.target_value,
+          exp.baseline_value,
+          exp.impact,
+          exp.confidence,
+          exp.ease,
+          exp.ice_score,
+          status,
+          now
+        )
+        .run();
+    }
+
+    // Phase 5: Generate ad creative for top 3 experiments
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Generating ad creative for top experiments...',
+      stepNumber: 4,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const adCreatives: Array<{ experimentTitle: string; adKit: Record<string, unknown> }> = [];
+    for (const exp of categorized.runThisWeek) {
+      const adResponse = await this.claude(
+        AD_CREATIVE_PROMPT(
+          {
+            title: exp.title,
+            hypothesis: exp.hypothesis,
+            metric: exp.metric,
+          },
+          answerMap.icp || ''
+        ),
+        2000
+      );
+      const adKit = this.parseJsonObject(adResponse.text, 'ad creative') as Record<string, unknown>;
+      adCreatives.push({ experimentTitle: exp.title, adKit });
+
+      // Update the experiment row with ad_kit_json
+      await this.appEnv.DB.prepare(
+        `UPDATE growth_experiments SET ad_kit_json = ? WHERE task_id = ? AND title = ?`
+      )
+        .bind(JSON.stringify(adKit), this.state.taskId, exp.title)
+        .run();
+    }
+
+    // Build a minimal CanonicalPrd to satisfy the intake flow
+    const minimalPrd: CanonicalPrd = {
+      version: '1.0',
+      productName: answerMap.product_desc?.slice(0, 80) || 'Growth Lab',
+      oneLiner: `Growth experiment plan: ${String(diagnosis.biggestDropOff || 'funnel')} optimization`,
+      pages: [],
+      designPhilosophy: 'editorial_precision',
+      designTokens: {},
+      fontImports: '',
+      hasDataLayer: false,
+      hasAuth: false,
+      phaseGates: [],
+      estimatedTokens: diagnosisResponse.raw.usage?.output_tokens || 2000,
+      priceCents: 0,
+      outOfScope: [],
+      successDefinition: '',
+    };
+
+    intake.canonicalPrd = minimalPrd;
+    intake.prdApproved = true;
+    intake.status = 'confirmed';
+    await this.persist();
+
+    this.broadcast('growth_lab_complete', {
+      diagnosis,
+      experiments: scoredExperiments,
+      categorized,
+      adCreatives,
     });
   }
 
