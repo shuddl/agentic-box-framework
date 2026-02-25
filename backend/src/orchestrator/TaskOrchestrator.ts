@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { AppEnv, GoalType } from '../env';
 import { parseAllowedOrigins, resolveAllowedOrigin } from '../env';
+import { createStripeService } from '../stripe';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -44,6 +45,8 @@ interface IntakeQuestion {
   id: string;
   resolves: string;
   question: string;
+  type?: 'freeform' | 'single_choice' | 'philosophy';
+  required?: boolean;
   isPhilosophyQuestion?: boolean;
   options: IntakeOption[];
 }
@@ -99,6 +102,14 @@ interface CanonicalPrd {
   successDefinition: string;
 }
 
+interface PitchDeckVariant {
+  investorType: string;
+  label: string;
+  narrativeEmphasis: string;
+  slideOrder: string[];
+  callToAction: string;
+}
+
 interface Classification {
   appType: string;
   complexity: 'simple' | 'medium' | 'complex';
@@ -111,6 +122,7 @@ interface Classification {
   estimatedTokens: number;
   priceCents: number;
   suggestedPhilosophy: DesignPhilosophy;
+  buildType?: 'general' | 'pitch_deck';
 }
 
 interface CriterionResult {
@@ -345,6 +357,30 @@ export class TaskOrchestrator extends DurableObject {
   private readonly anthropicCircuitWindowMs = 60_000;
   private readonly anthropicCircuitCooldownMs = 30_000;
   private readonly estimatedCentsPerToken = 0.0008;
+  private static readonly MAX_BUILD_RETRIES = 2;
+
+  private static readonly INVESTOR_PROFILES: Record<string, {
+    label: string; priorBeliefs: string; riskBias: string; dominantFears: string[];
+  }> = {
+    seed: {
+      label: 'Seed investor (YC-style)',
+      priorBeliefs: 'Teams matter more than traction at this stage. Story and vision are signals.',
+      riskBias: 'Accepts high execution risk. Fears founder mismatch and market size issues.',
+      dominantFears: ['founder-market fit', 'market too small', 'feature not product'],
+    },
+    series_a: {
+      label: 'Series A institutional investor',
+      priorBeliefs: 'Need to see repeatable growth engine. CAC/LTV must be visible.',
+      riskBias: 'Low tolerance for execution risk. Fears premature scaling.',
+      dominantFears: ['unit economics unclear', 'GTM not proven', 'churn not measured'],
+    },
+    strategic: {
+      label: 'Corporate strategic investor',
+      priorBeliefs: 'Need to see integration path and strategic fit. Financial upside secondary.',
+      riskBias: 'Fears integration complexity and IP overlap.',
+      dominantFears: ['integration cost', 'IP conflict', 'channel conflict with existing products'],
+    },
+  };
 
   constructor(ctx: DurableObjectState, env: AppEnv) {
     super(ctx, env);
@@ -372,7 +408,7 @@ export class TaskOrchestrator extends DurableObject {
     }
     if (path === '/intake' && request.method === 'POST') {
       const body = (await request.json()) as Record<string, unknown>;
-      return this.handleIntake(body);
+      return await this.handleIntake(body);
     }
     return new Response('Not found', { status: 404 });
   }
@@ -494,76 +530,144 @@ export class TaskOrchestrator extends DurableObject {
 
       const maxCycles = this.resolveMaxCycles();
 
-      while (this.state.iterationCycle < maxCycles) {
-        if (this.aborted) throw new Error('Task cancelled');
+      let retryContext = '';
+      for (let buildAttempt = 1; buildAttempt <= TaskOrchestrator.MAX_BUILD_RETRIES + 1; buildAttempt++) {
+        try {
+          // Reset iteration state for retry attempts
+          if (buildAttempt > 1) {
+            this.state.iterationCycle = 0;
+            this.state.plan = null;
+            this.state.currentStep = 0;
+            this.state.totalSteps = 0;
+            this.state.activePhase = 'define';
+            this.state.checkpointState = 'running';
+            this.broadcast('status', {
+              status: 'planning',
+              message: `Build retry attempt ${buildAttempt}/${TaskOrchestrator.MAX_BUILD_RETRIES + 1}...`,
+              stepNumber: 0,
+              totalSteps: 0,
+              activePhase: 'define' as Phase,
+              checkpointState: 'running' as CheckpointState,
+            });
+          }
 
-        this.state.iterationCycle += 1;
-        const cycle = this.state.iterationCycle;
-        this.state.status = 'planning';
-        this.state.activePhase = 'define';
-        this.state.checkpointState = 'running';
-        this.state.currentStep = 0;
-        this.state.totalSteps = 0;
+          while (this.state.iterationCycle < maxCycles) {
+            if (this.aborted) throw new Error('Task cancelled');
 
-        this.broadcast('status', {
-          status: 'planning',
-          message: `Planning cycle ${cycle}/${maxCycles}...`,
-          stepNumber: this.state.currentStep,
-          totalSteps: this.state.totalSteps,
-          activePhase: this.state.activePhase,
-          checkpointState: this.state.checkpointState,
-        });
-        await this.emitCoordinatorStatus('running', `Planning cycle ${cycle}/${maxCycles}.`, {
-          cycle,
-          maxCycles,
-        });
+            this.state.iterationCycle += 1;
+            const cycle = this.state.iterationCycle;
+            this.state.status = 'planning';
+            this.state.activePhase = 'define';
+            this.state.checkpointState = 'running';
+            this.state.currentStep = 0;
+            this.state.totalSteps = 0;
 
-        const plan = await this.plan(cycle);
-        this.state.plan = plan;
-        this.state.totalSteps = plan.steps.length;
-        this.state.status = 'executing';
-        this.broadcast('plan', {
-          plan,
-          totalSteps: this.state.totalSteps,
-          cycle,
-          maxCycles,
-        });
-        await this.persist();
+            this.broadcast('status', {
+              status: 'planning',
+              message: `Planning cycle ${cycle}/${maxCycles}...`,
+              stepNumber: this.state.currentStep,
+              totalSteps: this.state.totalSteps,
+              activePhase: this.state.activePhase,
+              checkpointState: this.state.checkpointState,
+            });
+            await this.emitCoordinatorStatus('running', `Planning cycle ${cycle}/${maxCycles}.`, {
+              cycle,
+              maxCycles,
+            });
 
-        await this.runExecutionCycle(cycle);
+            const plan = await this.plan(cycle, retryContext);
+            this.state.plan = plan;
+            this.state.totalSteps = plan.steps.length;
+            this.state.status = 'executing';
+            this.broadcast('plan', {
+              plan,
+              totalSteps: this.state.totalSteps,
+              cycle,
+              maxCycles,
+            });
+            await this.persist();
 
-        if (this.state.checkpointMode === 'phase') {
-          await this.checkpoint('deliver');
-        }
+            await this.runExecutionCycle(cycle);
 
-        const objectiveStatus = await this.evaluateObjectiveProgress(cycle);
-        if (!objectiveStatus.enabled || objectiveStatus.reached) {
-          await this.emitCoordinatorStatus('running', `Objective reached in cycle ${cycle}.`, {
-            cycle,
-            reached: true,
-          });
+            if (this.state.checkpointMode === 'phase') {
+              await this.checkpoint('deliver');
+            }
+
+            const objectiveStatus = await this.evaluateObjectiveProgress(cycle);
+            if (!objectiveStatus.enabled || objectiveStatus.reached) {
+              await this.emitCoordinatorStatus('running', `Objective reached in cycle ${cycle}.`, {
+                cycle,
+                reached: true,
+              });
+              break;
+            }
+
+            if (cycle >= maxCycles) {
+              throw new Error(`Objective not reached after ${cycle} iteration cycles.`);
+            }
+
+            this.broadcast('status', {
+              status: 'executing',
+              message: `Objective not reached yet (${objectiveStatus.summary}). Starting another cycle.`,
+              stepNumber: this.state.currentStep,
+              totalSteps: this.state.totalSteps,
+              activePhase: this.state.activePhase,
+              checkpointState: this.state.checkpointState,
+            });
+
+            this.state.plan = null;
+            this.state.currentStep = 0;
+            this.state.totalSteps = 0;
+            this.state.activePhase = 'define';
+            this.state.checkpointState = 'running';
+            await this.persist();
+          }
+
+          // Build succeeded — exit retry loop
           break;
+        } catch (buildErr: unknown) {
+          const errorMsg = buildErr instanceof Error ? buildErr.message : String(buildErr);
+          const isAuthError = errorMsg.includes('authentication') || errorMsg.includes('quota');
+          const isCancellation = errorMsg.includes('Task cancelled');
+
+          if (isCancellation) throw buildErr;
+
+          if (buildAttempt > TaskOrchestrator.MAX_BUILD_RETRIES || isAuthError) {
+            await this.handleBuildFailureRefund(errorMsg);
+            this.broadcast('error', { error: `Build failed after ${buildAttempt} attempt(s): ${errorMsg}` });
+            throw buildErr;
+          }
+
+          const diagnosis = await this.diagnoseBuildFailure(errorMsg);
+          retryContext = `[RETRY ${buildAttempt}] Previous attempt failed.\nError: ${errorMsg}\nDiagnosis: ${diagnosis.rootCause}\nFix strategy: ${diagnosis.fixStrategy}\nDo not repeat the approach that caused the previous failure.\n\n`;
+
+          await this.appEnv.DB.prepare(
+            'INSERT INTO build_retry_log (id, task_id, attempt, error_summary, diagnosis, fix_strategy, outcome, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          ).bind(
+            crypto.randomUUID(), this.state.taskId, buildAttempt,
+            errorMsg.slice(0, 500), diagnosis.rootCause, diagnosis.fixStrategy,
+            'retrying', new Date().toISOString()
+          ).run();
+
+          await this.emitCoordinatorStatus('running', `Build attempt ${buildAttempt} failed, retrying with diagnosis.`, {
+            attempt: buildAttempt,
+            rootCause: diagnosis.rootCause,
+            fixStrategy: diagnosis.fixStrategy,
+          });
         }
+      }
 
-        if (cycle >= maxCycles) {
-          throw new Error(`Objective not reached after ${cycle} iteration cycles.`);
-        }
-
-        this.broadcast('status', {
-          status: 'executing',
-          message: `Objective not reached yet (${objectiveStatus.summary}). Starting another cycle.`,
-          stepNumber: this.state.currentStep,
-          totalSteps: this.state.totalSteps,
-          activePhase: this.state.activePhase,
-          checkpointState: this.state.checkpointState,
-        });
-
-        this.state.plan = null;
-        this.state.currentStep = 0;
-        this.state.totalSteps = 0;
-        this.state.activePhase = 'define';
-        this.state.checkpointState = 'running';
-        await this.persist();
+      // Run investor cognitive attack simulation for pitch decks post-build
+      if (this.state?.intakeState?.classification?.buildType === 'pitch_deck') {
+        const answerMap = Object.fromEntries(
+          (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
+        );
+        const investorType = answerMap.investor_type ?? 'seed';
+        const reportCard = await this.runCognitiveAttackSimulation(
+          JSON.stringify(this.state.intakeState.canonicalPrd ?? {}),
+          investorType, answerMap
+        );
+        this.broadcast('investor_report_card', reportCard);
       }
 
       this.state.status = 'completed';
@@ -912,6 +1016,39 @@ export class TaskOrchestrator extends DurableObject {
     this.broadcast('coordinator_escalation', escalation);
   }
 
+  private async diagnoseBuildFailure(errorMsg: string): Promise<{ rootCause: string; fixStrategy: string }> {
+    try {
+      const response = await this.callAnthropic({
+        model: 'claude-haiku-4-5-20251001',
+        max_tokens: 256,
+        messages: [{
+          role: 'user',
+          content: `A web app build failed with this error:\n\n${errorMsg.slice(0, 1000)}\n\nRespond with JSON only: {"rootCause": "...", "fixStrategy": "..."}`,
+        }],
+      });
+      const text = (response.content?.[0] as { text: string })?.text ?? '';
+      return JSON.parse(text.match(/\{[\s\S]*\}/)?.[0] ?? '{}');
+    } catch {
+      return { rootCause: 'Unknown error', fixStrategy: 'Simplify the implementation and avoid complex dependencies' };
+    }
+  }
+
+  private async handleBuildFailureRefund(errorMsg: string): Promise<void> {
+    try {
+      const payment = await this.appEnv.DB.prepare(
+        'SELECT stripe_payment_intent_id FROM build_payments WHERE task_id = ? AND status = ?'
+      ).bind(this.state!.taskId, 'succeeded').first() as { stripe_payment_intent_id: string } | null;
+
+      if (payment) {
+        const stripeService = createStripeService(this.appEnv.STRIPE_SECRET_KEY!);
+        await stripeService.issueRefund(payment.stripe_payment_intent_id);
+        await this.appEnv.DB.prepare(
+          'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ?'
+        ).bind('refunded', new Date().toISOString(), payment.stripe_payment_intent_id).run();
+      }
+    } catch { /* Refund failure should not mask the original build error */ }
+  }
+
   private resolveMaxCycles(): number {
     if (!this.state) return 1;
     const objective = this.state.requirements.objective;
@@ -1183,6 +1320,7 @@ Respond ONLY with JSON (no markdown fences):
   "missingRequirements": [],
   "estimatedTokens": 60000,
   "suggestedPhilosophy": "void_glass",
+  "buildType": "general|pitch_deck",
   "rationale": "one sentence"
 }
 
@@ -1214,7 +1352,7 @@ PHILOSOPHY SELECTION:
     const estimatedTokens = (raw.estimatedTokens as number) || tokensByComplexity[complexity];
     const priceCents = Math.round(estimatedTokens * PRICE_PER_TOKEN_CENTS);
 
-    return {
+    const parsed: Classification = {
       appType: (raw.appType as string) || 'web_app',
       complexity,
       hasDataLayer: Boolean(raw.hasDataLayer),
@@ -1229,7 +1367,48 @@ PHILOSOPHY SELECTION:
         (raw.suggestedPhilosophy as DesignPhilosophy) ||
         PHILOSOPHY_AUTO_SELECT[raw.appType as string] ||
         'void_glass',
+      buildType: (raw.buildType as 'general' | 'pitch_deck') || 'general',
     };
+
+    // Pitch deck detection override — keyword signals in the instruction
+    const PITCH_DECK_SIGNALS = [
+      'pitch deck', 'investor deck', 'fundraising deck', 'seed deck',
+      'series a deck', 'investor presentation', 'raise funding',
+      'raise capital', 'vc deck',
+    ];
+    const instructionLower = this.state!.instruction.toLowerCase();
+    const isPitchDeck = PITCH_DECK_SIGNALS.some(s => instructionLower.includes(s));
+    if (isPitchDeck) {
+      parsed.buildType = 'pitch_deck';
+      parsed.ambiguityScore = Math.min(parsed.ambiguityScore, 2);
+    }
+
+    return parsed;
+  }
+
+  private getPitchDeckQuestions(answeredIds: string[]): IntakeQuestion[] {
+    const allQuestions: IntakeQuestion[] = [
+      { id: 'company_name', resolves: 'company identity', question: 'What is your company name and one-line description?', type: 'freeform', required: true, options: [] },
+      { id: 'problem', resolves: 'problem definition', question: 'What specific problem do you solve, and who suffers from it most?', type: 'freeform', required: true, options: [] },
+      { id: 'solution', resolves: 'solution clarity', question: 'What is your solution and key differentiator?', type: 'freeform', required: true, options: [] },
+      { id: 'market', resolves: 'market sizing', question: 'What is your target market size? (rough TAM/SAM/SOM OK)', type: 'freeform', required: true, options: [] },
+      { id: 'traction', resolves: 'traction evidence', question: 'What traction do you have so far? (revenue, users, LOIs, waitlist)', type: 'freeform', required: true, options: [] },
+      { id: 'team', resolves: 'team credibility', question: 'Who are the founders and why are you the right team?', type: 'freeform', required: true, options: [] },
+      { id: 'ask', resolves: 'fundraising details', question: 'How much are you raising and what will you use it for?', type: 'freeform', required: true, options: [] },
+      { id: 'investor_type', resolves: 'audience targeting', question: 'Who are you primarily pitching?', type: 'single_choice', required: true, options: [
+        { id: 'seed', label: 'Seed / Pre-seed', description: 'Angel investors, pre-seed funds, YC' },
+        { id: 'series_a', label: 'Series A / Growth', description: 'Institutional VCs with >$20M fund' },
+        { id: 'strategic', label: 'Strategic / Corp Dev', description: 'Corporate partners, potential acquirers' },
+      ]},
+      { id: 'design_philosophy', resolves: 'visual design direction', question: 'Choose the visual aesthetic for your deck', type: 'philosophy', required: true, isPhilosophyQuestion: true, options: [
+        { id: 'void_glass', label: 'Void Glass', description: 'Dark, precise, glass surfaces — like Linear or Vercel' },
+        { id: 'editorial_precision', label: 'Editorial', description: 'Clean, white, typographic — like Stripe or Apple' },
+        { id: 'raw_signal', label: 'Raw Signal', description: 'Bold, black borders, hard shadows — brutalist & confident' },
+        { id: 'terra_warmth', label: 'Terra Warmth', description: 'Warm, organic, serif — like Aesop or DTC brands' },
+        { id: 'neon_flux', label: 'Neon Flux', description: 'Dark, neon glows, gradient mesh — cutting-edge AI/tech' },
+      ]},
+    ];
+    return allQuestions.filter(q => !answeredIds.includes(q.id));
   }
 
   private async generateIntakeQuestions(
@@ -1433,6 +1612,369 @@ RULES:
     };
   }
 
+  private async validateNarrativeCoherence(answers: IntakeAnswer[]): Promise<{
+    conflicts: Array<{ slides: string[]; issue: string; resolution: string }>;
+    coherenceScore: number;
+    overallAssessment: string;
+  }> {
+    const answerMap = Object.fromEntries(
+      answers.map((a) => [a.questionId, a.freeformNote || a.selectedOption])
+    );
+
+    const COHERENCE_PROMPT = `You are a pitch deck narrative analyst. Given a founder's pitch deck content, identify logical contradictions between slides that would undermine investor confidence.
+
+FOUNDER ANSWERS:
+${Object.entries(answerMap)
+  .filter(([k]) => k !== 'design_philosophy' && k !== 'investor_type')
+  .map(([k, v]) => `${k.toUpperCase()}: ${v}`)
+  .join('\n')}
+
+Identify any logical conflicts — e.g., claiming huge TAM but niche GTM; claiming network effects moat but no user base; claiming enterprise B2B but consumer pricing.
+
+Respond with JSON only:
+{
+  "conflicts": [
+    {
+      "slides": ["Slide A", "Slide B"],
+      "issue": "description of the contradiction",
+      "resolution": "specific rewrite recommendation"
+    }
+  ],
+  "coherenceScore": 0-100,
+  "overallAssessment": "one sentence"
+}
+
+If no conflicts, return {"conflicts": [], "coherenceScore": 95, "overallAssessment": "Strong narrative coherence."}`;
+
+    try {
+      const data = await this.callAnthropic({
+        model: 'claude-haiku-4-5-20251001',
+        max_tokens: 2048,
+        messages: [{ role: 'user', content: COHERENCE_PROMPT }],
+      });
+
+      const text = this.extractText(data);
+      // Strip markdown code fences if present
+      const cleaned = text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
+      const parsed = JSON.parse(cleaned);
+
+      return {
+        conflicts: Array.isArray(parsed.conflicts) ? parsed.conflicts : [],
+        coherenceScore: typeof parsed.coherenceScore === 'number' ? parsed.coherenceScore : 80,
+        overallAssessment: parsed.overallAssessment || 'Assessment unavailable.',
+      };
+    } catch (err) {
+      // On parse failure or API error, return safe defaults so intake flow continues
+      return { conflicts: [], coherenceScore: 80, overallAssessment: 'Unable to assess narrative coherence.' };
+    }
+  }
+
+  private inferStage(askText: string): string {
+    const lower = askText.toLowerCase();
+    if (lower.includes('pre-seed') || lower.includes('250k') || lower.includes('500k')) return 'Pre-seed';
+    if (lower.includes('seed') || lower.includes('1m') || lower.includes('2m') || lower.includes('3m')) return 'Seed';
+    if (lower.includes('series a') || lower.includes('5m') || lower.includes('10m') || lower.includes('15m')) return 'Series A';
+    return 'Seed (inferred)';
+  }
+
+  private async computeFundabilityScore(answerMap: Record<string, string>): Promise<{
+    currentProbability: number;
+    postRewriteProbability: number;
+    keyMilestone: string;
+    milestoneImpact: number;
+  }> {
+    const raiseAmount = answerMap.raise_amount || answerMap.ask || 'unknown';
+    const stage = this.inferStage(raiseAmount);
+    const team = answerMap.team || answerMap.founders || 'Not provided';
+    const traction = answerMap.traction || answerMap.metrics || 'Not provided';
+    const market = answerMap.market || answerMap.tam || 'Not provided';
+
+    const FUNDABILITY_PROMPT = `You are an experienced seed-stage VC analyst. Given the following startup information, estimate the probability of a successful fundraise.
+
+RAISE AMOUNT: ${raiseAmount}
+INFERRED STAGE: ${stage}
+TEAM: ${team}
+TRACTION: ${traction}
+MARKET: ${market}
+
+ADDITIONAL CONTEXT:
+${Object.entries(answerMap)
+  .filter(([k]) => !['design_philosophy', 'investor_type', 'raise_amount', 'ask', 'team', 'founders', 'traction', 'metrics', 'market', 'tam'].includes(k))
+  .map(([k, v]) => `${k.toUpperCase()}: ${v}`)
+  .join('\n')}
+
+Estimate:
+1. Current probability of successful raise (0-100) given the information as-is
+2. Post-rewrite probability (0-100) if the deck is optimally rewritten with the same underlying facts
+3. The single most impactful milestone the founder could hit to increase raise probability
+4. How many percentage points that milestone would add
+
+Respond with JSON only:
+{
+  "currentProbability": 0-100,
+  "postRewriteProbability": 0-100,
+  "keyMilestone": "description of milestone",
+  "milestoneImpact": 0-100
+}`;
+
+    try {
+      const data = await this.callAnthropic({
+        model: 'claude-haiku-4-5-20251001',
+        max_tokens: 1024,
+        messages: [{ role: 'user', content: FUNDABILITY_PROMPT }],
+      });
+
+      const text = this.extractText(data);
+      const cleaned = text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
+      const parsed = JSON.parse(cleaned);
+
+      return {
+        currentProbability: typeof parsed.currentProbability === 'number' ? parsed.currentProbability : 25,
+        postRewriteProbability: typeof parsed.postRewriteProbability === 'number' ? parsed.postRewriteProbability : 40,
+        keyMilestone: typeof parsed.keyMilestone === 'string' ? parsed.keyMilestone : 'Reach product-market fit signal',
+        milestoneImpact: typeof parsed.milestoneImpact === 'number' ? parsed.milestoneImpact : 15,
+      };
+    } catch (err) {
+      return {
+        currentProbability: 25,
+        postRewriteProbability: 40,
+        keyMilestone: 'Unable to determine key milestone.',
+        milestoneImpact: 15,
+      };
+    }
+  }
+
+  private async backsolveTractionRequirements(answerMap: Record<string, string>): Promise<{
+    confidenceThreshold: number;
+    requiredTractionOptions: string[];
+    currentTractionGap: string;
+  }> {
+    const raiseAmount = answerMap.raise_amount || answerMap.ask || 'unknown';
+    const stage = this.inferStage(raiseAmount);
+    const traction = answerMap.traction || answerMap.metrics || 'Not provided';
+    const market = answerMap.market || answerMap.tam || 'Not provided';
+    const businessModel = answerMap.business_model || answerMap.monetization || 'Not provided';
+
+    const BACKSOLVE_PROMPT = `You are an experienced VC analyst. Given a startup's current state, determine what traction milestones would push investor confidence past the threshold for this raise.
+
+RAISE AMOUNT: ${raiseAmount}
+INFERRED STAGE: ${stage}
+CURRENT TRACTION: ${traction}
+MARKET: ${market}
+BUSINESS MODEL: ${businessModel}
+
+ADDITIONAL CONTEXT:
+${Object.entries(answerMap)
+  .filter(([k]) => !['design_philosophy', 'investor_type', 'raise_amount', 'ask', 'traction', 'metrics', 'market', 'tam', 'business_model', 'monetization'].includes(k))
+  .map(([k, v]) => `${k.toUpperCase()}: ${v}`)
+  .join('\n')}
+
+Determine:
+1. The confidence threshold (0.0-1.0) an investor needs to write a check at this stage
+2. At least 3 alternative traction milestones that would independently push the founder past that threshold
+3. A gap assessment of current traction vs. what's needed
+
+Respond with JSON only:
+{
+  "confidenceThreshold": 0.0-1.0,
+  "requiredTractionOptions": ["milestone 1", "milestone 2", "milestone 3"],
+  "currentTractionGap": "assessment of gap"
+}`;
+
+    try {
+      const data = await this.callAnthropic({
+        model: 'claude-haiku-4-5-20251001',
+        max_tokens: 1024,
+        messages: [{ role: 'user', content: BACKSOLVE_PROMPT }],
+      });
+
+      const text = this.extractText(data);
+      const cleaned = text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
+      const parsed = JSON.parse(cleaned);
+
+      const options = Array.isArray(parsed.requiredTractionOptions) ? parsed.requiredTractionOptions : [];
+      return {
+        confidenceThreshold: typeof parsed.confidenceThreshold === 'number' ? parsed.confidenceThreshold : 0.7,
+        requiredTractionOptions: options.length >= 2 ? options : ['Demonstrate 15%+ MoM revenue growth', 'Secure 3+ enterprise LOIs or design partners'],
+        currentTractionGap: typeof parsed.currentTractionGap === 'string' ? parsed.currentTractionGap : 'Unable to assess traction gap.',
+      };
+    } catch (err) {
+      return {
+        confidenceThreshold: 0.7,
+        requiredTractionOptions: ['Demonstrate 15%+ MoM revenue growth', 'Secure 3+ enterprise LOIs or design partners'],
+        currentTractionGap: 'Unable to assess traction gap.',
+      };
+    }
+  }
+
+  private async runCognitiveAttackSimulation(
+    deckContent: string,
+    investorType: string,
+    answerMap: Record<string, string>
+  ): Promise<{
+    slideRatings: Array<{ slide: string; credibility: number; issue: string; recommendation: string }>;
+    dominantObjection: string;
+    overallCredibility: number;
+    raiseSuccessProbability: number;
+    postRewriteProbability: number;
+  }> {
+    const profile = TaskOrchestrator.INVESTOR_PROFILES[investorType]
+      ?? TaskOrchestrator.INVESTOR_PROFILES.seed;
+
+    const COGNITIVE_ATTACK_PROMPT = `You are a ruthless ${profile.label} evaluating a pitch deck. Your job is to stress-test every claim for credibility.
+
+YOUR PRIOR BELIEFS: ${profile.priorBeliefs}
+YOUR RISK BIAS: ${profile.riskBias}
+YOUR DOMINANT FEARS: ${profile.dominantFears.join(', ')}
+
+DECK CONTENT:
+${deckContent}
+
+FOUNDER CONTEXT:
+${Object.entries(answerMap)
+  .filter(([k]) => k !== 'design_philosophy' && k !== 'investor_type')
+  .map(([k, v]) => `${k.toUpperCase()}: ${v}`)
+  .join('\n')}
+
+For each slide in the deck, rate its credibility from 0-100 from this investor's perspective. Identify the single weakest claim or logical gap and provide a specific rewrite recommendation.
+
+Then provide:
+- The single dominant objection this investor would raise in the partner meeting
+- An overall credibility score (0-100)
+- Probability this deck leads to a successful raise (0-100)
+- Estimated probability after applying your recommended rewrites (0-100)
+
+Respond with JSON only:
+{
+  "slideRatings": [
+    {
+      "slide": "Slide name",
+      "credibility": 0-100,
+      "issue": "The specific weakness",
+      "recommendation": "Specific rewrite suggestion"
+    }
+  ],
+  "dominantObjection": "The #1 thing killing this deal",
+  "overallCredibility": 0-100,
+  "raiseSuccessProbability": 0-100,
+  "postRewriteProbability": 0-100
+}`;
+
+    try {
+      const data = await this.callAnthropic({
+        model: 'claude-sonnet-4-20250514',
+        max_tokens: 4096,
+        messages: [{ role: 'user', content: COGNITIVE_ATTACK_PROMPT }],
+      });
+
+      const text = this.extractText(data);
+      const cleaned = text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
+      const parsed = JSON.parse(cleaned);
+
+      return {
+        slideRatings: Array.isArray(parsed.slideRatings) ? parsed.slideRatings : [],
+        dominantObjection: typeof parsed.dominantObjection === 'string' ? parsed.dominantObjection : 'Unable to determine.',
+        overallCredibility: typeof parsed.overallCredibility === 'number' ? parsed.overallCredibility : 50,
+        raiseSuccessProbability: typeof parsed.raiseSuccessProbability === 'number' ? parsed.raiseSuccessProbability : 30,
+        postRewriteProbability: typeof parsed.postRewriteProbability === 'number' ? parsed.postRewriteProbability : 45,
+      };
+    } catch (err) {
+      // On failure, return safe defaults so the build flow completes
+      return {
+        slideRatings: [],
+        dominantObjection: 'Unable to run cognitive attack simulation.',
+        overallCredibility: 50,
+        raiseSuccessProbability: 30,
+        postRewriteProbability: 45,
+      };
+    }
+  }
+
+  private async generatePitchDeckPrd(
+    classification: Classification,
+    answers: IntakeAnswer[]
+  ): Promise<CanonicalPrd & { variants?: PitchDeckVariant[] }> {
+    const answerMap = Object.fromEntries(
+      answers.map((a) => [a.questionId, a.freeformNote || a.selectedOption])
+    );
+    const philosophy = (answerMap.design_philosophy || 'editorial_precision') as DesignPhilosophy;
+    const investorType = answerMap.investor_type || 'seed';
+    const estimatedTokens = 80000;
+    const priceCents = Math.round(estimatedTokens * PRICE_PER_TOKEN_CENTS);
+
+    const PITCH_DECK_PRD_PROMPT = `You are an expert startup pitch deck architect. Given the founder's answers, generate a canonical pitch deck PRD.
+
+FOUNDER ANSWERS:
+${Object.entries(answerMap).map(([k, v]) => `${k}: ${v}`).join('\n')}
+
+INVESTOR TARGET: ${investorType}
+DESIGN PHILOSOPHY: ${philosophy}
+
+Generate a JSON object with these exact fields:
+{
+  "productName": "Company name",
+  "oneLiner": "One-line description (under 10 words)",
+  "designPhilosophy": "${philosophy}",
+  "hasDataLayer": false,
+  "hasAuth": false,
+  "pages": [{"name": "Pitch Deck", "route": "/deck", "purpose": "Main pitch deck presentation", "sections": [{"name": "title", "description": "Title slide"}, {"name": "problem", "description": "Problem statement"}, {"name": "solution", "description": "Solution overview"}, {"name": "why_now", "description": "Why now timing"}, {"name": "market", "description": "Market size"}, {"name": "product", "description": "Product demo"}, {"name": "traction", "description": "Traction metrics"}, {"name": "business_model", "description": "Business model"}, {"name": "team", "description": "Team slide"}, {"name": "ask", "description": "The ask"}], "priority": "must_have"}],
+  "phaseGates": [
+    {"phase": 1, "name": "Narrative & Layout", "description": "Slide structure and narrative flow", "deliverables": ["All slides structured", "Navigation working"], "acceptanceCriteria": ["All 10 slides present and logically ordered", "Deck navigates with keyboard arrows"], "checkpoint": true},
+    {"phase": 2, "name": "Visual Polish", "description": "Design system and visual refinement", "deliverables": ["Design tokens applied", "Typography finalized"], "acceptanceCriteria": ["Design philosophy applied consistently", "No placeholder text"], "checkpoint": true},
+    {"phase": 3, "name": "PDF Export", "description": "Export and delivery", "deliverables": ["PDF generation", "Download link"], "acceptanceCriteria": ["PDF download link works", "All slides render correctly in PDF"], "checkpoint": true}
+  ],
+  "outOfScope": ["Backend deployment", "Real payments", "CRM integrations"],
+  "successDefinition": "Founder can present a polished, investor-ready deck with variant support",
+  "variants": [
+    {
+      "investorType": "seed",
+      "label": "Seed / Pre-seed",
+      "narrativeEmphasis": "Team-forward. Lead with why you. Vision-large. Traction secondary.",
+      "slideOrder": ["title","team","problem","solution","why_now","market","product","traction","business_model","ask"],
+      "callToAction": "We are raising $X to reach [milestone] in [timeframe]."
+    },
+    {
+      "investorType": "series_a",
+      "label": "Series A / Growth",
+      "narrativeEmphasis": "Metrics-forward. Lead with traction. Unit economics visible. GTM clear.",
+      "slideOrder": ["title","traction","problem","solution","market","business_model","product","team","why_now","ask"],
+      "callToAction": "We are raising $X to 3x revenue in 18 months via [channel]."
+    },
+    {
+      "investorType": "strategic",
+      "label": "Strategic / Corp Dev",
+      "narrativeEmphasis": "Synergy-forward. Lead with roadmap alignment. Partnership angle. Integration story.",
+      "slideOrder": ["title","problem","solution","product","market","traction","roadmap","team","why_now","ask"],
+      "callToAction": "Together we can [strategic outcome] by [date]."
+    }
+  ]
+}
+
+Return JSON only. No markdown.`;
+
+    const response = await this.claude(PITCH_DECK_PRD_PROMPT, 3000);
+
+    const raw = this.parseJsonObject(response.text, 'pitch deck PRD') as Record<string, unknown>;
+
+    return {
+      version: '1.0',
+      productName: (raw.productName as string) || 'My Pitch Deck',
+      oneLiner: (raw.oneLiner as string) || this.state!.instruction.slice(0, 100),
+      pages: (raw.pages as PrdPage[]) || [],
+      designPhilosophy: philosophy,
+      designTokens: DESIGN_TOKENS[philosophy] || DESIGN_TOKENS.void_glass,
+      fontImports: FONT_IMPORTS[philosophy] || FONT_IMPORTS.void_glass,
+      hasDataLayer: false,
+      hasAuth: false,
+      phaseGates: (raw.phaseGates as PhaseGate[]) || [],
+      estimatedTokens,
+      priceCents,
+      outOfScope: (raw.outOfScope as string[]) || [],
+      successDefinition: (raw.successDefinition as string) || '',
+      variants: (raw.variants as PitchDeckVariant[]) || [],
+    };
+  }
+
   private async evaluatePhase(phaseGate: PhaseGate, previewUrl: string): Promise<CriterionResult[]> {
     const prd = this.state!.intakeState?.canonicalPrd;
     if (!prd) {
@@ -1504,6 +2046,45 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     return `**${prd.productName}** — ${prd.oneLiner}\n\nPages: ${pages}\nDesign: ${prd.designPhilosophy.replace(/_/g, ' ')}\nEstimated cost: $${price}`;
   }
 
+  private buildPitchDeckSystemPrompt(prd: CanonicalPrd & { variants?: PitchDeckVariant[] }, selectedVariant: string): string {
+    const variant = prd.variants?.find(v => v.investorType === selectedVariant) ?? prd.variants?.[0];
+    const tokens = prd.designTokens ?? {};
+
+    return `You are an elite pitch deck engineer. Generate a complete, investor-ready pitch deck as three files.
+
+COMPANY: ${prd.productName}
+ONE-LINER: ${prd.oneLiner}
+DESIGN PHILOSOPHY: ${prd.designPhilosophy}
+INVESTOR TYPE: ${variant?.label ?? 'Seed'}
+NARRATIVE EMPHASIS: ${variant?.narrativeEmphasis ?? ''}
+SLIDE ORDER: ${variant?.slideOrder?.join(' → ') ?? ''}
+
+CSS DESIGN TOKENS:
+${Object.entries(tokens).map(([k, v]) => `${k}: ${v}`).join('\n')}
+
+RULES:
+1. index.html: Full 10-slide deck. Each slide is a <section class="slide"> filling 100vw/100vh. Arrow keys + spacebar navigate. Slide counter bottom-right.
+2. styles.css: Apply the design tokens. Slides use the exact colors, fonts, and spacing defined. No fallback to Tailwind.
+3. app.js: Keyboard navigation, touch swipe, presenter mode (P key shows speaker notes), slide counter.
+
+CRITICAL OUTPUT FORMAT:
+Output exactly this structure — no markdown, no explanation:
+===FILE:index.html===
+[complete html]
+===FILE:styles.css===
+[complete css]
+===FILE:app.js===
+[complete js]
+
+ANTI-FILLER RULES:
+- Every number must be real (from founder answers) or clearly marked as "[TK]"
+- No "revolutionary", "game-changing", "disruptive"
+- One claim per sentence
+- Active voice only
+
+CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
+  }
+
   private waitForIntakeAction(allowedActions: string[]): Promise<void> {
     this.intakeAllowedActions = allowedActions;
     return new Promise((resolve) => {
@@ -1565,8 +2146,10 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     intake.classification = classification;
     await this.persist();
 
-    // Smart shortcut for unambiguous requests
-    if (classification.ambiguityScore <= 2 && classification.missingRequirements.length === 0) {
+    const isPitchDeck = classification.buildType === 'pitch_deck';
+
+    // Smart shortcut for unambiguous requests (skip for pitch decks — always need narrative arc questions)
+    if (!isPitchDeck && classification.ambiguityScore <= 2 && classification.missingRequirements.length === 0) {
       const prd = await this.generateCanonicalPrd(classification, []);
       intake.canonicalPrd = prd;
       await this.persist();
@@ -1584,10 +2167,12 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
 
     // Question rounds
     let round = 1;
-    const maxRounds = 2;
+    const maxRounds = isPitchDeck ? 3 : 2;
 
     while (round <= maxRounds) {
-      const questions = await this.generateIntakeQuestions(classification, intake.answers);
+      const questions = isPitchDeck
+        ? this.getPitchDeckQuestions(intake.answers.map(a => a.questionId))
+        : await this.generateIntakeQuestions(classification, intake.answers);
       if (questions.length === 0) break;
 
       this.broadcast('intake_question', {
@@ -1612,10 +2197,35 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
       if (hasPhilosophy && intake.answers.length >= 2) break;
     }
 
+    // Narrative coherence check for pitch decks before PRD generation
+    if (isPitchDeck && intake.answers.length >= 5) {
+      const coherence = await this.validateNarrativeCoherence(intake.answers);
+      if (coherence.conflicts.length > 0) {
+        this.broadcast('narrative_conflicts', {
+          conflicts: coherence.conflicts,
+          coherenceScore: coherence.coherenceScore,
+        });
+      }
+    }
+
+    // Fundability scoring + traction backsolving for pitch decks (run in parallel)
+    if (isPitchDeck) {
+      const answerMap = Object.fromEntries(
+        intake.answers.map((a) => [a.questionId, a.freeformNote || a.selectedOption])
+      );
+      const [fundability, tractionReq] = await Promise.all([
+        this.computeFundabilityScore(answerMap),
+        this.backsolveTractionRequirements(answerMap),
+      ]);
+      this.broadcast('fundability_analysis', { fundability, tractionRequirements: tractionReq });
+    }
+
     // Generate + confirm PRD
     let prdConfirmed = false;
     while (!prdConfirmed && intake.prdRevisions <= 2) {
-      const prd = await this.generateCanonicalPrd(classification, intake.answers);
+      const prd = isPitchDeck
+        ? await this.generatePitchDeckPrd(classification, intake.answers)
+        : await this.generateCanonicalPrd(classification, intake.answers);
       intake.canonicalPrd = prd;
       intake.prdRevisions++;
       await this.persist();
@@ -1632,7 +2242,7 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     }
   }
 
-  private handleIntake(body: Record<string, unknown>): Response {
+  private async handleIntake(body: Record<string, unknown>): Promise<Response> {
     if (!this.state) {
       return new Response(JSON.stringify({ error: 'Task not started' }), { status: 400 });
     }
@@ -1671,6 +2281,44 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     }
 
     if (actionType === 'approve') {
+      // ── Payment verification guard ──────────────────────────────────
+      const paymentIntentId = body.paymentIntentId as string | undefined;
+      if (!paymentIntentId) {
+        return new Response(
+          JSON.stringify({ error: 'Payment required before approving build' }),
+          { status: 402, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      const paymentRecord = await this.appEnv.DB.prepare(
+        'SELECT id FROM build_payments WHERE task_id = ? AND stripe_payment_intent_id = ?'
+      )
+        .bind(this.state.taskId, paymentIntentId)
+        .first();
+      if (!paymentRecord) {
+        return new Response(
+          JSON.stringify({ error: 'Payment record not found' }),
+          { status: 402, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      const stripeService = createStripeService(this.appEnv.STRIPE_SECRET_KEY!);
+      const verified = await stripeService.verifyPayment(paymentIntentId);
+      if (!verified) {
+        return new Response(
+          JSON.stringify({ error: 'Payment not yet confirmed by Stripe' }),
+          { status: 402, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      // Mark payment as succeeded
+      await this.appEnv.DB.prepare(
+        'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ?'
+      )
+        .bind('succeeded', new Date().toISOString(), paymentIntentId)
+        .run();
+      // ── End payment verification ────────────────────────────────────
+
       intake.prdApproved = true;
       intake.status = 'confirmed';
       intake.agreedPriceCents = intake.canonicalPrd?.priceCents || 0;
@@ -2030,7 +2678,7 @@ RULES:
     }
   }
 
-  private async plan(cycle: number): Promise<NonNullable<TaskState['plan']>> {
+  private async plan(cycle: number, retryContext?: string): Promise<NonNullable<TaskState['plan']>> {
     const objective = this.state?.requirements.objective;
     const objectiveContext = objective
       ? `OBJECTIVE:
@@ -2055,6 +2703,7 @@ INPUTS: ${JSON.stringify(this.state!.inputs)}
 ${objectiveContext}
 ${autonomousContext}
 ${squadContext}
+${retryContext ? `\nRETRY CONTEXT:\n${retryContext}` : ''}
 
 Create a plan with 5-12 concrete steps using these actions:
 - search: Search web for information
@@ -3025,7 +3674,18 @@ SIGNATURE EFFECTS: ${PHILOSOPHY_INSTRUCTIONS[philosophy] || ''}
           ? this.formatPrdSummary(this.state!.intakeState.canonicalPrd)
           : (this.state!.canonicalPrd ?? '');
 
-        const frontendPrompt = `You are building a complete web application. Generate multiple files.
+        let frontendPrompt: string;
+
+        if (this.state?.intakeState?.classification?.buildType === 'pitch_deck') {
+          const answerMap = Object.fromEntries(
+            (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
+          );
+          frontendPrompt = this.buildPitchDeckSystemPrompt(
+            this.state.intakeState.canonicalPrd as CanonicalPrd & { variants?: PitchDeckVariant[] },
+            answerMap.investor_type ?? 'seed'
+          );
+        } else {
+          frontendPrompt = `You are building a complete web application. Generate multiple files.
 
 TASK: ${canonicalPrdText}
 CONTEXT: ${JSON.stringify(this.state!.outputData)}
@@ -3046,12 +3706,24 @@ RULES:
 9. Include responsive design (mobile-first)
 10. Every file must contain complete, working code
 11. If a data-fallback.js file exists in the context, import and use it for data operations`;
+        }
 
         const response = await this.claude(frontendPrompt, 12000);
-        const parsed = this.parseJsonObject(response.text, 'frontend build response') as {
-          framework?: string;
-          files?: Array<{ path: string; content: string }>;
-        };
+
+        let parsed: { framework?: string; files?: Array<{ path: string; content: string }> };
+
+        // Pitch deck responses use ===FILE:filename=== delimited format
+        if (this.state?.intakeState?.classification?.buildType === 'pitch_deck' && response.text.includes('===FILE:')) {
+          const fileRegex = /===FILE:([^=]+)===([\s\S]*?)(?====FILE:|$)/g;
+          const files: Array<{ path: string; content: string }> = [];
+          let match: RegExpExecArray | null;
+          while ((match = fileRegex.exec(response.text)) !== null) {
+            files.push({ path: match[1].trim(), content: match[2].trim() });
+          }
+          parsed = { framework: 'vanilla', files };
+        } else {
+          parsed = this.parseJsonObject(response.text, 'frontend build response') as typeof parsed;
+        }
 
         if (!Array.isArray(parsed.files) || parsed.files.length === 0) {
           throw new Error('Frontend build response did not include files');

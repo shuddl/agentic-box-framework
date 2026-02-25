@@ -19,6 +19,9 @@ export interface AppEnv {
   CLERK_JWKS_URL?: string;
   OPS_TRIGGER_TOKEN?: string;
   SLACK_ALERT_WEBHOOK?: string;
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_PUBLISHABLE_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
   RELEASE_OWNER?: string;
   ROLLBACK_OWNER?: string;
 }

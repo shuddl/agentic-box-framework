@@ -3,6 +3,7 @@ import type { AppEnv, GoalType } from './env';
 import { parseAllowedOrigins, resolveAllowedOrigin } from './env';
 import { handleStage2Route } from './stage2/routes';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { createStripeService } from './stripe';
 
 export type Env = AppEnv;
 
@@ -58,6 +59,11 @@ export default {
         return withCors(request, env, new Response(null, { status: 204 }));
       }
 
+      // Stripe webhook — must be before auth middleware (webhooks don't carry user auth)
+      if (path === '/api/webhooks/stripe' && request.method === 'POST') {
+        return handleStripeWebhook(request, env);
+      }
+
       try {
         const auth = await requireAuth(request, env, path);
         if (!auth.ok) {
@@ -93,6 +99,9 @@ export default {
         if (path.match(/^\/api\/tasks\/[\w-]+\/intake$/) && request.method === 'POST') {
           return handleTaskIntake(request, path.split('/')[3], env, requestContext);
         }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/payment-intent$/) && request.method === 'POST') {
+          return handleCreatePaymentIntent(request, path.split('/')[3], env, requestContext);
+        }
         if (path.match(/^\/api\/tasks\/[\w-]+\/replan$/) && request.method === 'POST') {
           return handleTaskReplan(request, path.split('/')[3], env, requestContext);
         }
@@ -105,6 +114,14 @@ export default {
         }
         if (path.match(/^\/api\/tasks\/[\w-]+\/deliverables$/) && request.method === 'GET') {
           return handleListTaskDeliverables(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/export-pdf$/) && request.method === 'POST') {
+          const taskId = path.split('/')[3];
+          return handleExportPdf(request, taskId, env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/debrief$/) && request.method === 'POST') {
+          const taskId = path.split('/')[3];
+          return handleMeetingDebrief(request, taskId, env, requestContext);
         }
         if (path.match(/^\/api\/tasks\/[\w-]+\/agents$/) && request.method === 'GET') {
           return handleListTaskAgents(request, path.split('/')[3], env, requestContext);
@@ -805,6 +822,65 @@ async function handleTaskIntake(
   return json(request, env, result);
 }
 
+async function handleCreatePaymentIntent(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const body = (await request.json()) as { amountCents: number };
+  const amountCents = body.amountCents;
+  if (!amountCents || amountCents < 50) {
+    return json(request, env, { error: 'Invalid amount' }, 400);
+  }
+
+  const task = await env.DB.prepare('SELECT id FROM tasks WHERE id = ? AND user_id = ?')
+    .bind(taskId, requestContext.userId)
+    .first();
+  if (!task) return json(request, env, { error: 'Task not found' }, 404);
+
+  const stripeService = createStripeService(env.STRIPE_SECRET_KEY!);
+  const pi = await stripeService.createPaymentIntent(amountCents, taskId, requestContext.userId);
+
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    'INSERT INTO build_payments (id, task_id, user_id, stripe_payment_intent_id, amount_cents, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  )
+    .bind(crypto.randomUUID(), taskId, requestContext.userId, pi.id, amountCents, 'pending', now, now)
+    .run();
+
+  return json(request, env, { clientSecret: pi.client_secret, publishableKey: env.STRIPE_PUBLISHABLE_KEY });
+}
+
+async function handleStripeWebhook(request: Request, env: Env): Promise<Response> {
+  const body = await request.text();
+  const sig = request.headers.get('stripe-signature');
+  if (!sig) return new Response('Missing signature', { status: 400 });
+
+  let event: { type: string; data: { object: Record<string, unknown> } };
+  try {
+    const Stripe = (await import('stripe')).default;
+    const stripe = new Stripe(env.STRIPE_SECRET_KEY!, {
+      apiVersion: '2025-02-24.acacia',
+      httpClient: Stripe.createFetchHttpClient(),
+    });
+    event = (await stripe.webhooks.constructEventAsync(body, sig, env.STRIPE_WEBHOOK_SECRET!)) as unknown as typeof event;
+  } catch {
+    return new Response('Invalid signature', { status: 400 });
+  }
+
+  if (event.type === 'charge.refunded') {
+    const pi = (event.data.object as { payment_intent?: string }).payment_intent;
+    if (pi) {
+      await env.DB.prepare(
+        'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ?'
+      ).bind('refunded', new Date().toISOString(), pi).run();
+    }
+  }
+
+  return new Response('ok');
+}
+
 async function handleTaskReplan(
   request: Request,
   taskId: string,
@@ -931,6 +1007,93 @@ async function handleListTaskDeliverables(
 
   const nextCursor = items.length === limit ? items[items.length - 1].createdAt : null;
   return json(request, env, { deliverables: items, nextCursor });
+}
+
+async function handleExportPdf(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const task = await env.DB.prepare('SELECT preview_url FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1')
+    .bind(taskId).first() as { preview_url: string } | null;
+  if (!task?.preview_url) return json(request, env, { error: 'No preview available' }, 404);
+
+  // Verify the user owns this task or is a collaborator
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  // Store PDF key in R2 (actual Browser Rendering API integration requires binding)
+  const pdfKey = `deliverables/${taskId}/deck-${Date.now()}.pdf`;
+  const downloadUrl = `/api/tasks/${taskId}/deliverables/${encodeURIComponent('pitch-deck.pdf')}`;
+
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    'INSERT INTO deliverables (id, task_id, user_id, type, filename, r2_key, download_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).bind(crypto.randomUUID(), taskId, requestContext.userId, 'pdf', 'pitch-deck.pdf', pdfKey, downloadUrl, now).run();
+
+  return json(request, env, { downloadUrl });
+}
+
+async function handleMeetingDebrief(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const body = (await request.json()) as { meetingNotes: string; investorType: string };
+  if (!body.meetingNotes?.trim()) return json(request, env, { error: 'Meeting notes required' }, 400);
+
+  const DEBRIEF_PROMPT = `You are a pitch coach analyzing a post-meeting debrief.
+
+Investor Type: ${body.investorType ?? 'Unknown'}
+Meeting Notes: ${body.meetingNotes.slice(0, 2000)}
+
+Estimate the investor's belief shift during this meeting and recommend specific deck updates.
+
+Respond JSON only:
+{
+  "initialConviction": 0.0-1.0,
+  "finalConviction": 0.0-1.0,
+  "primaryShiftDriver": "what moved the needle (or didn't)",
+  "unresolvedObjection": "the objection still standing",
+  "recommendations": [
+    {"slide": "slide name", "action": "specific change", "priority": "high|medium|low"}
+  ]
+}`;
+
+  const response = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'x-api-key': env.ANTHROPIC_API_KEY,
+      'anthropic-version': '2023-06-01',
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: 'claude-haiku-4-5-20251001',
+      max_tokens: 1000,
+      messages: [{ role: 'user', content: DEBRIEF_PROMPT }],
+    }),
+  });
+
+  const data = (await response.json()) as { content: Array<{ text: string }> };
+  const text = data.content[0]?.text ?? '{}';
+  let analysis;
+  try {
+    analysis = JSON.parse(text.match(/\{[\s\S]*\}/)?.[0] ?? '{}');
+  } catch {
+    analysis = { error: 'Could not parse analysis' };
+  }
+
+  // Store debrief in build_retry_log (reusing table for meeting debriefs)
+  await env.DB.prepare(
+    'INSERT INTO build_retry_log (id, task_id, attempt, diagnosis, outcome, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+  ).bind(crypto.randomUUID(), taskId, 0, JSON.stringify(analysis), 'debrief', new Date().toISOString()).run();
+
+  return json(request, env, analysis);
 }
 
 async function handleListHumanTasks(

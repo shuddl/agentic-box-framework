@@ -704,6 +704,33 @@ export async function sendIntakeAction(
   });
 }
 
+export async function createPaymentIntent(
+  taskId: string,
+  amountCents: number
+): Promise<{ clientSecret: string; publishableKey: string }> {
+  return request(`/api/tasks/${taskId}/payment-intent`, {
+    method: 'POST',
+    body: JSON.stringify({ amountCents }),
+  });
+}
+
+export async function sendMeetingDebrief(
+  taskId: string,
+  meetingNotes: string,
+  investorType: string
+): Promise<{
+  initialConviction: number;
+  finalConviction: number;
+  primaryShiftDriver: string;
+  unresolvedObjection: string;
+  recommendations: Array<{ slide: string; action: string; priority: string }>;
+}> {
+  return request(`/api/tasks/${taskId}/debrief`, {
+    method: 'POST',
+    body: JSON.stringify({ meetingNotes, investorType }),
+  });
+}
+
 export async function replanGoal(goalId: string, prdDelta: string): Promise<{ accepted: boolean; id: string }> {
   return request(`/api/tasks/${goalId}/replan`, {
     method: 'POST',
@@ -1020,6 +1047,18 @@ interface StreamHandlers {
     previewUrl?: string;
   }) => void;
   onThemeSelected?: (data: { philosophy: string }) => void;
+  onPdfReady?: (data: { downloadUrl: string }) => void;
+  onNarrativeConflicts?: (data: {
+    conflicts: Array<{ slides: string[]; issue: string; resolution: string }>;
+    coherenceScore: number;
+  }) => void;
+  onInvestorReportCard?: (data: {
+    slideRatings: Array<{ slide: string; credibility: number; issue: string; recommendation: string }>;
+    dominantObjection: string;
+    overallCredibility: number;
+    raiseSuccessProbability: number;
+    postRewriteProbability: number;
+  }) => void;
 }
 
 export function streamGoal(goalId: string, handlers: StreamHandlers): () => void {
@@ -1242,6 +1281,24 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     eventSource.addEventListener('theme_selected', (e) => {
       const data = parseEventData(e.data, { philosophy: '' });
       handlers.onThemeSelected?.(data);
+    });
+
+    eventSource.addEventListener('pdf_ready', (e) => {
+      const data = parseEventData(e.data, { downloadUrl: '' });
+      if (remember('pdf_ready', data)) handlers.onPdfReady?.(data);
+    });
+
+    eventSource.addEventListener('narrative_conflicts', (e) => {
+      const data = parseEventData(e.data, { conflicts: [], coherenceScore: 0 });
+      if (remember('narrative_conflicts', data)) handlers.onNarrativeConflicts?.(data);
+    });
+
+    eventSource.addEventListener('investor_report_card', (e) => {
+      const data = parseEventData(e.data, {
+        slideRatings: [], dominantObjection: '', overallCredibility: 0,
+        raiseSuccessProbability: 0, postRewriteProbability: 0,
+      });
+      if (remember('investor_report_card', data)) handlers.onInvestorReportCard?.(data);
     });
 
     eventSource.addEventListener('complete', (e) => {
