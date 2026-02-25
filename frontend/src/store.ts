@@ -69,6 +69,7 @@ interface BuilderState {
   // Actions: deck workspace
   setActiveModule: (module: ActiveModule) => void;
   setDeckSlides: (slides: DeckSlideSpec[]) => void;
+  updateDeckSlide: (index: number, slide: Partial<DeckSlideSpec>) => void;
 }
 
 export const useStore = create<BuilderState>((set) => ({
@@ -141,4 +142,10 @@ export const useStore = create<BuilderState>((set) => ({
 
   setActiveModule: (module) => set({ activeModule: module }),
   setDeckSlides: (slides) => set({ deckSlides: slides }),
+  updateDeckSlide: (index, partial) =>
+    set((s) => ({
+      deckSlides: s.deckSlides.map((slide, i) =>
+        i === index ? { ...slide, ...partial } : slide,
+      ),
+    })),
 }));

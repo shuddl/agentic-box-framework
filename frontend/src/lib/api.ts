@@ -1059,6 +1059,47 @@ interface StreamHandlers {
     raiseSuccessProbability: number;
     postRewriteProbability: number;
   }) => void;
+  onDeckOutlineReady?: (data: {
+    outline: Array<{ slideType: string; objective: string }>;
+  }) => void;
+  onDeckResearchReady?: (data: {
+    research: Array<{ slideIndex: number; citations: Array<{ claim: string; source: string; url: string }> }>;
+  }) => void;
+  onDeckSlideDraft?: (data: {
+    slide: {
+      index: number;
+      slideType: string;
+      headline: string;
+      bullets: string[];
+      visualSlot: string;
+      speakerNotes: string;
+      citations: Array<{ claim: string; source: string; url: string }>;
+      lintStatus: 'pass' | 'warn' | 'needs_work';
+      lintIssues: string[];
+    };
+    slideIndex: number;
+  }) => void;
+  onDeckDesignLint?: (data: {
+    warnings: string[];
+    fixesApplied: string[];
+    requiresInput: boolean;
+  }) => void;
+  onExportProgress?: (data: {
+    exportId: string;
+    format: string;
+    percent: number;
+    warnings?: string[];
+  }) => void;
+  onSharePublished?: (data: {
+    shareUrl: string;
+    expiresAt?: string;
+  }) => void;
+  onShareTelemetryUpdate?: (data: {
+    shareId: string;
+    views: number;
+    avgTimeSeconds: number;
+    dropOffSlide?: number;
+  }) => void;
 }
 
 export function streamGoal(goalId: string, handlers: StreamHandlers): () => void {
@@ -1299,6 +1340,48 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
         raiseSuccessProbability: 0, postRewriteProbability: 0,
       });
       if (remember('investor_report_card', data)) handlers.onInvestorReportCard?.(data);
+    });
+
+    eventSource.addEventListener('deck_outline_ready', (e) => {
+      const data = parseEventData(e.data, { outline: [] });
+      if (remember('deck_outline_ready', data)) handlers.onDeckOutlineReady?.(data);
+    });
+
+    eventSource.addEventListener('deck_research_ready', (e) => {
+      const data = parseEventData(e.data, { research: [] });
+      if (remember('deck_research_ready', data)) handlers.onDeckResearchReady?.(data);
+    });
+
+    eventSource.addEventListener('deck_slide_draft', (e) => {
+      const data = parseEventData(e.data, {
+        slide: {
+          index: 0, slideType: '', headline: '', bullets: [],
+          visualSlot: '', speakerNotes: '', citations: [],
+          lintStatus: 'pass' as const, lintIssues: [],
+        },
+        slideIndex: 0,
+      });
+      handlers.onDeckSlideDraft?.(data);
+    });
+
+    eventSource.addEventListener('deck_design_lint', (e) => {
+      const data = parseEventData(e.data, { warnings: [], fixesApplied: [], requiresInput: false });
+      if (remember('deck_design_lint', data)) handlers.onDeckDesignLint?.(data);
+    });
+
+    eventSource.addEventListener('export_progress', (e) => {
+      const data = parseEventData(e.data, { exportId: '', format: 'pdf', percent: 0 });
+      handlers.onExportProgress?.(data);
+    });
+
+    eventSource.addEventListener('share_published', (e) => {
+      const data = parseEventData(e.data, { shareUrl: '' });
+      if (remember('share_published', data)) handlers.onSharePublished?.(data);
+    });
+
+    eventSource.addEventListener('share_telemetry_update', (e) => {
+      const data = parseEventData(e.data, { shareId: '', views: 0, avgTimeSeconds: 0 });
+      handlers.onShareTelemetryUpdate?.(data);
     });
 
     eventSource.addEventListener('complete', (e) => {

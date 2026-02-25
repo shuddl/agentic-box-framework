@@ -329,6 +329,70 @@ export function useStreamToChat(projectId: string | null) {
         }
       },
 
+      onDeckOutlineReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'progress',
+          content: `Deck outline: ${data.outline.length} slides planned`,
+          steps: data.outline.map((s, i) => ({
+            id: `slide_${i}`,
+            description: `${s.slideType}: ${s.objective}`,
+            status: 'pending' as const,
+          })),
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onDeckResearchReady: (data) => {
+        const totalCitations = data.research.reduce((sum, r) => sum + r.citations.length, 0);
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: `Research complete: ${totalCitations} citations found across ${data.research.length} slides`,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onDeckSlideDraft: (data) => {
+        const setDeckSlides = useStore.getState().setDeckSlides;
+        const updateDeckSlide = useStore.getState().updateDeckSlide;
+        const current = useStore.getState().deckSlides;
+        if (current.length === 0) {
+          setDeckSlides([data.slide]);
+        } else {
+          updateDeckSlide(data.slideIndex, data.slide);
+        }
+      },
+
+      onDeckDesignLint: (data) => {
+        const content = data.requiresInput
+          ? `Design lint found issues that need your input:\n${data.warnings.map((w) => `- ${w}`).join('\n')}`
+          : `Design lint passed.${data.fixesApplied.length > 0 ? ` Auto-fixes applied: ${data.fixesApplied.join(', ')}` : ''}`;
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: data.requiresInput ? 'approval' : 'assistant',
+          content,
+          approvalStatus: data.requiresInput ? 'pending' : undefined,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onExportProgress: (data) => {
+        if (data.percent >= 100) {
+          addMessage(projectId, {
+            id: makeId(),
+            projectId,
+            type: 'version',
+            content: `${data.format.toUpperCase()} export ready`,
+            versionLabel: `${data.format.toUpperCase()} export`,
+            timestamp: new Date().toISOString(),
+          });
+        }
+      },
+
       onPdfReady: (data) => {
         addMessage(projectId, {
           id: makeId(),
