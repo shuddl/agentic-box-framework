@@ -4,6 +4,8 @@ import { parseAllowedOrigins, resolveAllowedOrigin } from './env';
 import { handleStage2Route } from './stage2/routes';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { createStripeService } from './stripe';
+import { generateShareToken, hashViewer, isExpired, detectForwarded } from './share-links';
+import type { ShareLinkRow } from './share-links';
 
 export type Env = AppEnv;
 
@@ -288,6 +290,16 @@ export default {
       }
       if (path === '/api/analytics/errors' && request.method === 'GET') {
         return handleAnalyticsErrors(request, env, requestContext);
+      }
+
+      if (path === '/api/share-links' && request.method === 'POST') {
+        return handleCreateShareLink(request, env, requestContext);
+      }
+      if (path.match(/^\/api\/share-links\/[a-f0-9]+\/analytics$/) && request.method === 'GET') {
+        return handleShareLinkAnalytics(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/share-links\/[a-f0-9]+\/events$/) && request.method === 'POST') {
+        return handleShareLinkEvents(request, path.split('/')[3], env);
       }
 
       const stage2Response = await handleStage2Route(request, env, requestContext);
@@ -3634,6 +3646,214 @@ function getJwksResolver(certsUrl: string) {
     jwksCache.set(certsUrl, resolver);
   }
   return resolver;
+}
+
+async function handleCreateShareLink(
+  request: Request,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const body = await readJsonBody<{
+    taskId?: string;
+    deliverableId?: string;
+    module?: string;
+    requireEmail?: boolean;
+    verifyEmail?: boolean;
+    watermark?: boolean;
+    downloadable?: boolean;
+    expiresAt?: string;
+  }>(request);
+
+  if (!body.taskId || !body.module) {
+    return json(request, env, { error: 'taskId and module are required' }, 400);
+  }
+  const validModules = ['pitch_deck', 'prd', 'growth', 'operate'];
+  if (!validModules.includes(body.module)) {
+    return json(request, env, { error: `module must be one of: ${validModules.join(', ')}` }, 400);
+  }
+
+  const id = `sl_${crypto.randomUUID().slice(0, 12)}`;
+  const token = generateShareToken();
+  const now = new Date().toISOString();
+
+  await env.DB.prepare(
+    `INSERT INTO share_links (id, task_id, deliverable_id, token, module, require_email, verify_email, watermark, downloadable, expires_at, created_by_user_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      id,
+      body.taskId,
+      body.deliverableId || null,
+      token,
+      body.module,
+      body.requireEmail ? 1 : 0,
+      body.verifyEmail ? 1 : 0,
+      body.watermark ? 1 : 0,
+      body.downloadable === false ? 0 : 1,
+      body.expiresAt || null,
+      requestContext.userId,
+      now
+    )
+    .run();
+
+  return json(request, env, { id, token, shareUrl: `/s/${token}` }, 201);
+}
+
+async function handleShareLinkAnalytics(
+  request: Request,
+  token: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const link = await env.DB.prepare('SELECT * FROM share_links WHERE token = ?').bind(token).first<ShareLinkRow>();
+  if (!link) {
+    return json(request, env, { error: 'Share link not found' }, 404);
+  }
+  if (link.created_by_user_id !== requestContext.userId) {
+    return json(request, env, { error: 'Forbidden' }, 403);
+  }
+
+  const views = await env.DB.prepare(
+    'SELECT * FROM share_views WHERE share_id = ? ORDER BY started_at DESC'
+  )
+    .bind(link.id)
+    .all();
+  const viewRows = views.results || [];
+
+  const totalViews = viewRows.length;
+  const uniqueViewerSet = new Set(viewRows.map((v: Record<string, unknown>) => v.viewer_hash as string));
+  const uniqueViewers = uniqueViewerSet.size;
+  const completionValues = viewRows
+    .filter((v: Record<string, unknown>) => v.completion_pct != null)
+    .map((v: Record<string, unknown>) => v.completion_pct as number);
+  const avgCompletion =
+    completionValues.length > 0
+      ? Math.round(completionValues.reduce((a: number, b: number) => a + b, 0) / completionValues.length)
+      : 0;
+  const forwardedCount = viewRows.filter((v: Record<string, unknown>) => v.is_forwarded === 1).length;
+
+  const sectionEvents = await env.DB.prepare(
+    `SELECT se.section_index, se.dwell_ms
+     FROM share_section_events se
+     JOIN share_views sv ON se.view_id = sv.id
+     WHERE sv.share_id = ?`
+  )
+    .bind(link.id)
+    .all();
+  const sectionRows = sectionEvents.results || [];
+
+  const sectionDwell: Record<number, number> = {};
+  for (const row of sectionRows) {
+    const r = row as Record<string, unknown>;
+    const idx = r.section_index as number;
+    sectionDwell[idx] = (sectionDwell[idx] || 0) + (r.dwell_ms as number);
+  }
+
+  return json(request, env, {
+    token,
+    totalViews,
+    uniqueViewers,
+    avgCompletion,
+    forwardedCount,
+    sectionDwell,
+    views: viewRows,
+  });
+}
+
+async function handleShareLinkEvents(
+  request: Request,
+  token: string,
+  env: Env
+): Promise<Response> {
+  const link = await env.DB.prepare('SELECT * FROM share_links WHERE token = ?').bind(token).first<ShareLinkRow>();
+  if (!link) {
+    return json(request, env, { error: 'Share link not found' }, 404);
+  }
+  if (isExpired(link.expires_at)) {
+    return json(request, env, { error: 'Share link has expired' }, 410);
+  }
+
+  const body = await readJsonBody<{
+    type?: string;
+    email?: string;
+    ip?: string;
+    userAgent?: string;
+    viewId?: string;
+    completionPct?: number;
+    sectionIndex?: number;
+    dwellMs?: number;
+    eventType?: string;
+  }>(request);
+
+  if (!body.type) {
+    return json(request, env, { error: 'type is required' }, 400);
+  }
+
+  if (body.type === 'view_start') {
+    const viewerInput = body.email || `${body.ip || 'unknown'}:${body.userAgent || 'unknown'}`;
+    const viewerHash = await hashViewer(viewerInput);
+    const viewId = `sv_${crypto.randomUUID().slice(0, 12)}`;
+    const now = new Date().toISOString();
+
+    // Detect forwarding: check if there's an existing view and whether this is a different viewer within 5 minutes
+    const firstView = await env.DB.prepare(
+      'SELECT viewer_hash, started_at FROM share_views WHERE share_id = ? ORDER BY started_at ASC LIMIT 1'
+    )
+      .bind(link.id)
+      .first<{ viewer_hash: string; started_at: string }>();
+
+    let isForwarded = 0;
+    if (firstView) {
+      const timeSince = new Date(now).getTime() - new Date(firstView.started_at).getTime();
+      if (detectForwarded(viewerHash, firstView.viewer_hash, timeSince)) {
+        isForwarded = 1;
+      }
+    }
+
+    await env.DB.prepare(
+      `INSERT INTO share_views (id, share_id, viewer_hash, viewer_email, started_at, is_forwarded)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+      .bind(viewId, link.id, viewerHash, body.email || null, now, isForwarded)
+      .run();
+
+    return json(request, env, { viewId, isForwarded: isForwarded === 1 }, 201);
+  }
+
+  if (body.type === 'view_complete') {
+    if (!body.viewId) {
+      return json(request, env, { error: 'viewId is required for view_complete' }, 400);
+    }
+    const now = new Date().toISOString();
+    const pct = typeof body.completionPct === 'number' ? Math.min(100, Math.max(0, body.completionPct)) : 100;
+
+    await env.DB.prepare(
+      'UPDATE share_views SET completed_at = ?, completion_pct = ? WHERE id = ? AND share_id = ?'
+    )
+      .bind(now, pct, body.viewId, link.id)
+      .run();
+
+    return json(request, env, { ok: true });
+  }
+
+  if (body.type === 'section_event') {
+    if (!body.viewId || body.sectionIndex == null || body.dwellMs == null) {
+      return json(request, env, { error: 'viewId, sectionIndex, and dwellMs are required for section_event' }, 400);
+    }
+    const eventId = `se_${crypto.randomUUID().slice(0, 12)}`;
+    const eventType = body.eventType || 'dwell';
+
+    await env.DB.prepare(
+      `INSERT INTO share_section_events (id, view_id, section_index, dwell_ms, event_type)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+      .bind(eventId, body.viewId, body.sectionIndex, body.dwellMs, eventType)
+      .run();
+
+    return json(request, env, { eventId }, 201);
+  }
+
+  return json(request, env, { error: `Unknown event type: ${body.type}` }, 400);
 }
 
 function withCors(request: Request, env: Env, response: Response): Response {
