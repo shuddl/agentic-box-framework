@@ -66,6 +66,11 @@ export default {
         return handleStripeWebhook(request, env);
       }
 
+      // Share link events — must be before auth (anonymous viewers post events via share token)
+      if (path.match(/^\/api\/share-links\/[\w]+\/events$/) && request.method === 'POST') {
+        return handleShareLinkEvents(request, path.split('/')[3], env);
+      }
+
       try {
         const auth = await requireAuth(request, env, path);
         if (!auth.ok) {
@@ -295,11 +300,8 @@ export default {
       if (path === '/api/share-links' && request.method === 'POST') {
         return handleCreateShareLink(request, env, requestContext);
       }
-      if (path.match(/^\/api\/share-links\/[a-f0-9]+\/analytics$/) && request.method === 'GET') {
+      if (path.match(/^\/api\/share-links\/[\w]+\/analytics$/) && request.method === 'GET') {
         return handleShareLinkAnalytics(request, path.split('/')[3], env, requestContext);
-      }
-      if (path.match(/^\/api\/share-links\/[a-f0-9]+\/events$/) && request.method === 'POST') {
-        return handleShareLinkEvents(request, path.split('/')[3], env);
       }
 
       const stage2Response = await handleStage2Route(request, env, requestContext);
@@ -3714,7 +3716,7 @@ async function handleShareLinkAnalytics(
   }
 
   const views = await env.DB.prepare(
-    'SELECT * FROM share_views WHERE share_id = ? ORDER BY started_at DESC'
+    'SELECT * FROM share_views WHERE share_id = ? ORDER BY started_at DESC LIMIT 100'
   )
     .bind(link.id)
     .all();
@@ -3742,12 +3744,18 @@ async function handleShareLinkAnalytics(
     .all();
   const sectionRows = sectionEvents.results || [];
 
-  const sectionDwell: Record<number, number> = {};
+  const dwellBySection: Record<number, number[]> = {};
   for (const row of sectionRows) {
     const r = row as Record<string, unknown>;
     const idx = r.section_index as number;
-    sectionDwell[idx] = (sectionDwell[idx] || 0) + (r.dwell_ms as number);
+    if (!dwellBySection[idx]) dwellBySection[idx] = [];
+    dwellBySection[idx].push(r.dwell_ms as number);
   }
+  const sectionDwell = Object.entries(dwellBySection).map(([idx, times]) => ({
+    sectionIndex: Number(idx),
+    avgDwellMs: Math.round(times.reduce((a, b) => a + b, 0) / times.length),
+    viewCount: times.length,
+  })).sort((a, b) => a.sectionIndex - b.sectionIndex);
 
   return json(request, env, {
     token,
