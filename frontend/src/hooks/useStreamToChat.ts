@@ -350,6 +350,32 @@ export function useStreamToChat(projectId: string | null) {
           timestamp: new Date().toISOString(),
         });
       },
+
+      onInvestorReportCard: (data) => {
+        const slideLines = data.slideRatings.map(
+          (r: { slide: string; credibility: number; issue: string; recommendation: string }) =>
+            `| ${r.slide} | ${r.credibility}/100 | ${r.issue} | ${r.recommendation} |`
+        );
+        const table = slideLines.length > 0
+          ? `| Slide | Credibility | Issue | Recommendation |\n|---|---|---|---|\n${slideLines.join('\n')}`
+          : '_No slide ratings available._';
+
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: [
+            `**Investor Cognitive Attack Report**`,
+            ``,
+            `**Overall Credibility:** ${data.overallCredibility}/100`,
+            `**Dominant Objection:** ${data.dominantObjection}`,
+            `**Raise Success Probability:** ${data.raiseSuccessProbability}% \u2192 ${data.postRewriteProbability}% (after rewrites)`,
+            ``,
+            table,
+          ].join('\n'),
+          timestamp: new Date().toISOString(),
+        });
+      },
     });
 
     return () => {

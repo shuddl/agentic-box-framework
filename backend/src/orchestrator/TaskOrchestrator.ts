@@ -359,6 +359,29 @@ export class TaskOrchestrator extends DurableObject {
   private readonly estimatedCentsPerToken = 0.0008;
   private static readonly MAX_BUILD_RETRIES = 2;
 
+  private static readonly INVESTOR_PROFILES: Record<string, {
+    label: string; priorBeliefs: string; riskBias: string; dominantFears: string[];
+  }> = {
+    seed: {
+      label: 'Seed investor (YC-style)',
+      priorBeliefs: 'Teams matter more than traction at this stage. Story and vision are signals.',
+      riskBias: 'Accepts high execution risk. Fears founder mismatch and market size issues.',
+      dominantFears: ['founder-market fit', 'market too small', 'feature not product'],
+    },
+    series_a: {
+      label: 'Series A institutional investor',
+      priorBeliefs: 'Need to see repeatable growth engine. CAC/LTV must be visible.',
+      riskBias: 'Low tolerance for execution risk. Fears premature scaling.',
+      dominantFears: ['unit economics unclear', 'GTM not proven', 'churn not measured'],
+    },
+    strategic: {
+      label: 'Corporate strategic investor',
+      priorBeliefs: 'Need to see integration path and strategic fit. Financial upside secondary.',
+      riskBias: 'Fears integration complexity and IP overlap.',
+      dominantFears: ['integration cost', 'IP conflict', 'channel conflict with existing products'],
+    },
+  };
+
   constructor(ctx: DurableObjectState, env: AppEnv) {
     super(ctx, env);
     this.appEnv = env;
@@ -632,6 +655,19 @@ export class TaskOrchestrator extends DurableObject {
             fixStrategy: diagnosis.fixStrategy,
           });
         }
+      }
+
+      // Run investor cognitive attack simulation for pitch decks post-build
+      if (this.state?.intakeState?.classification?.buildType === 'pitch_deck') {
+        const answerMap = Object.fromEntries(
+          (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
+        );
+        const investorType = answerMap.investor_type ?? 'seed';
+        const reportCard = await this.runCognitiveAttackSimulation(
+          JSON.stringify(this.state.intakeState.canonicalPrd ?? {}),
+          investorType, answerMap
+        );
+        this.broadcast('investor_report_card', reportCard);
       }
 
       this.state.status = 'completed';
@@ -1630,6 +1666,89 @@ If no conflicts, return {"conflicts": [], "coherenceScore": 95, "overallAssessme
     } catch (err) {
       // On parse failure or API error, return safe defaults so intake flow continues
       return { conflicts: [], coherenceScore: 80, overallAssessment: 'Unable to assess narrative coherence.' };
+    }
+  }
+
+  private async runCognitiveAttackSimulation(
+    deckContent: string,
+    investorType: string,
+    answerMap: Record<string, string>
+  ): Promise<{
+    slideRatings: Array<{ slide: string; credibility: number; issue: string; recommendation: string }>;
+    dominantObjection: string;
+    overallCredibility: number;
+    raiseSuccessProbability: number;
+    postRewriteProbability: number;
+  }> {
+    const profile = TaskOrchestrator.INVESTOR_PROFILES[investorType]
+      ?? TaskOrchestrator.INVESTOR_PROFILES.seed;
+
+    const COGNITIVE_ATTACK_PROMPT = `You are a ruthless ${profile.label} evaluating a pitch deck. Your job is to stress-test every claim for credibility.
+
+YOUR PRIOR BELIEFS: ${profile.priorBeliefs}
+YOUR RISK BIAS: ${profile.riskBias}
+YOUR DOMINANT FEARS: ${profile.dominantFears.join(', ')}
+
+DECK CONTENT:
+${deckContent}
+
+FOUNDER CONTEXT:
+${Object.entries(answerMap)
+  .filter(([k]) => k !== 'design_philosophy' && k !== 'investor_type')
+  .map(([k, v]) => `${k.toUpperCase()}: ${v}`)
+  .join('\n')}
+
+For each slide in the deck, rate its credibility from 0-100 from this investor's perspective. Identify the single weakest claim or logical gap and provide a specific rewrite recommendation.
+
+Then provide:
+- The single dominant objection this investor would raise in the partner meeting
+- An overall credibility score (0-100)
+- Probability this deck leads to a successful raise (0-100)
+- Estimated probability after applying your recommended rewrites (0-100)
+
+Respond with JSON only:
+{
+  "slideRatings": [
+    {
+      "slide": "Slide name",
+      "credibility": 0-100,
+      "issue": "The specific weakness",
+      "recommendation": "Specific rewrite suggestion"
+    }
+  ],
+  "dominantObjection": "The #1 thing killing this deal",
+  "overallCredibility": 0-100,
+  "raiseSuccessProbability": 0-100,
+  "postRewriteProbability": 0-100
+}`;
+
+    try {
+      const data = await this.callAnthropic({
+        model: 'claude-sonnet-4-20250514',
+        max_tokens: 4096,
+        messages: [{ role: 'user', content: COGNITIVE_ATTACK_PROMPT }],
+      });
+
+      const text = this.extractText(data);
+      const cleaned = text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
+      const parsed = JSON.parse(cleaned);
+
+      return {
+        slideRatings: Array.isArray(parsed.slideRatings) ? parsed.slideRatings : [],
+        dominantObjection: typeof parsed.dominantObjection === 'string' ? parsed.dominantObjection : 'Unable to determine.',
+        overallCredibility: typeof parsed.overallCredibility === 'number' ? parsed.overallCredibility : 50,
+        raiseSuccessProbability: typeof parsed.raiseSuccessProbability === 'number' ? parsed.raiseSuccessProbability : 30,
+        postRewriteProbability: typeof parsed.postRewriteProbability === 'number' ? parsed.postRewriteProbability : 45,
+      };
+    } catch (err) {
+      // On failure, return safe defaults so the build flow completes
+      return {
+        slideRatings: [],
+        dominantObjection: 'Unable to run cognitive attack simulation.',
+        overallCredibility: 50,
+        raiseSuccessProbability: 30,
+        postRewriteProbability: 45,
+      };
     }
   }
 

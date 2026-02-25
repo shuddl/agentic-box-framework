@@ -1035,6 +1035,13 @@ interface StreamHandlers {
     conflicts: Array<{ slides: string[]; issue: string; resolution: string }>;
     coherenceScore: number;
   }) => void;
+  onInvestorReportCard?: (data: {
+    slideRatings: Array<{ slide: string; credibility: number; issue: string; recommendation: string }>;
+    dominantObjection: string;
+    overallCredibility: number;
+    raiseSuccessProbability: number;
+    postRewriteProbability: number;
+  }) => void;
 }
 
 export function streamGoal(goalId: string, handlers: StreamHandlers): () => void {
@@ -1267,6 +1274,14 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     eventSource.addEventListener('narrative_conflicts', (e) => {
       const data = parseEventData(e.data, { conflicts: [], coherenceScore: 0 });
       if (remember('narrative_conflicts', data)) handlers.onNarrativeConflicts?.(data);
+    });
+
+    eventSource.addEventListener('investor_report_card', (e) => {
+      const data = parseEventData(e.data, {
+        slideRatings: [], dominantObjection: '', overallCredibility: 0,
+        raiseSuccessProbability: 0, postRewriteProbability: 0,
+      });
+      if (remember('investor_report_card', data)) handlers.onInvestorReportCard?.(data);
     });
 
     eventSource.addEventListener('complete', (e) => {
