@@ -3780,6 +3780,27 @@ RULES:
           )
           .run();
 
+        // Persist pitch deck spec to D1 for versioning and export
+        if (this.state?.intakeState?.classification?.buildType === 'pitch_deck') {
+          const deckAnswerMap = Object.fromEntries(
+            (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
+          );
+          const deckId = crypto.randomUUID();
+          await this.appEnv.DB.prepare(
+            `INSERT INTO pitch_decks (id, task_id, version, investor_variant, deck_spec_json, brand_kit_json, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          ).bind(
+            deckId,
+            this.state!.taskId,
+            1,
+            deckAnswerMap.investor_type ?? 'seed',
+            JSON.stringify(contentsManifest),
+            JSON.stringify(null),
+            now,
+            now
+          ).run();
+        }
+
         this.broadcast('preview', { previewId, previewUrl, status: 'live', files: fileManifest.map((f) => f.path) });
         this.broadcast('demo_stage_ready', {
           stage: 'deliver_preview',
