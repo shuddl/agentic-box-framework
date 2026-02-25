@@ -1100,6 +1100,10 @@ interface StreamHandlers {
     avgTimeSeconds: number;
     dropOffSlide?: number;
   }) => void;
+  onPrdOutlineReady?: (data: { sections: string[] }) => void;
+  onPrdDraftReady?: (data: { prdMarkdown: string }) => void;
+  onScopeRisksReady?: (data: { risks: Array<{ id: string; description: string; severity: string }>; scopeWarnings: string[] }) => void;
+  onPricingReady?: (data: { estimatedCostCents: number }) => void;
 }
 
 export function streamGoal(goalId: string, handlers: StreamHandlers): () => void {
@@ -1382,6 +1386,26 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     eventSource.addEventListener('share_telemetry_update', (e) => {
       const data = parseEventData(e.data, { shareId: '', views: 0, avgTimeSeconds: 0 });
       handlers.onShareTelemetryUpdate?.(data);
+    });
+
+    eventSource.addEventListener('prd_outline_ready', (e) => {
+      const data = parseEventData(e.data, { sections: [] });
+      if (remember('prd_outline_ready', data)) handlers.onPrdOutlineReady?.(data);
+    });
+
+    eventSource.addEventListener('prd_draft_ready', (e) => {
+      const data = parseEventData(e.data, { prdMarkdown: '' });
+      if (remember('prd_draft_ready', data)) handlers.onPrdDraftReady?.(data);
+    });
+
+    eventSource.addEventListener('scope_risks_ready', (e) => {
+      const data = parseEventData(e.data, { risks: [], scopeWarnings: [] });
+      if (remember('scope_risks_ready', data)) handlers.onScopeRisksReady?.(data);
+    });
+
+    eventSource.addEventListener('pricing_ready', (e) => {
+      const data = parseEventData(e.data, { estimatedCostCents: 0 });
+      if (remember('pricing_ready', data)) handlers.onPricingReady?.(data);
     });
 
     eventSource.addEventListener('complete', (e) => {

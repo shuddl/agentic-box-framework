@@ -440,6 +440,52 @@ export function useStreamToChat(projectId: string | null) {
           timestamp: new Date().toISOString(),
         });
       },
+
+      onPrdOutlineReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'progress',
+          content: `PRD outline: ${data.sections.length} sections`,
+          steps: data.sections.map((s, i) => ({
+            id: `section_${i}`,
+            description: s,
+            status: 'pending' as const,
+          })),
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onPrdDraftReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'version',
+          content: 'PRD draft complete',
+          versionLabel: 'PRD v1',
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onScopeRisksReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: `Scope analysis: ${data.risks.length} risks identified, ${data.scopeWarnings.length} warnings`,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onPricingReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: `Estimated build cost: $${(data.estimatedCostCents / 100).toFixed(2)}`,
+          timestamp: new Date().toISOString(),
+        });
+      },
     });
 
     return () => {
