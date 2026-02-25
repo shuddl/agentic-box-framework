@@ -1031,6 +1031,10 @@ interface StreamHandlers {
   }) => void;
   onThemeSelected?: (data: { philosophy: string }) => void;
   onPdfReady?: (data: { downloadUrl: string }) => void;
+  onNarrativeConflicts?: (data: {
+    conflicts: Array<{ slides: string[]; issue: string; resolution: string }>;
+    coherenceScore: number;
+  }) => void;
 }
 
 export function streamGoal(goalId: string, handlers: StreamHandlers): () => void {
@@ -1258,6 +1262,11 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     eventSource.addEventListener('pdf_ready', (e) => {
       const data = parseEventData(e.data, { downloadUrl: '' });
       if (remember('pdf_ready', data)) handlers.onPdfReady?.(data);
+    });
+
+    eventSource.addEventListener('narrative_conflicts', (e) => {
+      const data = parseEventData(e.data, { conflicts: [], coherenceScore: 0 });
+      if (remember('narrative_conflicts', data)) handlers.onNarrativeConflicts?.(data);
     });
 
     eventSource.addEventListener('complete', (e) => {

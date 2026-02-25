@@ -1576,6 +1576,63 @@ RULES:
     };
   }
 
+  private async validateNarrativeCoherence(answers: IntakeAnswer[]): Promise<{
+    conflicts: Array<{ slides: string[]; issue: string; resolution: string }>;
+    coherenceScore: number;
+    overallAssessment: string;
+  }> {
+    const answerMap = Object.fromEntries(
+      answers.map((a) => [a.questionId, a.freeformNote || a.selectedOption])
+    );
+
+    const COHERENCE_PROMPT = `You are a pitch deck narrative analyst. Given a founder's pitch deck content, identify logical contradictions between slides that would undermine investor confidence.
+
+FOUNDER ANSWERS:
+${Object.entries(answerMap)
+  .filter(([k]) => k !== 'design_philosophy' && k !== 'investor_type')
+  .map(([k, v]) => `${k.toUpperCase()}: ${v}`)
+  .join('\n')}
+
+Identify any logical conflicts — e.g., claiming huge TAM but niche GTM; claiming network effects moat but no user base; claiming enterprise B2B but consumer pricing.
+
+Respond with JSON only:
+{
+  "conflicts": [
+    {
+      "slides": ["Slide A", "Slide B"],
+      "issue": "description of the contradiction",
+      "resolution": "specific rewrite recommendation"
+    }
+  ],
+  "coherenceScore": 0-100,
+  "overallAssessment": "one sentence"
+}
+
+If no conflicts, return {"conflicts": [], "coherenceScore": 95, "overallAssessment": "Strong narrative coherence."}`;
+
+    try {
+      const data = await this.callAnthropic({
+        model: 'claude-haiku-4-5-20251001',
+        max_tokens: 2048,
+        messages: [{ role: 'user', content: COHERENCE_PROMPT }],
+      });
+
+      const text = this.extractText(data);
+      // Strip markdown code fences if present
+      const cleaned = text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
+      const parsed = JSON.parse(cleaned);
+
+      return {
+        conflicts: Array.isArray(parsed.conflicts) ? parsed.conflicts : [],
+        coherenceScore: typeof parsed.coherenceScore === 'number' ? parsed.coherenceScore : 80,
+        overallAssessment: parsed.overallAssessment || 'Assessment unavailable.',
+      };
+    } catch (err) {
+      // On parse failure or API error, return safe defaults so intake flow continues
+      return { conflicts: [], coherenceScore: 80, overallAssessment: 'Unable to assess narrative coherence.' };
+    }
+  }
+
   private async generatePitchDeckPrd(
     classification: Classification,
     answers: IntakeAnswer[]
@@ -1881,6 +1938,17 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       round++;
       const hasPhilosophy = intake.answers.some((a) => a.questionId === 'design_philosophy');
       if (hasPhilosophy && intake.answers.length >= 2) break;
+    }
+
+    // Narrative coherence check for pitch decks before PRD generation
+    if (isPitchDeck && intake.answers.length >= 5) {
+      const coherence = await this.validateNarrativeCoherence(intake.answers);
+      if (coherence.conflicts.length > 0) {
+        this.broadcast('narrative_conflicts', {
+          conflicts: coherence.conflicts,
+          coherenceScore: coherence.coherenceScore,
+        });
+      }
     }
 
     // Generate + confirm PRD

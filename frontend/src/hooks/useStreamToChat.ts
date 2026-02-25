@@ -340,6 +340,16 @@ export function useStreamToChat(projectId: string | null) {
           timestamp: new Date().toISOString(),
         });
       },
+
+      onNarrativeConflicts: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: `Narrative consistency check: ${data.coherenceScore}/100\n\n${data.conflicts.map((c: { slides: string[]; issue: string; resolution: string }) => `**${c.slides.join(' \u2194 ')}**: ${c.issue}\n\u2192 ${c.resolution}`).join('\n\n')}`,
+          timestamp: new Date().toISOString(),
+        });
+      },
     });
 
     return () => {
