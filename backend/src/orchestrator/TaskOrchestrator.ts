@@ -5,6 +5,8 @@ import { createStripeService } from '../stripe';
 import { buildOutlinePrompt, parseOutlineResponse } from '../pitch-deck/outline-agent';
 import { buildResearchPrompt, parseResearchResponse } from '../pitch-deck/research-agent';
 import type { DeckResearch } from '../pitch-deck/types';
+import { PRD_OUTLINE_PROMPT, PRD_DRAFT_PROMPT, COMPETITIVE_ANALYSIS_PROMPT, getPrdIntakeQuestions } from '../prd-studio/orchestrator';
+import { checkAmbiguityScore } from '../prd-studio/evaluators';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -133,7 +135,7 @@ interface Classification {
   estimatedTokens: number;
   priceCents: number;
   suggestedPhilosophy: DesignPhilosophy;
-  buildType?: 'general' | 'pitch_deck';
+  buildType?: 'general' | 'pitch_deck' | 'prd_studio';
 }
 
 interface CriterionResult {
@@ -1378,7 +1380,7 @@ PHILOSOPHY SELECTION:
         (raw.suggestedPhilosophy as DesignPhilosophy) ||
         PHILOSOPHY_AUTO_SELECT[raw.appType as string] ||
         'void_glass',
-      buildType: (raw.buildType as 'general' | 'pitch_deck') || 'general',
+      buildType: (raw.buildType as 'general' | 'pitch_deck' | 'prd_studio') || 'general',
     };
 
     // Pitch deck detection override — keyword signals in the instruction
@@ -1392,6 +1394,13 @@ PHILOSOPHY SELECTION:
     if (isPitchDeck) {
       parsed.buildType = 'pitch_deck';
       parsed.ambiguityScore = Math.min(parsed.ambiguityScore, 2);
+    }
+
+    // PRD Studio detection override — keyword signals in the instruction
+    const PRD_SIGNALS = ['prd', 'product requirements', 'spec', 'specification', 'requirements document', 'product spec'];
+    const isPrd = PRD_SIGNALS.some(s => instructionLower.includes(s));
+    if (isPrd && !isPitchDeck) {
+      parsed.buildType = 'prd_studio';
     }
 
     return parsed;
@@ -2164,9 +2173,10 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
     await this.persist();
 
     const isPitchDeck = classification.buildType === 'pitch_deck';
+    const isPrdStudio = classification.buildType === 'prd_studio';
 
-    // Smart shortcut for unambiguous requests (skip for pitch decks — always need narrative arc questions)
-    if (!isPitchDeck && classification.ambiguityScore <= 2 && classification.missingRequirements.length === 0) {
+    // Smart shortcut for unambiguous requests (skip for pitch decks and PRD studio — always need intake questions)
+    if (!isPitchDeck && !isPrdStudio && classification.ambiguityScore <= 2 && classification.missingRequirements.length === 0) {
       const prd = await this.generateCanonicalPrd(classification, []);
       intake.canonicalPrd = prd;
       await this.persist();
@@ -2179,6 +2189,12 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       });
 
       await this.waitForIntakeAction(['approve', 'revise']);
+      return;
+    }
+
+    // PRD Studio flow — intake questions, outline, competitive analysis, draft, evaluators, persist
+    if (isPrdStudio) {
+      await this.runPrdStudioIntake(intake);
       return;
     }
 
@@ -2257,6 +2273,186 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       await this.waitForIntakeAction(['approve', 'revise']);
       if (intake.prdApproved) prdConfirmed = true;
     }
+  }
+
+  // ─── PRD STUDIO INTAKE ─────────────────────────────────────────────────────
+
+  private async runPrdStudioIntake(intake: IntakeState): Promise<void> {
+    if (!this.state) return;
+
+    // Phase 1: Gather PRD intake answers
+    let round = 1;
+    const maxRounds = 2;
+
+    while (round <= maxRounds) {
+      const answeredIds = intake.answers.map(a => a.questionId);
+      const rawQuestions = getPrdIntakeQuestions(answeredIds);
+      if (rawQuestions.length === 0) break;
+
+      // Map to IntakeQuestion shape expected by the broadcast protocol
+      const questions: IntakeQuestion[] = rawQuestions.map(q => ({
+        id: q.id,
+        resolves: q.id,
+        question: q.question,
+        type: q.type,
+        required: q.required,
+        options: ('options' in q && Array.isArray(q.options))
+          ? q.options as IntakeOption[]
+          : [],
+      }));
+
+      this.broadcast('intake_question', {
+        round,
+        totalRounds: maxRounds,
+        questions,
+        progress: round === 1
+          ? 'Let me gather the details I need to write a thorough PRD.'
+          : 'A few more details:',
+      });
+
+      await this.waitForIntakeAction(['answers']);
+      round++;
+
+      // Break early if all required questions answered
+      const answered = new Set(intake.answers.map(a => a.questionId));
+      const requiredIds = ['product_desc', 'target_users', 'problem', 'tech_stack'];
+      if (requiredIds.every(id => answered.has(id))) break;
+    }
+
+    const answerMap = Object.fromEntries(
+      intake.answers.map(a => [a.questionId, a.freeformNote || a.selectedOption])
+    );
+
+    // Phase 2: Generate PRD outline
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Generating PRD outline...',
+      stepNumber: 1,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const outlineResponse = await this.claude(
+      PRD_OUTLINE_PROMPT(
+        answerMap.product_desc || this.state.instruction,
+        answerMap.target_users || '',
+        answerMap.problem || '',
+        answerMap.constraints || ''
+      ),
+      2000
+    );
+    const outline = this.parseJsonObject(outlineResponse.text, 'PRD outline') as Record<string, unknown>;
+    this.broadcast('prd_outline_ready', { outline });
+
+    // Phase 3: Competitive analysis (in parallel with draft if possible)
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Running competitive analysis...',
+      stepNumber: 2,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const competitiveResponse = await this.claude(
+      COMPETITIVE_ANALYSIS_PROMPT(
+        answerMap.product_desc || this.state.instruction,
+        answerMap.target_users || ''
+      ),
+      3000
+    );
+    const competitive = this.parseJsonObject(competitiveResponse.text, 'competitive analysis') as Record<string, unknown>;
+    this.broadcast('prd_competitive_ready', { competitive });
+
+    // Phase 4: Generate full PRD draft
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Writing full PRD...',
+      stepNumber: 3,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const draftResponse = await this.claude(
+      PRD_DRAFT_PROMPT(JSON.stringify(outline), answerMap),
+      8000
+    );
+    const prdMarkdown = draftResponse.text;
+
+    // Phase 5: Run evaluators
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Running quality evaluators...',
+      stepNumber: 4,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const ambiguityResult = checkAmbiguityScore(prdMarkdown);
+    const evaluatorScores = [ambiguityResult];
+    this.broadcast('prd_evaluators_complete', { evaluators: evaluatorScores });
+
+    // Phase 6: Persist to D1 + upload to R2
+    const prdId = `prd_${crypto.randomUUID().slice(0, 12)}`;
+    const now = new Date().toISOString();
+
+    await this.appEnv.DB.prepare(
+      `INSERT INTO prd_documents (id, task_id, version, content_markdown, sections_json, evaluator_scores_json, competitive_analysis_json, cost_estimate_json, created_at, updated_at)
+       VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        prdId,
+        this.state.taskId,
+        prdMarkdown,
+        JSON.stringify(outline),
+        JSON.stringify(evaluatorScores),
+        JSON.stringify(competitive),
+        null,
+        now,
+        now
+      )
+      .run();
+
+    // Upload PRD markdown to R2
+    const r2Key = `workspaces/${this.state.userId}/${this.state.taskId}/prd.md`;
+    await this.appEnv.WORKSPACES.put(r2Key, prdMarkdown, {
+      httpMetadata: { contentType: 'text/markdown' },
+    });
+
+    // Build a minimal CanonicalPrd to satisfy the intake flow
+    const minimalPrd: CanonicalPrd = {
+      version: '1.0',
+      productName: answerMap.product_desc?.slice(0, 80) || 'PRD Document',
+      oneLiner: answerMap.problem?.slice(0, 120) || '',
+      pages: [],
+      designPhilosophy: 'editorial_precision',
+      designTokens: {},
+      fontImports: '',
+      hasDataLayer: false,
+      hasAuth: false,
+      phaseGates: [],
+      estimatedTokens: draftResponse.raw.usage?.output_tokens || 4000,
+      priceCents: 0,
+      outOfScope: [],
+      successDefinition: '',
+    };
+
+    intake.canonicalPrd = minimalPrd;
+    intake.prdApproved = true;
+    intake.status = 'confirmed';
+    await this.persist();
+
+    this.broadcast('prd_studio_complete', {
+      prdId,
+      prdMarkdown,
+      outline,
+      competitive,
+      evaluators: evaluatorScores,
+      r2Key,
+    });
   }
 
   private async handleIntake(body: Record<string, unknown>): Promise<Response> {
