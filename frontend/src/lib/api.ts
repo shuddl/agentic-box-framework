@@ -1441,5 +1441,40 @@ export function toStage2ErrorPayload(error: unknown): Stage2ErrorPayload | null 
   };
 }
 
+export async function createShareLink(
+  taskId: string,
+  module: string,
+  options: {
+    deliverableId?: string;
+    requireEmail?: boolean;
+    verifyEmail?: boolean;
+    watermark?: boolean;
+    downloadable?: boolean;
+    expiresAt?: string;
+  }
+) {
+  return request<{ id: string; token: string; shareUrl: string }>(
+    '/api/share-links',
+    {
+      method: 'POST',
+      body: JSON.stringify({ taskId, module, ...options }),
+    }
+  );
+}
+
+export async function getShareAnalytics(token: string) {
+  return request<{
+    totalViews: number;
+    uniqueViewers: number;
+    avgCompletion: number;
+    forwardedCount: number;
+    sectionDwell: Array<{
+      sectionIndex: number;
+      avgDwellMs: number;
+      viewCount: number;
+    }>;
+  }>(`/api/share-links/${encodeURIComponent(token)}/analytics`);
+}
+
 export { API_BASE };
 export { USER_ID };
