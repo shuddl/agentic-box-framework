@@ -360,6 +360,11 @@ export default {
       );
     }
   },
+
+  async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+    const { default: healthCheck } = await import('./health-check-worker');
+    return healthCheck.scheduled(event, env as any, ctx);
+  },
 };
 
 async function handleCreateTask(

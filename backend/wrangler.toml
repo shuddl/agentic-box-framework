@@ -23,6 +23,9 @@ class_name = "TaskOrchestrator"
 tag = "v1"
 new_classes = ["TaskOrchestrator"]
 
+[triggers]
+crons = ["*/5 * * * *"]
+
 [vars]
 ENVIRONMENT = "production"
 ALLOWED_ORIGINS = "https://agentbox-app.pages.dev,https://agentbox.prettygood.work,https://box.j--a.net"
