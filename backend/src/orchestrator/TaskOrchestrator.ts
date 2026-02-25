@@ -2,6 +2,9 @@ import { DurableObject } from 'cloudflare:workers';
 import type { AppEnv, GoalType } from '../env';
 import { parseAllowedOrigins, resolveAllowedOrigin } from '../env';
 import { createStripeService } from '../stripe';
+import { buildOutlinePrompt, parseOutlineResponse } from '../pitch-deck/outline-agent';
+import { buildResearchPrompt, parseResearchResponse } from '../pitch-deck/research-agent';
+import type { DeckResearch } from '../pitch-deck/types';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -3680,9 +3683,30 @@ SIGNATURE EFFECTS: ${PHILOSOPHY_INSTRUCTIONS[philosophy] || ''}
           const answerMap = Object.fromEntries(
             (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
           );
+          const investorType = answerMap.investor_type ?? 'seed';
+
+          // Step 1: Generate outline via Outline Agent
+          const outlinePrompt = buildOutlinePrompt(answerMap, investorType);
+          const outlineResp = await this.claude(outlinePrompt, 2000);
+          const outline = parseOutlineResponse(outlineResp.text);
+          this.broadcast('deck_outline_ready', { outline: outline.slides });
+
+          // Step 2: Research each slide (parallel, batch of 3) via Research Agent
+          const researchResults: DeckResearch[] = [];
+          for (let i = 0; i < outline.slides.length; i += 3) {
+            const batch = outline.slides.slice(i, i + 3);
+            const results = await Promise.all(batch.map(async (s, j) => {
+              const prompt = buildResearchPrompt(s.slideType, s.objective, []);
+              const resp = await this.claude(prompt, 1000);
+              return parseResearchResponse(resp.text, i + j);
+            }));
+            researchResults.push(...results);
+          }
+          this.broadcast('deck_research_ready', { research: researchResults });
+
           frontendPrompt = this.buildPitchDeckSystemPrompt(
             this.state.intakeState.canonicalPrd as CanonicalPrd & { variants?: PitchDeckVariant[] },
-            answerMap.investor_type ?? 'seed'
+            investorType
           );
         } else {
           frontendPrompt = `You are building a complete web application. Generate multiple files.
