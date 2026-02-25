@@ -34,3 +34,6 @@ frontend/playwright-report/
 # IDE
 .vscode/
 .idea/
+
+# Worktrees
+.worktrees/
