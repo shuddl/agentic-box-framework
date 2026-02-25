@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "jose": "^6.1.0",
+    "pptxgenjs": "^4.0.1",
     "stripe": "^17.7.0"
   },
   "devDependencies": {

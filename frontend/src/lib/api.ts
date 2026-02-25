@@ -1059,6 +1059,57 @@ interface StreamHandlers {
     raiseSuccessProbability: number;
     postRewriteProbability: number;
   }) => void;
+  onDeckOutlineReady?: (data: {
+    outline: Array<{ slideType: string; objective: string }>;
+  }) => void;
+  onDeckResearchReady?: (data: {
+    research: Array<{ slideIndex: number; citations: Array<{ claim: string; source: string; url: string }> }>;
+  }) => void;
+  onDeckSlideDraft?: (data: {
+    slide: {
+      index: number;
+      slideType: string;
+      headline: string;
+      bullets: string[];
+      visualSlot: string;
+      speakerNotes: string;
+      citations: Array<{ claim: string; source: string; url: string }>;
+      lintStatus: 'pass' | 'warn' | 'needs_work';
+      lintIssues: string[];
+    };
+    slideIndex: number;
+  }) => void;
+  onDeckDesignLint?: (data: {
+    warnings: string[];
+    fixesApplied: string[];
+    requiresInput: boolean;
+  }) => void;
+  onExportProgress?: (data: {
+    exportId: string;
+    format: string;
+    percent: number;
+    warnings?: string[];
+  }) => void;
+  onSharePublished?: (data: {
+    shareUrl: string;
+    expiresAt?: string;
+  }) => void;
+  onShareTelemetryUpdate?: (data: {
+    shareId: string;
+    views: number;
+    avgTimeSeconds: number;
+    dropOffSlide?: number;
+  }) => void;
+  onPrdOutlineReady?: (data: { sections: string[] }) => void;
+  onPrdDraftReady?: (data: { prdMarkdown: string }) => void;
+  onScopeRisksReady?: (data: { risks: Array<{ id: string; description: string; severity: string }>; scopeWarnings: string[] }) => void;
+  onPricingReady?: (data: { estimatedCostCents: number }) => void;
+  onFunnelDiagnosisReady?: (data: { funnelStages: Array<{ stage: string; value: string; dropOffPct: number }>; biggestDropOff: string; diagnosis: string }) => void;
+  onExperimentPlanReady?: (data: { experiments: Array<{ title: string; hypothesis: string; primaryMetric: string; targetValue: string; baselineValue: string; impact: number; confidence: number; ease: number; iceScore: number; status: string }> }) => void;
+  onInstrumentationTasksReady?: (data: { tasks: Array<{ id: string; description: string; priority: string }> }) => void;
+  onRunbookReady?: (data: { runbookUrl: string; sections: string[] }) => void;
+  onDeployPlanReady?: (data: { checklist: Array<{ phase: string; description: string; command?: string; verifyCommand?: string }> }) => void;
+  onOpsChecksReady?: (data: { playbooks: Array<{ scenario: string; detect: string; diagnose: string; mitigate: string; escalate: string; postIncident: string }>; slos: Array<{ metric: string; target: number; unit: string; window: string }> }) => void;
 }
 
 export function streamGoal(goalId: string, handlers: StreamHandlers): () => void {
@@ -1301,6 +1352,98 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
       if (remember('investor_report_card', data)) handlers.onInvestorReportCard?.(data);
     });
 
+    eventSource.addEventListener('deck_outline_ready', (e) => {
+      const data = parseEventData(e.data, { outline: [] });
+      if (remember('deck_outline_ready', data)) handlers.onDeckOutlineReady?.(data);
+    });
+
+    eventSource.addEventListener('deck_research_ready', (e) => {
+      const data = parseEventData(e.data, { research: [] });
+      if (remember('deck_research_ready', data)) handlers.onDeckResearchReady?.(data);
+    });
+
+    eventSource.addEventListener('deck_slide_draft', (e) => {
+      const data = parseEventData(e.data, {
+        slide: {
+          index: 0, slideType: '', headline: '', bullets: [],
+          visualSlot: '', speakerNotes: '', citations: [],
+          lintStatus: 'pass' as const, lintIssues: [],
+        },
+        slideIndex: 0,
+      });
+      handlers.onDeckSlideDraft?.(data);
+    });
+
+    eventSource.addEventListener('deck_design_lint', (e) => {
+      const data = parseEventData(e.data, { warnings: [], fixesApplied: [], requiresInput: false });
+      if (remember('deck_design_lint', data)) handlers.onDeckDesignLint?.(data);
+    });
+
+    eventSource.addEventListener('export_progress', (e) => {
+      const data = parseEventData(e.data, { exportId: '', format: 'pdf', percent: 0 });
+      handlers.onExportProgress?.(data);
+    });
+
+    eventSource.addEventListener('share_published', (e) => {
+      const data = parseEventData(e.data, { shareUrl: '' });
+      if (remember('share_published', data)) handlers.onSharePublished?.(data);
+    });
+
+    eventSource.addEventListener('share_telemetry_update', (e) => {
+      const data = parseEventData(e.data, { shareId: '', views: 0, avgTimeSeconds: 0 });
+      handlers.onShareTelemetryUpdate?.(data);
+    });
+
+    eventSource.addEventListener('prd_outline_ready', (e) => {
+      const data = parseEventData(e.data, { sections: [] });
+      if (remember('prd_outline_ready', data)) handlers.onPrdOutlineReady?.(data);
+    });
+
+    eventSource.addEventListener('prd_draft_ready', (e) => {
+      const data = parseEventData(e.data, { prdMarkdown: '' });
+      if (remember('prd_draft_ready', data)) handlers.onPrdDraftReady?.(data);
+    });
+
+    eventSource.addEventListener('scope_risks_ready', (e) => {
+      const data = parseEventData(e.data, { risks: [], scopeWarnings: [] });
+      if (remember('scope_risks_ready', data)) handlers.onScopeRisksReady?.(data);
+    });
+
+    eventSource.addEventListener('pricing_ready', (e) => {
+      const data = parseEventData(e.data, { estimatedCostCents: 0 });
+      if (remember('pricing_ready', data)) handlers.onPricingReady?.(data);
+    });
+
+    eventSource.addEventListener('funnel_diagnosis_ready', (e) => {
+      const data = parseEventData(e.data, { funnelStages: [], biggestDropOff: '', diagnosis: '' });
+      if (remember('funnel_diagnosis_ready', data)) handlers.onFunnelDiagnosisReady?.(data);
+    });
+
+    eventSource.addEventListener('experiment_plan_ready', (e) => {
+      const data = parseEventData(e.data, { experiments: [] });
+      if (remember('experiment_plan_ready', data)) handlers.onExperimentPlanReady?.(data);
+    });
+
+    eventSource.addEventListener('instrumentation_tasks_ready', (e) => {
+      const data = parseEventData(e.data, { tasks: [] });
+      if (remember('instrumentation_tasks_ready', data)) handlers.onInstrumentationTasksReady?.(data);
+    });
+
+    eventSource.addEventListener('runbook_ready', (e) => {
+      const data = parseEventData(e.data, { runbookUrl: '', sections: [] });
+      if (remember('runbook_ready', data)) handlers.onRunbookReady?.(data);
+    });
+
+    eventSource.addEventListener('deploy_plan_ready', (e) => {
+      const data = parseEventData(e.data, { checklist: [] });
+      if (remember('deploy_plan_ready', data)) handlers.onDeployPlanReady?.(data);
+    });
+
+    eventSource.addEventListener('ops_checks_ready', (e) => {
+      const data = parseEventData(e.data, { playbooks: [], slos: [] });
+      if (remember('ops_checks_ready', data)) handlers.onOpsChecksReady?.(data);
+    });
+
     eventSource.addEventListener('complete', (e) => {
       handlers.onComplete?.(parseEventData(e.data, { status: 'completed', totalTokens: 0, duration: 0 }));
       close();
@@ -1439,6 +1582,80 @@ export function toStage2ErrorPayload(error: unknown): Stage2ErrorPayload | null 
     code: error.code as Stage2ErrorPayload['code'],
     retryable: error.status === 429 || error.status >= 500,
   };
+}
+
+export async function createShareLink(
+  taskId: string,
+  module: string,
+  options: {
+    deliverableId?: string;
+    requireEmail?: boolean;
+    verifyEmail?: boolean;
+    watermark?: boolean;
+    downloadable?: boolean;
+    expiresAt?: string;
+  }
+) {
+  return request<{ id: string; token: string; shareUrl: string }>(
+    '/api/share-links',
+    {
+      method: 'POST',
+      body: JSON.stringify({ taskId, module, ...options }),
+    }
+  );
+}
+
+export async function getShareAnalytics(token: string) {
+  return request<{
+    totalViews: number;
+    uniqueViewers: number;
+    avgCompletion: number;
+    forwardedCount: number;
+    sectionDwell: Array<{
+      sectionIndex: number;
+      avgDwellMs: number;
+      viewCount: number;
+    }>;
+  }>(`/api/share-links/${encodeURIComponent(token)}/analytics`);
+}
+
+export async function uploadBrandKit(taskId: string, data: FormData) {
+  const clerkToken = await resolveAuthToken();
+  const headers: Record<string, string> = { 'x-user-id': USER_ID };
+  if (clerkToken) headers['Authorization'] = `Bearer ${clerkToken}`;
+
+  const res = await fetch(`${API_BASE}/api/tasks/${encodeURIComponent(taskId)}/brand-kit`, {
+    method: 'POST',
+    headers,
+    body: data,
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Upload failed' }));
+    throw new ApiError(res.status, err.error || `HTTP ${res.status}`, err.code);
+  }
+
+  return res.json() as Promise<{
+    brandKit: {
+      logoUrl?: string;
+      primaryColor: string;
+      accentColor: string;
+      fontFamily: string;
+    };
+  }>;
+}
+
+export async function getHealthChecks(taskId: string) {
+  return request<{
+    checks: Array<{ endpoint: string; status_code: number; latency_ms: number; checked_at: string }>;
+    uptimePct: number;
+  }>(`/api/tasks/${encodeURIComponent(taskId)}/health-checks`);
+}
+
+export async function triggerRedeploy(taskId: string) {
+  return request<{ ok: boolean; message: string }>(`/api/tasks/${encodeURIComponent(taskId)}/redeploy`, {
+    method: 'POST',
+  });
 }
 
 export { API_BASE };

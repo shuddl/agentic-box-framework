@@ -1,0 +1,148 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { getHealthChecks, triggerRedeploy } from '@/lib/api';
+
+interface SLO { metric: string; target: number; unit: string }
+interface ChecklistItem { phase: string; description: string; command?: string }
+interface Playbook { scenario: string; detect: string; mitigate: string }
+
+interface OperateWorkspaceProps {
+  taskId: string;
+  slos: SLO[];
+  checklist: ChecklistItem[];
+  playbooks: Playbook[];
+  runbookUrl?: string;
+}
+
+export default function OperateWorkspace({
+  taskId, slos, checklist, playbooks, runbookUrl,
+}: OperateWorkspaceProps) {
+  const [health, setHealth] = useState<{
+    checks: Array<{ endpoint: string; status_code: number; latency_ms: number; checked_at: string }>;
+    uptimePct: number;
+  } | null>(null);
+  const [redeploying, setRedeploying] = useState(false);
+  const [activeTab, setActiveTab] = useState<'status' | 'runbook' | 'checklist' | 'playbooks'>('status');
+
+  useEffect(() => {
+    getHealthChecks(taskId).then(setHealth).catch(() => {});
+    const interval = setInterval(() => {
+      getHealthChecks(taskId).then(setHealth).catch(() => {});
+    }, 30000);
+    return () => clearInterval(interval);
+  }, [taskId]);
+
+  const handleRedeploy = async () => {
+    setRedeploying(true);
+    try {
+      await triggerRedeploy(taskId);
+    } finally {
+      setRedeploying(false);
+    }
+  };
+
+  return (
+    <div className="flex h-full flex-col overflow-y-auto">
+      {/* Header with redeploy */}
+      <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
+        <h3 className="text-sm font-medium text-[var(--text-primary)]">Deploy & Operate</h3>
+        <button onClick={handleRedeploy} disabled={redeploying}
+          className="rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50">
+          {redeploying ? 'Redeploying...' : 'Redeploy'}
+        </button>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex border-b border-[var(--border)]">
+        {(['status', 'runbook', 'checklist', 'playbooks'] as const).map(tab => (
+          <button key={tab} onClick={() => setActiveTab(tab)}
+            className={`px-4 py-2 text-xs font-medium capitalize ${
+              activeTab === tab ? 'border-b-2 border-[var(--accent)] text-[var(--accent)]' : 'text-[var(--text-tertiary)]'
+            }`}>
+            {tab}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-4">
+        {activeTab === 'status' && (
+          <div className="flex flex-col gap-4">
+            {/* SLOs */}
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-secondary)] p-4">
+              <h4 className="mb-3 text-xs uppercase tracking-wider text-[var(--text-tertiary)]">SLOs</h4>
+              {slos.map((slo, i) => (
+                <div key={i} className="flex items-center justify-between py-1.5">
+                  <span className="text-sm text-[var(--text-secondary)]">{slo.metric}</span>
+                  <span className="text-sm font-medium text-[var(--text-primary)]">
+                    {slo.target}{slo.unit}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Health status */}
+            {health && (
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-secondary)] p-4">
+                <div className="flex items-center justify-between mb-3">
+                  <h4 className="text-xs uppercase tracking-wider text-[var(--text-tertiary)]">Health</h4>
+                  <span className={`text-sm font-medium ${health.uptimePct >= 99 ? 'text-[var(--success)]' : 'text-[var(--warning)]'}`}>
+                    {health.uptimePct}% uptime
+                  </span>
+                </div>
+                {health.checks.slice(0, 5).map((c, i) => (
+                  <div key={i} className="flex items-center justify-between py-1 text-xs">
+                    <span className="text-[var(--text-tertiary)]">{new Date(c.checked_at).toLocaleTimeString()}</span>
+                    <span className={c.status_code >= 200 && c.status_code < 400 ? 'text-[var(--success)]' : 'text-[var(--error)]'}>
+                      {c.status_code || 'timeout'} · {c.latency_ms}ms
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'checklist' && (
+          <div className="flex flex-col gap-2">
+            {['pre_deploy', 'deploy', 'post_deploy'].map(phase => (
+              <div key={phase}>
+                <h4 className="mb-2 text-xs uppercase tracking-wider text-[var(--text-tertiary)]">
+                  {phase.replace('_', '-')}
+                </h4>
+                {checklist.filter(c => c.phase === phase).map((item, i) => (
+                  <div key={i} className="flex items-start gap-2 py-1.5">
+                    <input type="checkbox" className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent)]" />
+                    <span className="text-sm text-[var(--text-secondary)]">{item.description}</span>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {activeTab === 'playbooks' && (
+          <div className="flex flex-col gap-3">
+            {playbooks.map((pb, i) => (
+              <details key={i} className="rounded-xl border border-[var(--border)] bg-[var(--bg-secondary)]">
+                <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-[var(--text-primary)]">
+                  {pb.scenario}
+                </summary>
+                <div className="border-t border-[var(--border)] px-4 py-3 text-xs text-[var(--text-secondary)]">
+                  <p><strong>Detect:</strong> {pb.detect}</p>
+                  <p className="mt-1"><strong>Mitigate:</strong> {pb.mitigate}</p>
+                </div>
+              </details>
+            ))}
+          </div>
+        )}
+
+        {activeTab === 'runbook' && (
+          <pre className="whitespace-pre-wrap text-sm text-[var(--text-secondary)]">
+            {runbookUrl ? 'Loading runbook...' : 'No runbook generated yet'}
+          </pre>
+        )}
+      </div>
+    </div>
+  );
+}

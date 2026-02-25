@@ -4,10 +4,14 @@ import { parseAllowedOrigins, resolveAllowedOrigin } from './env';
 import { handleStage2Route } from './stage2/routes';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { createStripeService } from './stripe';
+import { generateShareToken, hashViewer, isExpired, detectForwarded } from './share-links';
+import type { ShareLinkRow } from './share-links';
+import type { SlideSpec } from './pitch-deck/types';
 
 export type Env = AppEnv;
 
 export { TaskOrchestrator };
+export { CollaborationDO } from './collaboration-do';
 
 const CORS_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
 const CORS_HEADERS =
@@ -64,6 +68,23 @@ export default {
         return handleStripeWebhook(request, env);
       }
 
+      // Share link events — must be before auth (anonymous viewers post events via share token)
+      if (path.match(/^\/api\/share-links\/[\w]+\/events$/) && request.method === 'POST') {
+        return handleShareLinkEvents(request, path.split('/')[3], env);
+      }
+
+      // WebSocket upgrade for collaboration — before auth (userId passed in query)
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborate$/) && request.headers.get('Upgrade') === 'websocket') {
+        const taskId = path.split('/')[3];
+        if (!env.COLLABORATION_DO) return new Response('Collaboration not configured', { status: 503 });
+        const doId = env.COLLABORATION_DO.idFromName(taskId);
+        const stub = env.COLLABORATION_DO.get(doId);
+        const userId = url.searchParams.get('userId') ?? 'anonymous';
+        return stub.fetch(new Request(`${url.origin}/ws?userId=${encodeURIComponent(userId)}`, {
+          headers: request.headers,
+        }));
+      }
+
       try {
         const auth = await requireAuth(request, env, path);
         if (!auth.ok) {
@@ -118,6 +139,31 @@ export default {
         if (path.match(/^\/api\/tasks\/[\w-]+\/export-pdf$/) && request.method === 'POST') {
           const taskId = path.split('/')[3];
           return handleExportPdf(request, taskId, env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/export-pptx$/) && request.method === 'POST') {
+          const taskId = path.split('/')[3];
+          return handleExportPptx(request, taskId, env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/brand-kit$/) && request.method === 'POST') {
+          const taskId = path.split('/')[3];
+          return handleBrandKitUpload(request, taskId, env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/health-checks$/) && request.method === 'GET') {
+          const taskId = path.split('/')[3];
+          const checks = await env.DB.prepare(
+            'SELECT endpoint, status_code, latency_ms, checked_at FROM health_checks WHERE task_id = ? ORDER BY checked_at DESC LIMIT 50'
+          ).bind(taskId).all();
+          const total = (checks.results ?? []).length;
+          const healthy = (checks.results ?? []).filter((c: any) => c.status_code >= 200 && c.status_code < 400).length;
+          const uptimePct = total > 0 ? Math.round((healthy / total) * 1000) / 10 : 100;
+          return json(request, env, { checks: checks.results ?? [], uptimePct });
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/redeploy$/) && request.method === 'POST') {
+          const taskId = path.split('/')[3];
+          const doId = env.TASK_ORCHESTRATOR.idFromName(taskId);
+          const stub = env.TASK_ORCHESTRATOR.get(doId);
+          await stub.fetch(new Request(`https://internal/redeploy`, { method: 'POST' }));
+          return json(request, env, { ok: true, message: 'Redeploy triggered' });
         }
         if (path.match(/^\/api\/tasks\/[\w-]+\/debrief$/) && request.method === 'POST') {
           const taskId = path.split('/')[3];
@@ -290,6 +336,13 @@ export default {
         return handleAnalyticsErrors(request, env, requestContext);
       }
 
+      if (path === '/api/share-links' && request.method === 'POST') {
+        return handleCreateShareLink(request, env, requestContext);
+      }
+      if (path.match(/^\/api\/share-links\/[\w]+\/analytics$/) && request.method === 'GET') {
+        return handleShareLinkAnalytics(request, path.split('/')[3], env, requestContext);
+      }
+
       const stage2Response = await handleStage2Route(request, env, requestContext);
       if (stage2Response) {
         return withCors(request, env, stage2Response);
@@ -336,6 +389,11 @@ export default {
         { status: 500, headers }
       );
     }
+  },
+
+  async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+    const { default: healthCheck } = await import('./health-check-worker');
+    return healthCheck.scheduled(event, env as any, ctx);
   },
 };
 
@@ -1033,6 +1091,71 @@ async function handleExportPdf(
   ).bind(crypto.randomUUID(), taskId, requestContext.userId, 'pdf', 'pitch-deck.pdf', pdfKey, downloadUrl, now).run();
 
   return json(request, env, { downloadUrl });
+}
+
+async function handleExportPptx(
+  request: Request, taskId: string, env: Env, requestContext: RequestContext
+): Promise<Response> {
+  const deck = await env.DB.prepare(
+    'SELECT deck_spec_json, brand_kit_json FROM pitch_decks WHERE task_id = ? ORDER BY version DESC LIMIT 1'
+  ).bind(taskId).first() as { deck_spec_json: string; brand_kit_json: string | null } | null;
+  if (!deck?.deck_spec_json) return json(request, env, { error: 'No deck found' }, 404);
+
+  const task = await env.DB.prepare('SELECT title FROM tasks WHERE id = ? AND user_id = ?')
+    .bind(taskId, requestContext.userId).first() as { title: string } | null;
+  if (!task) return json(request, env, { error: 'Task not found' }, 404);
+
+  const slides = JSON.parse(deck.deck_spec_json) as SlideSpec[];
+  const brandKit = deck.brand_kit_json ? JSON.parse(deck.brand_kit_json) : null;
+
+  const { generatePptx } = await import('./pitch-deck/pptx-export');
+  const pptxBuffer = await generatePptx(slides, task.title, brandKit);
+
+  const pptxKey = `deliverables/${taskId}/deck-v${Date.now()}.pptx`;
+  await env.WORKSPACES.put(pptxKey, pptxBuffer, {
+    httpMetadata: { contentType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' },
+  });
+
+  const downloadUrl = `https://preview.agentbox.io/${pptxKey}`;
+  const now = new Date().toISOString();
+  const deliverableId = crypto.randomUUID();
+  await env.DB.prepare(
+    'INSERT INTO deliverables (id, task_id, user_id, type, filename, r2_key, download_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).bind(deliverableId, taskId, requestContext.userId, 'pptx', 'pitch-deck.pptx', pptxKey, downloadUrl, now).run();
+
+  return json(request, env, { downloadUrl, deliverableId });
+}
+
+async function handleBrandKitUpload(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const formData = await request.formData();
+  const logo = formData.get('logo') as File | null;
+  let logoUrl: string | undefined;
+
+  if (logo) {
+    const ext = logo.name.split('.').pop() || 'png';
+    const logoKey = `brand-kits/${taskId}/logo-${Date.now()}.${ext}`;
+    await env.WORKSPACES.put(logoKey, await logo.arrayBuffer(), {
+      httpMetadata: { contentType: logo.type },
+    });
+    logoUrl = `https://preview.agentbox.io/${logoKey}`;
+  }
+
+  const brandKit = {
+    logoUrl,
+    primaryColor: (formData.get('primaryColor') as string) || '#1e293b',
+    accentColor: (formData.get('accentColor') as string) || '#3b82f6',
+    fontFamily: (formData.get('fontFamily') as string) || 'Inter',
+  };
+
+  return json(request, env, { brandKit });
 }
 
 async function handleMeetingDebrief(
@@ -3634,6 +3757,220 @@ function getJwksResolver(certsUrl: string) {
     jwksCache.set(certsUrl, resolver);
   }
   return resolver;
+}
+
+async function handleCreateShareLink(
+  request: Request,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const body = await readJsonBody<{
+    taskId?: string;
+    deliverableId?: string;
+    module?: string;
+    requireEmail?: boolean;
+    verifyEmail?: boolean;
+    watermark?: boolean;
+    downloadable?: boolean;
+    expiresAt?: string;
+  }>(request);
+
+  if (!body.taskId || !body.module) {
+    return json(request, env, { error: 'taskId and module are required' }, 400);
+  }
+  const validModules = ['pitch_deck', 'prd', 'growth', 'operate'];
+  if (!validModules.includes(body.module)) {
+    return json(request, env, { error: `module must be one of: ${validModules.join(', ')}` }, 400);
+  }
+
+  const id = `sl_${crypto.randomUUID().slice(0, 12)}`;
+  const token = generateShareToken();
+  const now = new Date().toISOString();
+
+  await env.DB.prepare(
+    `INSERT INTO share_links (id, task_id, deliverable_id, token, module, require_email, verify_email, watermark, downloadable, expires_at, created_by_user_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      id,
+      body.taskId,
+      body.deliverableId || null,
+      token,
+      body.module,
+      body.requireEmail ? 1 : 0,
+      body.verifyEmail ? 1 : 0,
+      body.watermark ? 1 : 0,
+      body.downloadable === false ? 0 : 1,
+      body.expiresAt || null,
+      requestContext.userId,
+      now
+    )
+    .run();
+
+  return json(request, env, { id, token, shareUrl: `/s/${token}` }, 201);
+}
+
+async function handleShareLinkAnalytics(
+  request: Request,
+  token: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const link = await env.DB.prepare('SELECT * FROM share_links WHERE token = ?').bind(token).first<ShareLinkRow>();
+  if (!link) {
+    return json(request, env, { error: 'Share link not found' }, 404);
+  }
+  if (link.created_by_user_id !== requestContext.userId) {
+    return json(request, env, { error: 'Forbidden' }, 403);
+  }
+
+  const views = await env.DB.prepare(
+    'SELECT * FROM share_views WHERE share_id = ? ORDER BY started_at DESC LIMIT 100'
+  )
+    .bind(link.id)
+    .all();
+  const viewRows = views.results || [];
+
+  const totalViews = viewRows.length;
+  const uniqueViewerSet = new Set(viewRows.map((v: Record<string, unknown>) => v.viewer_hash as string));
+  const uniqueViewers = uniqueViewerSet.size;
+  const completionValues = viewRows
+    .filter((v: Record<string, unknown>) => v.completion_pct != null)
+    .map((v: Record<string, unknown>) => v.completion_pct as number);
+  const avgCompletion =
+    completionValues.length > 0
+      ? Math.round(completionValues.reduce((a: number, b: number) => a + b, 0) / completionValues.length)
+      : 0;
+  const forwardedCount = viewRows.filter((v: Record<string, unknown>) => v.is_forwarded === 1).length;
+
+  const sectionEvents = await env.DB.prepare(
+    `SELECT se.section_index, se.dwell_ms
+     FROM share_section_events se
+     JOIN share_views sv ON se.view_id = sv.id
+     WHERE sv.share_id = ?`
+  )
+    .bind(link.id)
+    .all();
+  const sectionRows = sectionEvents.results || [];
+
+  const dwellBySection: Record<number, number[]> = {};
+  for (const row of sectionRows) {
+    const r = row as Record<string, unknown>;
+    const idx = r.section_index as number;
+    if (!dwellBySection[idx]) dwellBySection[idx] = [];
+    dwellBySection[idx].push(r.dwell_ms as number);
+  }
+  const sectionDwell = Object.entries(dwellBySection).map(([idx, times]) => ({
+    sectionIndex: Number(idx),
+    avgDwellMs: Math.round(times.reduce((a, b) => a + b, 0) / times.length),
+    viewCount: times.length,
+  })).sort((a, b) => a.sectionIndex - b.sectionIndex);
+
+  return json(request, env, {
+    token,
+    totalViews,
+    uniqueViewers,
+    avgCompletion,
+    forwardedCount,
+    sectionDwell,
+    views: viewRows,
+  });
+}
+
+async function handleShareLinkEvents(
+  request: Request,
+  token: string,
+  env: Env
+): Promise<Response> {
+  const link = await env.DB.prepare('SELECT * FROM share_links WHERE token = ?').bind(token).first<ShareLinkRow>();
+  if (!link) {
+    return json(request, env, { error: 'Share link not found' }, 404);
+  }
+  if (isExpired(link.expires_at)) {
+    return json(request, env, { error: 'Share link has expired' }, 410);
+  }
+
+  const body = await readJsonBody<{
+    type?: string;
+    email?: string;
+    ip?: string;
+    userAgent?: string;
+    viewId?: string;
+    completionPct?: number;
+    sectionIndex?: number;
+    dwellMs?: number;
+    eventType?: string;
+  }>(request);
+
+  if (!body.type) {
+    return json(request, env, { error: 'type is required' }, 400);
+  }
+
+  if (body.type === 'view_start') {
+    const viewerInput = body.email || `${body.ip || 'unknown'}:${body.userAgent || 'unknown'}`;
+    const viewerHash = await hashViewer(viewerInput);
+    const viewId = `sv_${crypto.randomUUID().slice(0, 12)}`;
+    const now = new Date().toISOString();
+
+    // Detect forwarding: check if there's an existing view and whether this is a different viewer within 5 minutes
+    const firstView = await env.DB.prepare(
+      'SELECT viewer_hash, started_at FROM share_views WHERE share_id = ? ORDER BY started_at ASC LIMIT 1'
+    )
+      .bind(link.id)
+      .first<{ viewer_hash: string; started_at: string }>();
+
+    let isForwarded = 0;
+    if (firstView) {
+      const timeSince = new Date(now).getTime() - new Date(firstView.started_at).getTime();
+      if (detectForwarded(viewerHash, firstView.viewer_hash, timeSince)) {
+        isForwarded = 1;
+      }
+    }
+
+    await env.DB.prepare(
+      `INSERT INTO share_views (id, share_id, viewer_hash, viewer_email, started_at, is_forwarded)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+      .bind(viewId, link.id, viewerHash, body.email || null, now, isForwarded)
+      .run();
+
+    return json(request, env, { viewId, isForwarded: isForwarded === 1 }, 201);
+  }
+
+  if (body.type === 'view_complete') {
+    if (!body.viewId) {
+      return json(request, env, { error: 'viewId is required for view_complete' }, 400);
+    }
+    const now = new Date().toISOString();
+    const pct = typeof body.completionPct === 'number' ? Math.min(100, Math.max(0, body.completionPct)) : 100;
+
+    await env.DB.prepare(
+      'UPDATE share_views SET completed_at = ?, completion_pct = ? WHERE id = ? AND share_id = ?'
+    )
+      .bind(now, pct, body.viewId, link.id)
+      .run();
+
+    return json(request, env, { ok: true });
+  }
+
+  if (body.type === 'section_event') {
+    if (!body.viewId || body.sectionIndex == null || body.dwellMs == null) {
+      return json(request, env, { error: 'viewId, sectionIndex, and dwellMs are required for section_event' }, 400);
+    }
+    const eventId = `se_${crypto.randomUUID().slice(0, 12)}`;
+    const eventType = body.eventType || 'dwell';
+
+    await env.DB.prepare(
+      `INSERT INTO share_section_events (id, view_id, section_index, dwell_ms, event_type)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+      .bind(eventId, body.viewId, body.sectionIndex, body.dwellMs, eventType)
+      .run();
+
+    return json(request, env, { eventId }, 201);
+  }
+
+  return json(request, env, { error: `Unknown event type: ${body.type}` }, 400);
 }
 
 function withCors(request: Request, env: Env, response: Response): Response {

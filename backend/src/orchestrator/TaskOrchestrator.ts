@@ -2,6 +2,13 @@ import { DurableObject } from 'cloudflare:workers';
 import type { AppEnv, GoalType } from '../env';
 import { parseAllowedOrigins, resolveAllowedOrigin } from '../env';
 import { createStripeService } from '../stripe';
+import { buildOutlinePrompt, parseOutlineResponse } from '../pitch-deck/outline-agent';
+import { buildResearchPrompt, parseResearchResponse } from '../pitch-deck/research-agent';
+import type { DeckResearch } from '../pitch-deck/types';
+import { PRD_OUTLINE_PROMPT, PRD_DRAFT_PROMPT, COMPETITIVE_ANALYSIS_PROMPT, getPrdIntakeQuestions } from '../prd-studio/orchestrator';
+import { checkAmbiguityScore } from '../prd-studio/evaluators';
+import { computeIceScore, getGrowthLabIntakeQuestions, FUNNEL_DIAGNOSIS_PROMPT, EXPERIMENT_GENERATOR_PROMPT, AD_CREATIVE_PROMPT } from '../growth-lab/orchestrator';
+import { getOperateIntakeQuestions, RUNBOOK_PROMPT, DEPLOYMENT_CHECKLIST_PROMPT, INCIDENT_PLAYBOOK_PROMPT, SLO_PROMPT } from '../operate/orchestrator';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -41,14 +48,22 @@ interface IntakeOption {
   description: string;
 }
 
+interface IntakeSubfield {
+  id: string;
+  label: string;
+  type: 'file' | 'color' | 'text';
+  default?: string;
+}
+
 interface IntakeQuestion {
   id: string;
   resolves: string;
   question: string;
-  type?: 'freeform' | 'single_choice' | 'philosophy';
+  type?: 'freeform' | 'single_choice' | 'philosophy' | 'brand_upload';
   required?: boolean;
   isPhilosophyQuestion?: boolean;
   options: IntakeOption[];
+  subfields?: IntakeSubfield[];
 }
 
 interface IntakeAnswer {
@@ -122,7 +137,7 @@ interface Classification {
   estimatedTokens: number;
   priceCents: number;
   suggestedPhilosophy: DesignPhilosophy;
-  buildType?: 'general' | 'pitch_deck';
+  buildType?: 'general' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate';
 }
 
 interface CriterionResult {
@@ -1320,7 +1335,7 @@ Respond ONLY with JSON (no markdown fences):
   "missingRequirements": [],
   "estimatedTokens": 60000,
   "suggestedPhilosophy": "void_glass",
-  "buildType": "general|pitch_deck",
+  "buildType": "general|pitch_deck|growth_lab|deploy_operate",
   "rationale": "one sentence"
 }
 
@@ -1367,7 +1382,7 @@ PHILOSOPHY SELECTION:
         (raw.suggestedPhilosophy as DesignPhilosophy) ||
         PHILOSOPHY_AUTO_SELECT[raw.appType as string] ||
         'void_glass',
-      buildType: (raw.buildType as 'general' | 'pitch_deck') || 'general',
+      buildType: (raw.buildType as 'general' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate') || 'general',
     };
 
     // Pitch deck detection override — keyword signals in the instruction
@@ -1381,6 +1396,27 @@ PHILOSOPHY SELECTION:
     if (isPitchDeck) {
       parsed.buildType = 'pitch_deck';
       parsed.ambiguityScore = Math.min(parsed.ambiguityScore, 2);
+    }
+
+    // PRD Studio detection override — keyword signals in the instruction
+    const PRD_SIGNALS = ['prd', 'product requirements', 'spec', 'specification', 'requirements document', 'product spec'];
+    const isPrd = PRD_SIGNALS.some(s => instructionLower.includes(s));
+    if (isPrd && !isPitchDeck) {
+      parsed.buildType = 'prd_studio';
+    }
+
+    // Growth Lab detection override — keyword signals in the instruction
+    const GROWTH_SIGNALS = ['growth', 'experiment', 'funnel', 'acquisition', 'retention', 'growth lab', 'marketing strategy'];
+    const isGrowthLab = GROWTH_SIGNALS.some(s => instructionLower.includes(s));
+    if (isGrowthLab && !isPitchDeck && !isPrd) {
+      parsed.buildType = 'growth_lab';
+    }
+
+    // Operate detection override — keyword signals in the instruction
+    const OPERATE_SIGNALS = ['operate', 'runbook', 'deploy', 'devops', 'monitoring', 'incident', 'slo', 'health check'];
+    const isOperate = OPERATE_SIGNALS.some(s => instructionLower.includes(s));
+    if (isOperate && !isPitchDeck && !isPrd && !isGrowthLab) {
+      parsed.buildType = 'deploy_operate';
     }
 
     return parsed;
@@ -1399,6 +1435,12 @@ PHILOSOPHY SELECTION:
         { id: 'seed', label: 'Seed / Pre-seed', description: 'Angel investors, pre-seed funds, YC' },
         { id: 'series_a', label: 'Series A / Growth', description: 'Institutional VCs with >$20M fund' },
         { id: 'strategic', label: 'Strategic / Corp Dev', description: 'Corporate partners, potential acquirers' },
+      ]},
+      { id: 'brand_kit', resolves: 'brand identity assets', question: 'Do you have brand assets? Upload your logo and set your brand colors.', type: 'brand_upload', required: false, options: [], subfields: [
+        { id: 'logo', label: 'Logo (PNG/SVG)', type: 'file' },
+        { id: 'primary_color', label: 'Primary color', type: 'color', default: '#1e293b' },
+        { id: 'accent_color', label: 'Accent color', type: 'color', default: '#3b82f6' },
+        { id: 'font_family', label: 'Font', type: 'text', default: 'Inter' },
       ]},
       { id: 'design_philosophy', resolves: 'visual design direction', question: 'Choose the visual aesthetic for your deck', type: 'philosophy', required: true, isPhilosophyQuestion: true, options: [
         { id: 'void_glass', label: 'Void Glass', description: 'Dark, precise, glass surfaces — like Linear or Vercel' },
@@ -2147,9 +2189,12 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
     await this.persist();
 
     const isPitchDeck = classification.buildType === 'pitch_deck';
+    const isPrdStudio = classification.buildType === 'prd_studio';
+    const isGrowthLab = classification.buildType === 'growth_lab';
+    const isOperate = classification.buildType === 'deploy_operate';
 
-    // Smart shortcut for unambiguous requests (skip for pitch decks — always need narrative arc questions)
-    if (!isPitchDeck && classification.ambiguityScore <= 2 && classification.missingRequirements.length === 0) {
+    // Smart shortcut for unambiguous requests (skip for pitch decks, PRD studio, growth lab, and operate — always need intake questions)
+    if (!isPitchDeck && !isPrdStudio && !isGrowthLab && !isOperate && classification.ambiguityScore <= 2 && classification.missingRequirements.length === 0) {
       const prd = await this.generateCanonicalPrd(classification, []);
       intake.canonicalPrd = prd;
       await this.persist();
@@ -2162,6 +2207,24 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       });
 
       await this.waitForIntakeAction(['approve', 'revise']);
+      return;
+    }
+
+    // PRD Studio flow — intake questions, outline, competitive analysis, draft, evaluators, persist
+    if (isPrdStudio) {
+      await this.runPrdStudioIntake(intake);
+      return;
+    }
+
+    // Growth Lab flow — intake questions, funnel diagnosis, experiments, ad creative
+    if (isGrowthLab) {
+      await this.runGrowthLabIntake(intake);
+      return;
+    }
+
+    // Operate flow — runbook, deployment checklist, incident playbooks, SLOs
+    if (isOperate) {
+      await this.runOperateIntake(intake);
       return;
     }
 
@@ -2240,6 +2303,580 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       await this.waitForIntakeAction(['approve', 'revise']);
       if (intake.prdApproved) prdConfirmed = true;
     }
+  }
+
+  // ─── PRD STUDIO INTAKE ─────────────────────────────────────────────────────
+
+  private async runPrdStudioIntake(intake: IntakeState): Promise<void> {
+    if (!this.state) return;
+
+    // Phase 1: Gather PRD intake answers
+    let round = 1;
+    const maxRounds = 2;
+
+    while (round <= maxRounds) {
+      const answeredIds = intake.answers.map(a => a.questionId);
+      const rawQuestions = getPrdIntakeQuestions(answeredIds);
+      if (rawQuestions.length === 0) break;
+
+      // Map to IntakeQuestion shape expected by the broadcast protocol
+      const questions: IntakeQuestion[] = rawQuestions.map(q => ({
+        id: q.id,
+        resolves: q.id,
+        question: q.question,
+        type: q.type,
+        required: q.required,
+        options: ('options' in q && Array.isArray(q.options))
+          ? q.options as IntakeOption[]
+          : [],
+      }));
+
+      this.broadcast('intake_question', {
+        round,
+        totalRounds: maxRounds,
+        questions,
+        progress: round === 1
+          ? 'Let me gather the details I need to write a thorough PRD.'
+          : 'A few more details:',
+      });
+
+      await this.waitForIntakeAction(['answers']);
+      round++;
+
+      // Break early if all required questions answered
+      const answered = new Set(intake.answers.map(a => a.questionId));
+      const requiredIds = ['product_desc', 'target_users', 'problem', 'tech_stack'];
+      if (requiredIds.every(id => answered.has(id))) break;
+    }
+
+    const answerMap = Object.fromEntries(
+      intake.answers.map(a => [a.questionId, a.freeformNote || a.selectedOption])
+    );
+
+    // Phase 2: Generate PRD outline
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Generating PRD outline...',
+      stepNumber: 1,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const outlineResponse = await this.claude(
+      PRD_OUTLINE_PROMPT(
+        answerMap.product_desc || this.state.instruction,
+        answerMap.target_users || '',
+        answerMap.problem || '',
+        answerMap.constraints || ''
+      ),
+      2000
+    );
+    const outline = this.parseJsonObject(outlineResponse.text, 'PRD outline') as Record<string, unknown>;
+    this.broadcast('prd_outline_ready', { outline });
+
+    // Phase 3: Competitive analysis (in parallel with draft if possible)
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Running competitive analysis...',
+      stepNumber: 2,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const competitiveResponse = await this.claude(
+      COMPETITIVE_ANALYSIS_PROMPT(
+        answerMap.product_desc || this.state.instruction,
+        answerMap.target_users || ''
+      ),
+      3000
+    );
+    const competitive = this.parseJsonObject(competitiveResponse.text, 'competitive analysis') as Record<string, unknown>;
+    this.broadcast('prd_competitive_ready', { competitive });
+
+    // Phase 4: Generate full PRD draft
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Writing full PRD...',
+      stepNumber: 3,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const draftResponse = await this.claude(
+      PRD_DRAFT_PROMPT(JSON.stringify(outline), answerMap),
+      8000
+    );
+    const prdMarkdown = draftResponse.text;
+
+    // Phase 5: Run evaluators
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Running quality evaluators...',
+      stepNumber: 4,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const ambiguityResult = checkAmbiguityScore(prdMarkdown);
+    const evaluatorScores = [ambiguityResult];
+    this.broadcast('prd_evaluators_complete', { evaluators: evaluatorScores });
+
+    // Phase 6: Persist to D1 + upload to R2
+    const prdId = `prd_${crypto.randomUUID().slice(0, 12)}`;
+    const now = new Date().toISOString();
+
+    await this.appEnv.DB.prepare(
+      `INSERT INTO prd_documents (id, task_id, version, content_markdown, sections_json, evaluator_scores_json, competitive_analysis_json, cost_estimate_json, created_at, updated_at)
+       VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        prdId,
+        this.state.taskId,
+        prdMarkdown,
+        JSON.stringify(outline),
+        JSON.stringify(evaluatorScores),
+        JSON.stringify(competitive),
+        null,
+        now,
+        now
+      )
+      .run();
+
+    // Upload PRD markdown to R2
+    const r2Key = `workspaces/${this.state.userId}/${this.state.taskId}/prd.md`;
+    await this.appEnv.WORKSPACES.put(r2Key, prdMarkdown, {
+      httpMetadata: { contentType: 'text/markdown' },
+    });
+
+    // Build a minimal CanonicalPrd to satisfy the intake flow
+    const minimalPrd: CanonicalPrd = {
+      version: '1.0',
+      productName: answerMap.product_desc?.slice(0, 80) || 'PRD Document',
+      oneLiner: answerMap.problem?.slice(0, 120) || '',
+      pages: [],
+      designPhilosophy: 'editorial_precision',
+      designTokens: {},
+      fontImports: '',
+      hasDataLayer: false,
+      hasAuth: false,
+      phaseGates: [],
+      estimatedTokens: draftResponse.raw.usage?.output_tokens || 4000,
+      priceCents: 0,
+      outOfScope: [],
+      successDefinition: '',
+    };
+
+    intake.canonicalPrd = minimalPrd;
+    intake.prdApproved = true;
+    intake.status = 'confirmed';
+    await this.persist();
+
+    this.broadcast('prd_studio_complete', {
+      prdId,
+      prdMarkdown,
+      outline,
+      competitive,
+      evaluators: evaluatorScores,
+      r2Key,
+    });
+  }
+
+  // ─── GROWTH LAB INTAKE ──────────────────────────────────────────────────────
+
+  private async runGrowthLabIntake(intake: IntakeState): Promise<void> {
+    if (!this.state) return;
+
+    // Phase 1: Gather growth lab intake answers
+    let round = 1;
+    const maxRounds = 2;
+
+    while (round <= maxRounds) {
+      const answeredIds = intake.answers.map(a => a.questionId);
+      const rawQuestions = getGrowthLabIntakeQuestions(answeredIds);
+      if (rawQuestions.length === 0) break;
+
+      const questions: IntakeQuestion[] = rawQuestions.map(q => ({
+        id: q.id,
+        resolves: q.id,
+        question: q.question,
+        type: q.type,
+        required: q.required,
+        options: [],
+      }));
+
+      this.broadcast('intake_question', {
+        round,
+        totalRounds: maxRounds,
+        questions,
+        progress: round === 1
+          ? 'Let me understand your growth funnel so I can diagnose bottlenecks and generate experiments.'
+          : 'A few more details about your funnel:',
+      });
+
+      await this.waitForIntakeAction(['answers']);
+      round++;
+
+      // Break early if all required questions answered
+      const answered = new Set(intake.answers.map(a => a.questionId));
+      const requiredIds = ['product_desc', 'icp', 'funnel_top', 'funnel_signup', 'funnel_activation', 'channels'];
+      if (requiredIds.every(id => answered.has(id))) break;
+    }
+
+    const answerMap = Object.fromEntries(
+      intake.answers.map(a => [a.questionId, a.freeformNote || a.selectedOption])
+    );
+
+    // Phase 2: Funnel diagnosis via LLM
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Diagnosing funnel bottlenecks...',
+      stepNumber: 1,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const diagnosisResponse = await this.claude(
+      FUNNEL_DIAGNOSIS_PROMPT(answerMap),
+      2000
+    );
+    const diagnosis = this.parseJsonObject(diagnosisResponse.text, 'funnel diagnosis') as Record<string, unknown>;
+    this.broadcast('funnel_diagnosis_ready', { diagnosis });
+
+    // Phase 3: Generate experiments with ICE scores
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Generating growth experiments...',
+      stepNumber: 2,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const experimentsResponse = await this.claude(
+      EXPERIMENT_GENERATOR_PROMPT(JSON.stringify(diagnosis), answerMap),
+      4000
+    );
+    const experimentsData = this.parseJsonObject(experimentsResponse.text, 'experiments') as Record<string, unknown>;
+    const rawExperiments = (experimentsData.experiments as Array<Record<string, unknown>>) || [];
+
+    interface ScoredExperiment {
+      title: string;
+      hypothesis: string;
+      metric: string;
+      target_value: string;
+      baseline_value: string;
+      impact: number;
+      confidence: number;
+      ease: number;
+      experiment_index: number;
+      ice_score: number;
+    }
+
+    // Compute ICE scores and sort descending
+    const scoredExperiments: ScoredExperiment[] = rawExperiments.map((exp, idx) => ({
+      title: String(exp.title || `Experiment ${idx + 1}`),
+      hypothesis: String(exp.hypothesis || ''),
+      metric: String(exp.metric || ''),
+      target_value: String(exp.target_value || ''),
+      baseline_value: String(exp.baseline_value || ''),
+      impact: Number(exp.impact) || 5,
+      confidence: Number(exp.confidence) || 5,
+      ease: Number(exp.ease) || 5,
+      experiment_index: idx,
+      ice_score: computeIceScore(
+        Number(exp.impact) || 5,
+        Number(exp.confidence) || 5,
+        Number(exp.ease) || 5
+      ),
+    }));
+    scoredExperiments.sort((a, b) => b.ice_score - a.ice_score);
+
+    // Categorize: top 3 run this week, next 4 ready, rest backlog
+    const categorized = {
+      runThisWeek: scoredExperiments.slice(0, 3),
+      ready: scoredExperiments.slice(3, 7),
+      backlog: scoredExperiments.slice(7),
+    };
+
+    this.broadcast('experiment_plan_ready', {
+      experiments: scoredExperiments,
+      categorized,
+    });
+
+    // Phase 4: Store experiments in growth_experiments table
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Saving experiment plan...',
+      stepNumber: 3,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const now = new Date().toISOString();
+    for (let i = 0; i < scoredExperiments.length; i++) {
+      const exp = scoredExperiments[i];
+      const status = i < 3 ? 'run_this_week' : i < 7 ? 'ready' : 'backlog';
+      await this.appEnv.DB.prepare(
+        `INSERT INTO growth_experiments (id, task_id, experiment_index, title, hypothesis, metric, target_value, baseline_value, impact, confidence, ease, ice_score, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          crypto.randomUUID(),
+          this.state.taskId,
+          i,
+          exp.title,
+          exp.hypothesis,
+          exp.metric,
+          exp.target_value,
+          exp.baseline_value,
+          exp.impact,
+          exp.confidence,
+          exp.ease,
+          exp.ice_score,
+          status,
+          now
+        )
+        .run();
+    }
+
+    // Phase 5: Generate ad creative for top 3 experiments
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Generating ad creative for top experiments...',
+      stepNumber: 4,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const adCreatives: Array<{ experimentTitle: string; adKit: Record<string, unknown> }> = [];
+    for (const exp of categorized.runThisWeek) {
+      const adResponse = await this.claude(
+        AD_CREATIVE_PROMPT(
+          {
+            title: exp.title,
+            hypothesis: exp.hypothesis,
+            metric: exp.metric,
+          },
+          answerMap.icp || ''
+        ),
+        2000
+      );
+      const adKit = this.parseJsonObject(adResponse.text, 'ad creative') as Record<string, unknown>;
+      adCreatives.push({ experimentTitle: exp.title, adKit });
+
+      // Update the experiment row with ad_kit_json
+      await this.appEnv.DB.prepare(
+        `UPDATE growth_experiments SET ad_kit_json = ? WHERE task_id = ? AND title = ?`
+      )
+        .bind(JSON.stringify(adKit), this.state.taskId, exp.title)
+        .run();
+    }
+
+    // Build a minimal CanonicalPrd to satisfy the intake flow
+    const minimalPrd: CanonicalPrd = {
+      version: '1.0',
+      productName: answerMap.product_desc?.slice(0, 80) || 'Growth Lab',
+      oneLiner: `Growth experiment plan: ${String(diagnosis.biggestDropOff || 'funnel')} optimization`,
+      pages: [],
+      designPhilosophy: 'editorial_precision',
+      designTokens: {},
+      fontImports: '',
+      hasDataLayer: false,
+      hasAuth: false,
+      phaseGates: [],
+      estimatedTokens: diagnosisResponse.raw.usage?.output_tokens || 2000,
+      priceCents: 0,
+      outOfScope: [],
+      successDefinition: '',
+    };
+
+    intake.canonicalPrd = minimalPrd;
+    intake.prdApproved = true;
+    intake.status = 'confirmed';
+    await this.persist();
+
+    this.broadcast('growth_lab_complete', {
+      diagnosis,
+      experiments: scoredExperiments,
+      categorized,
+      adCreatives,
+    });
+  }
+
+  // ─── OPERATE INTAKE ───────────────────────────────────────────────────────
+
+  private async runOperateIntake(intake: IntakeState): Promise<void> {
+    if (!this.state) return;
+
+    // Phase 1: Gather operate intake answers
+    let round = 1;
+    const maxRounds = 2;
+
+    while (round <= maxRounds) {
+      const answeredIds = intake.answers.map(a => a.questionId);
+      const rawQuestions = getOperateIntakeQuestions(answeredIds);
+      if (rawQuestions.length === 0) break;
+
+      const questions: IntakeQuestion[] = rawQuestions.map(q => ({
+        id: q.id,
+        resolves: q.id,
+        question: q.question,
+        type: q.type,
+        required: q.required,
+        options: ('options' in q && Array.isArray(q.options))
+          ? q.options as IntakeOption[]
+          : [],
+      }));
+
+      this.broadcast('intake_question', {
+        round,
+        totalRounds: maxRounds,
+        questions,
+        progress: round === 1
+          ? 'Let me understand your app and infrastructure so I can generate operational runbooks.'
+          : 'A few more details about your setup:',
+      });
+
+      await this.waitForIntakeAction(['answers']);
+      round++;
+
+      // Break early if all required questions answered
+      const answered = new Set(intake.answers.map(a => a.questionId));
+      const requiredIds = ['app_description', 'tech_stack', 'environments', 'team_size'];
+      if (requiredIds.every(id => answered.has(id))) break;
+    }
+
+    const answerMap = Object.fromEntries(
+      intake.answers.map(a => [a.questionId, a.freeformNote || a.selectedOption])
+    );
+
+    // Phase 2: Generate runbook via LLM
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Generating operational runbook...',
+      stepNumber: 1,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const runbookResponse = await this.claude(
+      RUNBOOK_PROMPT(answerMap),
+      4000
+    );
+    const runbookMd = runbookResponse.text;
+    this.broadcast('runbook_ready', { runbookUrl: '', sections: ['Environment', 'Deploy', 'Rollback', 'Dependencies'] });
+
+    // Phase 3: Generate deployment checklist
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Generating deployment checklist...',
+      stepNumber: 2,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const checkResponse = await this.claude(
+      DEPLOYMENT_CHECKLIST_PROMPT(answerMap),
+      2000
+    );
+    const checklist = JSON.parse((checkResponse.text.match(/\[[\s\S]*\]/)?.[0]) ?? '[]');
+    this.broadcast('deploy_plan_ready', { checklist });
+
+    // Phase 4: Generate incident playbooks + SLOs
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Generating incident playbooks and SLOs...',
+      stepNumber: 3,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const [playResponse, sloResponse] = await Promise.all([
+      this.claude(INCIDENT_PLAYBOOK_PROMPT(answerMap), 3000),
+      this.claude(SLO_PROMPT(answerMap), 1000),
+    ]);
+    const playbooks = JSON.parse((playResponse.text.match(/\[[\s\S]*\]/)?.[0]) ?? '[]');
+    const sloData = JSON.parse((sloResponse.text.match(/\{[\s\S]*\}/)?.[0]) ?? '{}');
+    this.broadcast('ops_checks_ready', { playbooks, slos: sloData.slos ?? [] });
+
+    // Phase 5: Persist to D1 + upload to R2
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Saving runbook and operational assets...',
+      stepNumber: 4,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const runbookId = crypto.randomUUID();
+    const now = new Date().toISOString();
+
+    await this.appEnv.DB.prepare(
+      `INSERT INTO operate_runbooks (id, task_id, runbook_markdown, deployment_checklist_json, incident_playbooks_json, slos_json, alert_routes_json, last_generated_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        runbookId,
+        this.state.taskId,
+        runbookMd,
+        JSON.stringify(checklist),
+        JSON.stringify(playbooks),
+        JSON.stringify(sloData.slos ?? []),
+        JSON.stringify(sloData.alertRoutes ?? []),
+        now,
+        now
+      )
+      .run();
+
+    // Upload runbook markdown to R2
+    const r2Key = `deliverables/${this.state.taskId}/runbook-v1.md`;
+    await this.appEnv.WORKSPACES.put(r2Key, runbookMd, {
+      httpMetadata: { contentType: 'text/markdown' },
+    });
+
+    // Build a minimal CanonicalPrd to satisfy the intake flow
+    const minimalPrd: CanonicalPrd = {
+      version: '1.0',
+      productName: answerMap.app_description?.slice(0, 80) || 'Operate Runbook',
+      oneLiner: `Operational runbook for ${answerMap.tech_stack || 'app'}`,
+      pages: [],
+      designPhilosophy: 'editorial_precision',
+      designTokens: {},
+      fontImports: '',
+      hasDataLayer: false,
+      hasAuth: false,
+      phaseGates: [],
+      estimatedTokens: runbookResponse.raw.usage?.output_tokens || 4000,
+      priceCents: 0,
+      outOfScope: [],
+      successDefinition: '',
+    };
+
+    intake.canonicalPrd = minimalPrd;
+    intake.prdApproved = true;
+    intake.status = 'confirmed';
+    await this.persist();
+
+    this.broadcast('operate_complete', {
+      runbookId,
+      runbookMd,
+      checklist,
+      playbooks,
+      slos: sloData.slos ?? [],
+      alertRoutes: sloData.alertRoutes ?? [],
+      r2Key,
+    });
   }
 
   private async handleIntake(body: Record<string, unknown>): Promise<Response> {
@@ -3680,9 +4317,30 @@ SIGNATURE EFFECTS: ${PHILOSOPHY_INSTRUCTIONS[philosophy] || ''}
           const answerMap = Object.fromEntries(
             (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
           );
+          const investorType = answerMap.investor_type ?? 'seed';
+
+          // Step 1: Generate outline via Outline Agent
+          const outlinePrompt = buildOutlinePrompt(answerMap, investorType);
+          const outlineResp = await this.claude(outlinePrompt, 2000);
+          const outline = parseOutlineResponse(outlineResp.text);
+          this.broadcast('deck_outline_ready', { outline: outline.slides });
+
+          // Step 2: Research each slide (parallel, batch of 3) via Research Agent
+          const researchResults: DeckResearch[] = [];
+          for (let i = 0; i < outline.slides.length; i += 3) {
+            const batch = outline.slides.slice(i, i + 3);
+            const results = await Promise.all(batch.map(async (s, j) => {
+              const prompt = buildResearchPrompt(s.slideType, s.objective, []);
+              const resp = await this.claude(prompt, 1000);
+              return parseResearchResponse(resp.text, i + j);
+            }));
+            researchResults.push(...results);
+          }
+          this.broadcast('deck_research_ready', { research: researchResults });
+
           frontendPrompt = this.buildPitchDeckSystemPrompt(
             this.state.intakeState.canonicalPrd as CanonicalPrd & { variants?: PitchDeckVariant[] },
-            answerMap.investor_type ?? 'seed'
+            investorType
           );
         } else {
           frontendPrompt = `You are building a complete web application. Generate multiple files.
@@ -3779,6 +4437,27 @@ RULES:
             now
           )
           .run();
+
+        // Persist pitch deck spec to D1 for versioning and export
+        if (this.state?.intakeState?.classification?.buildType === 'pitch_deck') {
+          const deckAnswerMap = Object.fromEntries(
+            (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
+          );
+          const deckId = crypto.randomUUID();
+          await this.appEnv.DB.prepare(
+            `INSERT INTO pitch_decks (id, task_id, version, investor_variant, deck_spec_json, brand_kit_json, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          ).bind(
+            deckId,
+            this.state!.taskId,
+            1,
+            deckAnswerMap.investor_type ?? 'seed',
+            JSON.stringify(contentsManifest),
+            JSON.stringify(null),
+            now,
+            now
+          ).run();
+        }
 
         this.broadcast('preview', { previewId, previewUrl, status: 'live', files: fileManifest.map((f) => f.path) });
         this.broadcast('demo_stage_ready', {

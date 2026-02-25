@@ -329,6 +329,71 @@ export function useStreamToChat(projectId: string | null) {
         }
       },
 
+      onDeckOutlineReady: (data) => {
+        useStore.getState().setActiveModule('pitch_deck');
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'progress',
+          content: `Deck outline: ${data.outline.length} slides planned`,
+          steps: data.outline.map((s, i) => ({
+            id: `slide_${i}`,
+            description: `${s.slideType}: ${s.objective}`,
+            status: 'pending' as const,
+          })),
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onDeckResearchReady: (data) => {
+        const totalCitations = data.research.reduce((sum, r) => sum + r.citations.length, 0);
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: `Research complete: ${totalCitations} citations found across ${data.research.length} slides`,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onDeckSlideDraft: (data) => {
+        const setDeckSlides = useStore.getState().setDeckSlides;
+        const updateDeckSlide = useStore.getState().updateDeckSlide;
+        const current = useStore.getState().deckSlides;
+        if (current.length === 0) {
+          setDeckSlides([data.slide]);
+        } else {
+          updateDeckSlide(data.slideIndex, data.slide);
+        }
+      },
+
+      onDeckDesignLint: (data) => {
+        const content = data.requiresInput
+          ? `Design lint found issues that need your input:\n${data.warnings.map((w) => `- ${w}`).join('\n')}`
+          : `Design lint passed.${data.fixesApplied.length > 0 ? ` Auto-fixes applied: ${data.fixesApplied.join(', ')}` : ''}`;
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: data.requiresInput ? 'approval' : 'assistant',
+          content,
+          approvalStatus: data.requiresInput ? 'pending' : undefined,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onExportProgress: (data) => {
+        if (data.percent >= 100) {
+          addMessage(projectId, {
+            id: makeId(),
+            projectId,
+            type: 'version',
+            content: `${data.format.toUpperCase()} export ready`,
+            versionLabel: `${data.format.toUpperCase()} export`,
+            timestamp: new Date().toISOString(),
+          });
+        }
+      },
+
       onPdfReady: (data) => {
         addMessage(projectId, {
           id: makeId(),
@@ -373,6 +438,117 @@ export function useStreamToChat(projectId: string | null) {
             ``,
             table,
           ].join('\n'),
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onPrdOutlineReady: (data) => {
+        useStore.getState().setActiveModule('prd_studio');
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'progress',
+          content: `PRD outline: ${data.sections.length} sections`,
+          steps: data.sections.map((s, i) => ({
+            id: `section_${i}`,
+            description: s,
+            status: 'pending' as const,
+          })),
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onPrdDraftReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'version',
+          content: 'PRD draft complete',
+          versionLabel: 'PRD v1',
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onScopeRisksReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: `Scope analysis: ${data.risks.length} risks identified, ${data.scopeWarnings.length} warnings`,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onPricingReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: `Estimated build cost: $${(data.estimatedCostCents / 100).toFixed(2)}`,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onFunnelDiagnosisReady: (data) => {
+        useStore.getState().setActiveModule('growth_lab');
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: `Funnel analysis complete. Biggest drop-off: **${data.biggestDropOff}**\n\n${data.diagnosis}`,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onExperimentPlanReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'version',
+          content: `Generated ${data.experiments.length} growth experiments`,
+          versionLabel: `${data.experiments.length} experiments`,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onInstrumentationTasksReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: `Instrumentation plan: ${data.tasks.length} tracking tasks`,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onRunbookReady: (data) => {
+        useStore.getState().setActiveModule('deploy_operate');
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'version',
+          content: 'Operational runbook generated',
+          versionLabel: 'Runbook v1',
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onDeployPlanReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: `Deployment checklist: ${data.checklist.length} items across pre-deploy, deploy, post-deploy`,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onOpsChecksReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: `${data.playbooks.length} incident playbooks + ${data.slos.length} SLOs defined`,
           timestamp: new Date().toISOString(),
         });
       },
