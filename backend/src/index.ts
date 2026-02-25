@@ -3,6 +3,7 @@ import type { AppEnv, GoalType } from './env';
 import { parseAllowedOrigins, resolveAllowedOrigin } from './env';
 import { handleStage2Route } from './stage2/routes';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { createStripeService } from './stripe';
 
 export type Env = AppEnv;
 
@@ -92,6 +93,9 @@ export default {
         }
         if (path.match(/^\/api\/tasks\/[\w-]+\/intake$/) && request.method === 'POST') {
           return handleTaskIntake(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/payment-intent$/) && request.method === 'POST') {
+          return handleCreatePaymentIntent(request, path.split('/')[3], env, requestContext);
         }
         if (path.match(/^\/api\/tasks\/[\w-]+\/replan$/) && request.method === 'POST') {
           return handleTaskReplan(request, path.split('/')[3], env, requestContext);
@@ -803,6 +807,36 @@ async function handleTaskIntake(
   );
   const result = await resp.json();
   return json(request, env, result);
+}
+
+async function handleCreatePaymentIntent(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const body = (await request.json()) as { amountCents: number };
+  const amountCents = body.amountCents;
+  if (!amountCents || amountCents < 50) {
+    return json(request, env, { error: 'Invalid amount' }, 400);
+  }
+
+  const task = await env.DB.prepare('SELECT id FROM tasks WHERE id = ? AND user_id = ?')
+    .bind(taskId, requestContext.userId)
+    .first();
+  if (!task) return json(request, env, { error: 'Task not found' }, 404);
+
+  const stripeService = createStripeService(env.STRIPE_SECRET_KEY!);
+  const pi = await stripeService.createPaymentIntent(amountCents, taskId, requestContext.userId);
+
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    'INSERT INTO build_payments (id, task_id, user_id, stripe_payment_intent_id, amount_cents, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  )
+    .bind(crypto.randomUUID(), taskId, requestContext.userId, pi.id, amountCents, 'pending', now, now)
+    .run();
+
+  return json(request, env, { clientSecret: pi.client_secret, publishableKey: env.STRIPE_PUBLISHABLE_KEY });
 }
 
 async function handleTaskReplan(
