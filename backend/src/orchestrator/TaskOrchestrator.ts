@@ -346,6 +346,7 @@ export class TaskOrchestrator extends DurableObject {
   private readonly anthropicCircuitWindowMs = 60_000;
   private readonly anthropicCircuitCooldownMs = 30_000;
   private readonly estimatedCentsPerToken = 0.0008;
+  private static readonly MAX_BUILD_RETRIES = 2;
 
   constructor(ctx: DurableObjectState, env: AppEnv) {
     super(ctx, env);
@@ -495,76 +496,131 @@ export class TaskOrchestrator extends DurableObject {
 
       const maxCycles = this.resolveMaxCycles();
 
-      while (this.state.iterationCycle < maxCycles) {
-        if (this.aborted) throw new Error('Task cancelled');
+      let retryContext = '';
+      for (let buildAttempt = 1; buildAttempt <= TaskOrchestrator.MAX_BUILD_RETRIES + 1; buildAttempt++) {
+        try {
+          // Reset iteration state for retry attempts
+          if (buildAttempt > 1) {
+            this.state.iterationCycle = 0;
+            this.state.plan = null;
+            this.state.currentStep = 0;
+            this.state.totalSteps = 0;
+            this.state.activePhase = 'define';
+            this.state.checkpointState = 'running';
+            this.broadcast('status', {
+              status: 'planning',
+              message: `Build retry attempt ${buildAttempt}/${TaskOrchestrator.MAX_BUILD_RETRIES + 1}...`,
+              stepNumber: 0,
+              totalSteps: 0,
+              activePhase: 'define' as Phase,
+              checkpointState: 'running' as CheckpointState,
+            });
+          }
 
-        this.state.iterationCycle += 1;
-        const cycle = this.state.iterationCycle;
-        this.state.status = 'planning';
-        this.state.activePhase = 'define';
-        this.state.checkpointState = 'running';
-        this.state.currentStep = 0;
-        this.state.totalSteps = 0;
+          while (this.state.iterationCycle < maxCycles) {
+            if (this.aborted) throw new Error('Task cancelled');
 
-        this.broadcast('status', {
-          status: 'planning',
-          message: `Planning cycle ${cycle}/${maxCycles}...`,
-          stepNumber: this.state.currentStep,
-          totalSteps: this.state.totalSteps,
-          activePhase: this.state.activePhase,
-          checkpointState: this.state.checkpointState,
-        });
-        await this.emitCoordinatorStatus('running', `Planning cycle ${cycle}/${maxCycles}.`, {
-          cycle,
-          maxCycles,
-        });
+            this.state.iterationCycle += 1;
+            const cycle = this.state.iterationCycle;
+            this.state.status = 'planning';
+            this.state.activePhase = 'define';
+            this.state.checkpointState = 'running';
+            this.state.currentStep = 0;
+            this.state.totalSteps = 0;
 
-        const plan = await this.plan(cycle);
-        this.state.plan = plan;
-        this.state.totalSteps = plan.steps.length;
-        this.state.status = 'executing';
-        this.broadcast('plan', {
-          plan,
-          totalSteps: this.state.totalSteps,
-          cycle,
-          maxCycles,
-        });
-        await this.persist();
+            this.broadcast('status', {
+              status: 'planning',
+              message: `Planning cycle ${cycle}/${maxCycles}...`,
+              stepNumber: this.state.currentStep,
+              totalSteps: this.state.totalSteps,
+              activePhase: this.state.activePhase,
+              checkpointState: this.state.checkpointState,
+            });
+            await this.emitCoordinatorStatus('running', `Planning cycle ${cycle}/${maxCycles}.`, {
+              cycle,
+              maxCycles,
+            });
 
-        await this.runExecutionCycle(cycle);
+            const plan = await this.plan(cycle, retryContext);
+            this.state.plan = plan;
+            this.state.totalSteps = plan.steps.length;
+            this.state.status = 'executing';
+            this.broadcast('plan', {
+              plan,
+              totalSteps: this.state.totalSteps,
+              cycle,
+              maxCycles,
+            });
+            await this.persist();
 
-        if (this.state.checkpointMode === 'phase') {
-          await this.checkpoint('deliver');
-        }
+            await this.runExecutionCycle(cycle);
 
-        const objectiveStatus = await this.evaluateObjectiveProgress(cycle);
-        if (!objectiveStatus.enabled || objectiveStatus.reached) {
-          await this.emitCoordinatorStatus('running', `Objective reached in cycle ${cycle}.`, {
-            cycle,
-            reached: true,
-          });
+            if (this.state.checkpointMode === 'phase') {
+              await this.checkpoint('deliver');
+            }
+
+            const objectiveStatus = await this.evaluateObjectiveProgress(cycle);
+            if (!objectiveStatus.enabled || objectiveStatus.reached) {
+              await this.emitCoordinatorStatus('running', `Objective reached in cycle ${cycle}.`, {
+                cycle,
+                reached: true,
+              });
+              break;
+            }
+
+            if (cycle >= maxCycles) {
+              throw new Error(`Objective not reached after ${cycle} iteration cycles.`);
+            }
+
+            this.broadcast('status', {
+              status: 'executing',
+              message: `Objective not reached yet (${objectiveStatus.summary}). Starting another cycle.`,
+              stepNumber: this.state.currentStep,
+              totalSteps: this.state.totalSteps,
+              activePhase: this.state.activePhase,
+              checkpointState: this.state.checkpointState,
+            });
+
+            this.state.plan = null;
+            this.state.currentStep = 0;
+            this.state.totalSteps = 0;
+            this.state.activePhase = 'define';
+            this.state.checkpointState = 'running';
+            await this.persist();
+          }
+
+          // Build succeeded — exit retry loop
           break;
+        } catch (buildErr: unknown) {
+          const errorMsg = buildErr instanceof Error ? buildErr.message : String(buildErr);
+          const isAuthError = errorMsg.includes('authentication') || errorMsg.includes('quota');
+          const isCancellation = errorMsg.includes('Task cancelled');
+
+          if (isCancellation) throw buildErr;
+
+          if (buildAttempt > TaskOrchestrator.MAX_BUILD_RETRIES || isAuthError) {
+            await this.handleBuildFailureRefund(errorMsg);
+            this.broadcast('error', { error: `Build failed after ${buildAttempt} attempt(s): ${errorMsg}` });
+            throw buildErr;
+          }
+
+          const diagnosis = await this.diagnoseBuildFailure(errorMsg);
+          retryContext = `[RETRY ${buildAttempt}] Previous attempt failed.\nError: ${errorMsg}\nDiagnosis: ${diagnosis.rootCause}\nFix strategy: ${diagnosis.fixStrategy}\nDo not repeat the approach that caused the previous failure.\n\n`;
+
+          await this.appEnv.DB.prepare(
+            'INSERT INTO build_retry_log (id, task_id, attempt, error_summary, diagnosis, fix_strategy, outcome, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          ).bind(
+            crypto.randomUUID(), this.state.taskId, buildAttempt,
+            errorMsg.slice(0, 500), diagnosis.rootCause, diagnosis.fixStrategy,
+            'retrying', new Date().toISOString()
+          ).run();
+
+          await this.emitCoordinatorStatus('running', `Build attempt ${buildAttempt} failed, retrying with diagnosis.`, {
+            attempt: buildAttempt,
+            rootCause: diagnosis.rootCause,
+            fixStrategy: diagnosis.fixStrategy,
+          });
         }
-
-        if (cycle >= maxCycles) {
-          throw new Error(`Objective not reached after ${cycle} iteration cycles.`);
-        }
-
-        this.broadcast('status', {
-          status: 'executing',
-          message: `Objective not reached yet (${objectiveStatus.summary}). Starting another cycle.`,
-          stepNumber: this.state.currentStep,
-          totalSteps: this.state.totalSteps,
-          activePhase: this.state.activePhase,
-          checkpointState: this.state.checkpointState,
-        });
-
-        this.state.plan = null;
-        this.state.currentStep = 0;
-        this.state.totalSteps = 0;
-        this.state.activePhase = 'define';
-        this.state.checkpointState = 'running';
-        await this.persist();
       }
 
       this.state.status = 'completed';
@@ -911,6 +967,39 @@ export class TaskOrchestrator extends DurableObject {
     this.state.outputData.coordinatorEscalation = escalation;
     await this.emitCoordinatorStatus('escalated', `Repeated failure detected: ${errorMessage}`, escalation);
     this.broadcast('coordinator_escalation', escalation);
+  }
+
+  private async diagnoseBuildFailure(errorMsg: string): Promise<{ rootCause: string; fixStrategy: string }> {
+    try {
+      const response = await this.callAnthropic({
+        model: 'claude-haiku-4-5-20251001',
+        max_tokens: 256,
+        messages: [{
+          role: 'user',
+          content: `A web app build failed with this error:\n\n${errorMsg.slice(0, 1000)}\n\nRespond with JSON only: {"rootCause": "...", "fixStrategy": "..."}`,
+        }],
+      });
+      const text = (response.content?.[0] as { text: string })?.text ?? '';
+      return JSON.parse(text.match(/\{[\s\S]*\}/)?.[0] ?? '{}');
+    } catch {
+      return { rootCause: 'Unknown error', fixStrategy: 'Simplify the implementation and avoid complex dependencies' };
+    }
+  }
+
+  private async handleBuildFailureRefund(errorMsg: string): Promise<void> {
+    try {
+      const payment = await this.appEnv.DB.prepare(
+        'SELECT stripe_payment_intent_id FROM build_payments WHERE task_id = ? AND status = ?'
+      ).bind(this.state!.taskId, 'succeeded').first() as { stripe_payment_intent_id: string } | null;
+
+      if (payment) {
+        const stripeService = createStripeService(this.appEnv.STRIPE_SECRET_KEY!);
+        await stripeService.issueRefund(payment.stripe_payment_intent_id);
+        await this.appEnv.DB.prepare(
+          'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ?'
+        ).bind('refunded', new Date().toISOString(), payment.stripe_payment_intent_id).run();
+      }
+    } catch { /* Refund failure should not mask the original build error */ }
   }
 
   private resolveMaxCycles(): number {
@@ -2069,7 +2158,7 @@ RULES:
     }
   }
 
-  private async plan(cycle: number): Promise<NonNullable<TaskState['plan']>> {
+  private async plan(cycle: number, retryContext?: string): Promise<NonNullable<TaskState['plan']>> {
     const objective = this.state?.requirements.objective;
     const objectiveContext = objective
       ? `OBJECTIVE:
@@ -2094,6 +2183,7 @@ INPUTS: ${JSON.stringify(this.state!.inputs)}
 ${objectiveContext}
 ${autonomousContext}
 ${squadContext}
+${retryContext ? `\nRETRY CONTEXT:\n${retryContext}` : ''}
 
 Create a plan with 5-12 concrete steps using these actions:
 - search: Search web for information
