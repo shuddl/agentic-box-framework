@@ -45,6 +45,8 @@ interface IntakeQuestion {
   id: string;
   resolves: string;
   question: string;
+  type?: 'freeform' | 'single_choice' | 'philosophy';
+  required?: boolean;
   isPhilosophyQuestion?: boolean;
   options: IntakeOption[];
 }
@@ -100,6 +102,14 @@ interface CanonicalPrd {
   successDefinition: string;
 }
 
+interface PitchDeckVariant {
+  investorType: string;
+  label: string;
+  narrativeEmphasis: string;
+  slideOrder: string[];
+  callToAction: string;
+}
+
 interface Classification {
   appType: string;
   complexity: 'simple' | 'medium' | 'complex';
@@ -112,6 +122,7 @@ interface Classification {
   estimatedTokens: number;
   priceCents: number;
   suggestedPhilosophy: DesignPhilosophy;
+  buildType?: 'general' | 'pitch_deck';
 }
 
 interface CriterionResult {
@@ -1273,6 +1284,7 @@ Respond ONLY with JSON (no markdown fences):
   "missingRequirements": [],
   "estimatedTokens": 60000,
   "suggestedPhilosophy": "void_glass",
+  "buildType": "general|pitch_deck",
   "rationale": "one sentence"
 }
 
@@ -1304,7 +1316,7 @@ PHILOSOPHY SELECTION:
     const estimatedTokens = (raw.estimatedTokens as number) || tokensByComplexity[complexity];
     const priceCents = Math.round(estimatedTokens * PRICE_PER_TOKEN_CENTS);
 
-    return {
+    const parsed: Classification = {
       appType: (raw.appType as string) || 'web_app',
       complexity,
       hasDataLayer: Boolean(raw.hasDataLayer),
@@ -1319,7 +1331,48 @@ PHILOSOPHY SELECTION:
         (raw.suggestedPhilosophy as DesignPhilosophy) ||
         PHILOSOPHY_AUTO_SELECT[raw.appType as string] ||
         'void_glass',
+      buildType: (raw.buildType as 'general' | 'pitch_deck') || 'general',
     };
+
+    // Pitch deck detection override — keyword signals in the instruction
+    const PITCH_DECK_SIGNALS = [
+      'pitch deck', 'investor deck', 'fundraising deck', 'seed deck',
+      'series a deck', 'investor presentation', 'raise funding',
+      'raise capital', 'vc deck',
+    ];
+    const instructionLower = this.state!.instruction.toLowerCase();
+    const isPitchDeck = PITCH_DECK_SIGNALS.some(s => instructionLower.includes(s));
+    if (isPitchDeck) {
+      parsed.buildType = 'pitch_deck';
+      parsed.ambiguityScore = Math.min(parsed.ambiguityScore, 2);
+    }
+
+    return parsed;
+  }
+
+  private getPitchDeckQuestions(answeredIds: string[]): IntakeQuestion[] {
+    const allQuestions: IntakeQuestion[] = [
+      { id: 'company_name', resolves: 'company identity', question: 'What is your company name and one-line description?', type: 'freeform', required: true, options: [] },
+      { id: 'problem', resolves: 'problem definition', question: 'What specific problem do you solve, and who suffers from it most?', type: 'freeform', required: true, options: [] },
+      { id: 'solution', resolves: 'solution clarity', question: 'What is your solution and key differentiator?', type: 'freeform', required: true, options: [] },
+      { id: 'market', resolves: 'market sizing', question: 'What is your target market size? (rough TAM/SAM/SOM OK)', type: 'freeform', required: true, options: [] },
+      { id: 'traction', resolves: 'traction evidence', question: 'What traction do you have so far? (revenue, users, LOIs, waitlist)', type: 'freeform', required: true, options: [] },
+      { id: 'team', resolves: 'team credibility', question: 'Who are the founders and why are you the right team?', type: 'freeform', required: true, options: [] },
+      { id: 'ask', resolves: 'fundraising details', question: 'How much are you raising and what will you use it for?', type: 'freeform', required: true, options: [] },
+      { id: 'investor_type', resolves: 'audience targeting', question: 'Who are you primarily pitching?', type: 'single_choice', required: true, options: [
+        { id: 'seed', label: 'Seed / Pre-seed', description: 'Angel investors, pre-seed funds, YC' },
+        { id: 'series_a', label: 'Series A / Growth', description: 'Institutional VCs with >$20M fund' },
+        { id: 'strategic', label: 'Strategic / Corp Dev', description: 'Corporate partners, potential acquirers' },
+      ]},
+      { id: 'design_philosophy', resolves: 'visual design direction', question: 'Choose the visual aesthetic for your deck', type: 'philosophy', required: true, isPhilosophyQuestion: true, options: [
+        { id: 'void_glass', label: 'Void Glass', description: 'Dark, precise, glass surfaces — like Linear or Vercel' },
+        { id: 'editorial_precision', label: 'Editorial', description: 'Clean, white, typographic — like Stripe or Apple' },
+        { id: 'raw_signal', label: 'Raw Signal', description: 'Bold, black borders, hard shadows — brutalist & confident' },
+        { id: 'terra_warmth', label: 'Terra Warmth', description: 'Warm, organic, serif — like Aesop or DTC brands' },
+        { id: 'neon_flux', label: 'Neon Flux', description: 'Dark, neon glows, gradient mesh — cutting-edge AI/tech' },
+      ]},
+    ];
+    return allQuestions.filter(q => !answeredIds.includes(q.id));
   }
 
   private async generateIntakeQuestions(
@@ -1523,6 +1576,91 @@ RULES:
     };
   }
 
+  private async generatePitchDeckPrd(
+    classification: Classification,
+    answers: IntakeAnswer[]
+  ): Promise<CanonicalPrd & { variants?: PitchDeckVariant[] }> {
+    const answerMap = Object.fromEntries(
+      answers.map((a) => [a.questionId, a.freeformNote || a.selectedOption])
+    );
+    const philosophy = (answerMap.design_philosophy || 'editorial_precision') as DesignPhilosophy;
+    const investorType = answerMap.investor_type || 'seed';
+    const estimatedTokens = 80000;
+    const priceCents = Math.round(estimatedTokens * PRICE_PER_TOKEN_CENTS);
+
+    const PITCH_DECK_PRD_PROMPT = `You are an expert startup pitch deck architect. Given the founder's answers, generate a canonical pitch deck PRD.
+
+FOUNDER ANSWERS:
+${Object.entries(answerMap).map(([k, v]) => `${k}: ${v}`).join('\n')}
+
+INVESTOR TARGET: ${investorType}
+DESIGN PHILOSOPHY: ${philosophy}
+
+Generate a JSON object with these exact fields:
+{
+  "productName": "Company name",
+  "oneLiner": "One-line description (under 10 words)",
+  "designPhilosophy": "${philosophy}",
+  "hasDataLayer": false,
+  "hasAuth": false,
+  "pages": [{"name": "Pitch Deck", "route": "/deck", "purpose": "Main pitch deck presentation", "sections": [{"name": "title", "description": "Title slide"}, {"name": "problem", "description": "Problem statement"}, {"name": "solution", "description": "Solution overview"}, {"name": "why_now", "description": "Why now timing"}, {"name": "market", "description": "Market size"}, {"name": "product", "description": "Product demo"}, {"name": "traction", "description": "Traction metrics"}, {"name": "business_model", "description": "Business model"}, {"name": "team", "description": "Team slide"}, {"name": "ask", "description": "The ask"}], "priority": "must_have"}],
+  "phaseGates": [
+    {"phase": 1, "name": "Narrative & Layout", "description": "Slide structure and narrative flow", "deliverables": ["All slides structured", "Navigation working"], "acceptanceCriteria": ["All 10 slides present and logically ordered", "Deck navigates with keyboard arrows"], "checkpoint": true},
+    {"phase": 2, "name": "Visual Polish", "description": "Design system and visual refinement", "deliverables": ["Design tokens applied", "Typography finalized"], "acceptanceCriteria": ["Design philosophy applied consistently", "No placeholder text"], "checkpoint": true},
+    {"phase": 3, "name": "PDF Export", "description": "Export and delivery", "deliverables": ["PDF generation", "Download link"], "acceptanceCriteria": ["PDF download link works", "All slides render correctly in PDF"], "checkpoint": true}
+  ],
+  "outOfScope": ["Backend deployment", "Real payments", "CRM integrations"],
+  "successDefinition": "Founder can present a polished, investor-ready deck with variant support",
+  "variants": [
+    {
+      "investorType": "seed",
+      "label": "Seed / Pre-seed",
+      "narrativeEmphasis": "Team-forward. Lead with why you. Vision-large. Traction secondary.",
+      "slideOrder": ["title","team","problem","solution","why_now","market","product","traction","business_model","ask"],
+      "callToAction": "We are raising $X to reach [milestone] in [timeframe]."
+    },
+    {
+      "investorType": "series_a",
+      "label": "Series A / Growth",
+      "narrativeEmphasis": "Metrics-forward. Lead with traction. Unit economics visible. GTM clear.",
+      "slideOrder": ["title","traction","problem","solution","market","business_model","product","team","why_now","ask"],
+      "callToAction": "We are raising $X to 3x revenue in 18 months via [channel]."
+    },
+    {
+      "investorType": "strategic",
+      "label": "Strategic / Corp Dev",
+      "narrativeEmphasis": "Synergy-forward. Lead with roadmap alignment. Partnership angle. Integration story.",
+      "slideOrder": ["title","problem","solution","product","market","traction","roadmap","team","why_now","ask"],
+      "callToAction": "Together we can [strategic outcome] by [date]."
+    }
+  ]
+}
+
+Return JSON only. No markdown.`;
+
+    const response = await this.claude(PITCH_DECK_PRD_PROMPT, 3000);
+
+    const raw = this.parseJsonObject(response.text, 'pitch deck PRD') as Record<string, unknown>;
+
+    return {
+      version: '1.0',
+      productName: (raw.productName as string) || 'My Pitch Deck',
+      oneLiner: (raw.oneLiner as string) || this.state!.instruction.slice(0, 100),
+      pages: (raw.pages as PrdPage[]) || [],
+      designPhilosophy: philosophy,
+      designTokens: DESIGN_TOKENS[philosophy] || DESIGN_TOKENS.void_glass,
+      fontImports: FONT_IMPORTS[philosophy] || FONT_IMPORTS.void_glass,
+      hasDataLayer: false,
+      hasAuth: false,
+      phaseGates: (raw.phaseGates as PhaseGate[]) || [],
+      estimatedTokens,
+      priceCents,
+      outOfScope: (raw.outOfScope as string[]) || [],
+      successDefinition: (raw.successDefinition as string) || '',
+      variants: (raw.variants as PitchDeckVariant[]) || [],
+    };
+  }
+
   private async evaluatePhase(phaseGate: PhaseGate, previewUrl: string): Promise<CriterionResult[]> {
     const prd = this.state!.intakeState?.canonicalPrd;
     if (!prd) {
@@ -1655,8 +1793,10 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     intake.classification = classification;
     await this.persist();
 
-    // Smart shortcut for unambiguous requests
-    if (classification.ambiguityScore <= 2 && classification.missingRequirements.length === 0) {
+    const isPitchDeck = classification.buildType === 'pitch_deck';
+
+    // Smart shortcut for unambiguous requests (skip for pitch decks — always need narrative arc questions)
+    if (!isPitchDeck && classification.ambiguityScore <= 2 && classification.missingRequirements.length === 0) {
       const prd = await this.generateCanonicalPrd(classification, []);
       intake.canonicalPrd = prd;
       await this.persist();
@@ -1674,10 +1814,12 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
 
     // Question rounds
     let round = 1;
-    const maxRounds = 2;
+    const maxRounds = isPitchDeck ? 3 : 2;
 
     while (round <= maxRounds) {
-      const questions = await this.generateIntakeQuestions(classification, intake.answers);
+      const questions = isPitchDeck
+        ? this.getPitchDeckQuestions(intake.answers.map(a => a.questionId))
+        : await this.generateIntakeQuestions(classification, intake.answers);
       if (questions.length === 0) break;
 
       this.broadcast('intake_question', {
@@ -1705,7 +1847,9 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     // Generate + confirm PRD
     let prdConfirmed = false;
     while (!prdConfirmed && intake.prdRevisions <= 2) {
-      const prd = await this.generateCanonicalPrd(classification, intake.answers);
+      const prd = isPitchDeck
+        ? await this.generatePitchDeckPrd(classification, intake.answers)
+        : await this.generateCanonicalPrd(classification, intake.answers);
       intake.canonicalPrd = prd;
       intake.prdRevisions++;
       await this.persist();
