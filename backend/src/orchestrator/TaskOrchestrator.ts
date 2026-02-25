@@ -8,6 +8,7 @@ import type { DeckResearch } from '../pitch-deck/types';
 import { PRD_OUTLINE_PROMPT, PRD_DRAFT_PROMPT, COMPETITIVE_ANALYSIS_PROMPT, getPrdIntakeQuestions } from '../prd-studio/orchestrator';
 import { checkAmbiguityScore } from '../prd-studio/evaluators';
 import { computeIceScore, getGrowthLabIntakeQuestions, FUNNEL_DIAGNOSIS_PROMPT, EXPERIMENT_GENERATOR_PROMPT, AD_CREATIVE_PROMPT } from '../growth-lab/orchestrator';
+import { getOperateIntakeQuestions, RUNBOOK_PROMPT, DEPLOYMENT_CHECKLIST_PROMPT, INCIDENT_PLAYBOOK_PROMPT, SLO_PROMPT } from '../operate/orchestrator';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -136,7 +137,7 @@ interface Classification {
   estimatedTokens: number;
   priceCents: number;
   suggestedPhilosophy: DesignPhilosophy;
-  buildType?: 'general' | 'pitch_deck' | 'prd_studio' | 'growth_lab';
+  buildType?: 'general' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate';
 }
 
 interface CriterionResult {
@@ -1334,7 +1335,7 @@ Respond ONLY with JSON (no markdown fences):
   "missingRequirements": [],
   "estimatedTokens": 60000,
   "suggestedPhilosophy": "void_glass",
-  "buildType": "general|pitch_deck|growth_lab",
+  "buildType": "general|pitch_deck|growth_lab|deploy_operate",
   "rationale": "one sentence"
 }
 
@@ -1381,7 +1382,7 @@ PHILOSOPHY SELECTION:
         (raw.suggestedPhilosophy as DesignPhilosophy) ||
         PHILOSOPHY_AUTO_SELECT[raw.appType as string] ||
         'void_glass',
-      buildType: (raw.buildType as 'general' | 'pitch_deck' | 'prd_studio' | 'growth_lab') || 'general',
+      buildType: (raw.buildType as 'general' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate') || 'general',
     };
 
     // Pitch deck detection override — keyword signals in the instruction
@@ -1409,6 +1410,13 @@ PHILOSOPHY SELECTION:
     const isGrowthLab = GROWTH_SIGNALS.some(s => instructionLower.includes(s));
     if (isGrowthLab && !isPitchDeck && !isPrd) {
       parsed.buildType = 'growth_lab';
+    }
+
+    // Operate detection override — keyword signals in the instruction
+    const OPERATE_SIGNALS = ['operate', 'runbook', 'deploy', 'devops', 'monitoring', 'incident', 'slo', 'health check'];
+    const isOperate = OPERATE_SIGNALS.some(s => instructionLower.includes(s));
+    if (isOperate && !isPitchDeck && !isPrd && !isGrowthLab) {
+      parsed.buildType = 'deploy_operate';
     }
 
     return parsed;
@@ -2183,9 +2191,10 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
     const isPitchDeck = classification.buildType === 'pitch_deck';
     const isPrdStudio = classification.buildType === 'prd_studio';
     const isGrowthLab = classification.buildType === 'growth_lab';
+    const isOperate = classification.buildType === 'deploy_operate';
 
-    // Smart shortcut for unambiguous requests (skip for pitch decks, PRD studio, and growth lab — always need intake questions)
-    if (!isPitchDeck && !isPrdStudio && !isGrowthLab && classification.ambiguityScore <= 2 && classification.missingRequirements.length === 0) {
+    // Smart shortcut for unambiguous requests (skip for pitch decks, PRD studio, growth lab, and operate — always need intake questions)
+    if (!isPitchDeck && !isPrdStudio && !isGrowthLab && !isOperate && classification.ambiguityScore <= 2 && classification.missingRequirements.length === 0) {
       const prd = await this.generateCanonicalPrd(classification, []);
       intake.canonicalPrd = prd;
       await this.persist();
@@ -2210,6 +2219,12 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
     // Growth Lab flow — intake questions, funnel diagnosis, experiments, ad creative
     if (isGrowthLab) {
       await this.runGrowthLabIntake(intake);
+      return;
+    }
+
+    // Operate flow — runbook, deployment checklist, incident playbooks, SLOs
+    if (isOperate) {
+      await this.runOperateIntake(intake);
       return;
     }
 
@@ -2692,6 +2707,175 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       experiments: scoredExperiments,
       categorized,
       adCreatives,
+    });
+  }
+
+  // ─── OPERATE INTAKE ───────────────────────────────────────────────────────
+
+  private async runOperateIntake(intake: IntakeState): Promise<void> {
+    if (!this.state) return;
+
+    // Phase 1: Gather operate intake answers
+    let round = 1;
+    const maxRounds = 2;
+
+    while (round <= maxRounds) {
+      const answeredIds = intake.answers.map(a => a.questionId);
+      const rawQuestions = getOperateIntakeQuestions(answeredIds);
+      if (rawQuestions.length === 0) break;
+
+      const questions: IntakeQuestion[] = rawQuestions.map(q => ({
+        id: q.id,
+        resolves: q.id,
+        question: q.question,
+        type: q.type,
+        required: q.required,
+        options: ('options' in q && Array.isArray(q.options))
+          ? q.options as IntakeOption[]
+          : [],
+      }));
+
+      this.broadcast('intake_question', {
+        round,
+        totalRounds: maxRounds,
+        questions,
+        progress: round === 1
+          ? 'Let me understand your app and infrastructure so I can generate operational runbooks.'
+          : 'A few more details about your setup:',
+      });
+
+      await this.waitForIntakeAction(['answers']);
+      round++;
+
+      // Break early if all required questions answered
+      const answered = new Set(intake.answers.map(a => a.questionId));
+      const requiredIds = ['app_description', 'tech_stack', 'environments', 'team_size'];
+      if (requiredIds.every(id => answered.has(id))) break;
+    }
+
+    const answerMap = Object.fromEntries(
+      intake.answers.map(a => [a.questionId, a.freeformNote || a.selectedOption])
+    );
+
+    // Phase 2: Generate runbook via LLM
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Generating operational runbook...',
+      stepNumber: 1,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const runbookResponse = await this.claude(
+      RUNBOOK_PROMPT(answerMap),
+      4000
+    );
+    const runbookMd = runbookResponse.text;
+    this.broadcast('runbook_ready', { runbookUrl: '', sections: ['Environment', 'Deploy', 'Rollback', 'Dependencies'] });
+
+    // Phase 3: Generate deployment checklist
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Generating deployment checklist...',
+      stepNumber: 2,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const checkResponse = await this.claude(
+      DEPLOYMENT_CHECKLIST_PROMPT(answerMap),
+      2000
+    );
+    const checklist = JSON.parse((checkResponse.text.match(/\[[\s\S]*\]/)?.[0]) ?? '[]');
+    this.broadcast('deploy_plan_ready', { checklist });
+
+    // Phase 4: Generate incident playbooks + SLOs
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Generating incident playbooks and SLOs...',
+      stepNumber: 3,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const [playResponse, sloResponse] = await Promise.all([
+      this.claude(INCIDENT_PLAYBOOK_PROMPT(answerMap), 3000),
+      this.claude(SLO_PROMPT(answerMap), 1000),
+    ]);
+    const playbooks = JSON.parse((playResponse.text.match(/\[[\s\S]*\]/)?.[0]) ?? '[]');
+    const sloData = JSON.parse((sloResponse.text.match(/\{[\s\S]*\}/)?.[0]) ?? '{}');
+    this.broadcast('ops_checks_ready', { playbooks, slos: sloData.slos ?? [] });
+
+    // Phase 5: Persist to D1 + upload to R2
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Saving runbook and operational assets...',
+      stepNumber: 4,
+      totalSteps: 4,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    const runbookId = crypto.randomUUID();
+    const now = new Date().toISOString();
+
+    await this.appEnv.DB.prepare(
+      `INSERT INTO operate_runbooks (id, task_id, runbook_markdown, deployment_checklist_json, incident_playbooks_json, slos_json, alert_routes_json, last_generated_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        runbookId,
+        this.state.taskId,
+        runbookMd,
+        JSON.stringify(checklist),
+        JSON.stringify(playbooks),
+        JSON.stringify(sloData.slos ?? []),
+        JSON.stringify(sloData.alertRoutes ?? []),
+        now,
+        now
+      )
+      .run();
+
+    // Upload runbook markdown to R2
+    const r2Key = `deliverables/${this.state.taskId}/runbook-v1.md`;
+    await this.appEnv.WORKSPACES.put(r2Key, runbookMd, {
+      httpMetadata: { contentType: 'text/markdown' },
+    });
+
+    // Build a minimal CanonicalPrd to satisfy the intake flow
+    const minimalPrd: CanonicalPrd = {
+      version: '1.0',
+      productName: answerMap.app_description?.slice(0, 80) || 'Operate Runbook',
+      oneLiner: `Operational runbook for ${answerMap.tech_stack || 'app'}`,
+      pages: [],
+      designPhilosophy: 'editorial_precision',
+      designTokens: {},
+      fontImports: '',
+      hasDataLayer: false,
+      hasAuth: false,
+      phaseGates: [],
+      estimatedTokens: runbookResponse.raw.usage?.output_tokens || 4000,
+      priceCents: 0,
+      outOfScope: [],
+      successDefinition: '',
+    };
+
+    intake.canonicalPrd = minimalPrd;
+    intake.prdApproved = true;
+    intake.status = 'confirmed';
+    await this.persist();
+
+    this.broadcast('operate_complete', {
+      runbookId,
+      runbookMd,
+      checklist,
+      playbooks,
+      slos: sloData.slos ?? [],
+      alertRoutes: sloData.alertRoutes ?? [],
+      r2Key,
     });
   }
 
