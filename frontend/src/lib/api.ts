@@ -1104,6 +1104,9 @@ interface StreamHandlers {
   onPrdDraftReady?: (data: { prdMarkdown: string }) => void;
   onScopeRisksReady?: (data: { risks: Array<{ id: string; description: string; severity: string }>; scopeWarnings: string[] }) => void;
   onPricingReady?: (data: { estimatedCostCents: number }) => void;
+  onFunnelDiagnosisReady?: (data: { funnelStages: Array<{ stage: string; value: string; dropOffPct: number }>; biggestDropOff: string; diagnosis: string }) => void;
+  onExperimentPlanReady?: (data: { experiments: Array<{ title: string; hypothesis: string; primaryMetric: string; targetValue: string; baselineValue: string; impact: number; confidence: number; ease: number; iceScore: number; status: string }> }) => void;
+  onInstrumentationTasksReady?: (data: { tasks: Array<{ id: string; description: string; priority: string }> }) => void;
 }
 
 export function streamGoal(goalId: string, handlers: StreamHandlers): () => void {
@@ -1406,6 +1409,21 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     eventSource.addEventListener('pricing_ready', (e) => {
       const data = parseEventData(e.data, { estimatedCostCents: 0 });
       if (remember('pricing_ready', data)) handlers.onPricingReady?.(data);
+    });
+
+    eventSource.addEventListener('funnel_diagnosis_ready', (e) => {
+      const data = parseEventData(e.data, { funnelStages: [], biggestDropOff: '', diagnosis: '' });
+      if (remember('funnel_diagnosis_ready', data)) handlers.onFunnelDiagnosisReady?.(data);
+    });
+
+    eventSource.addEventListener('experiment_plan_ready', (e) => {
+      const data = parseEventData(e.data, { experiments: [] });
+      if (remember('experiment_plan_ready', data)) handlers.onExperimentPlanReady?.(data);
+    });
+
+    eventSource.addEventListener('instrumentation_tasks_ready', (e) => {
+      const data = parseEventData(e.data, { tasks: [] });
+      if (remember('instrumentation_tasks_ready', data)) handlers.onInstrumentationTasksReady?.(data);
     });
 
     eventSource.addEventListener('complete', (e) => {

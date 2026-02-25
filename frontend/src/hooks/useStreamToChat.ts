@@ -486,6 +486,37 @@ export function useStreamToChat(projectId: string | null) {
           timestamp: new Date().toISOString(),
         });
       },
+
+      onFunnelDiagnosisReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: `Funnel analysis complete. Biggest drop-off: **${data.biggestDropOff}**\n\n${data.diagnosis}`,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onExperimentPlanReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'version',
+          content: `Generated ${data.experiments.length} growth experiments`,
+          versionLabel: `${data.experiments.length} experiments`,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onInstrumentationTasksReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: `Instrumentation plan: ${data.tasks.length} tracking tasks`,
+          timestamp: new Date().toISOString(),
+        });
+      },
     });
 
     return () => {
