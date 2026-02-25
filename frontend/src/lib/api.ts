@@ -714,6 +714,23 @@ export async function createPaymentIntent(
   });
 }
 
+export async function sendMeetingDebrief(
+  taskId: string,
+  meetingNotes: string,
+  investorType: string
+): Promise<{
+  initialConviction: number;
+  finalConviction: number;
+  primaryShiftDriver: string;
+  unresolvedObjection: string;
+  recommendations: Array<{ slide: string; action: string; priority: string }>;
+}> {
+  return request(`/api/tasks/${taskId}/debrief`, {
+    method: 'POST',
+    body: JSON.stringify({ meetingNotes, investorType }),
+  });
+}
+
 export async function replanGoal(goalId: string, prdDelta: string): Promise<{ accepted: boolean; id: string }> {
   return request(`/api/tasks/${goalId}/replan`, {
     method: 'POST',

@@ -119,6 +119,10 @@ export default {
           const taskId = path.split('/')[3];
           return handleExportPdf(request, taskId, env, requestContext);
         }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/debrief$/) && request.method === 'POST') {
+          const taskId = path.split('/')[3];
+          return handleMeetingDebrief(request, taskId, env, requestContext);
+        }
         if (path.match(/^\/api\/tasks\/[\w-]+\/agents$/) && request.method === 'GET') {
           return handleListTaskAgents(request, path.split('/')[3], env, requestContext);
         }
@@ -1029,6 +1033,67 @@ async function handleExportPdf(
   ).bind(crypto.randomUUID(), taskId, requestContext.userId, 'pdf', 'pitch-deck.pdf', pdfKey, downloadUrl, now).run();
 
   return json(request, env, { downloadUrl });
+}
+
+async function handleMeetingDebrief(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const body = (await request.json()) as { meetingNotes: string; investorType: string };
+  if (!body.meetingNotes?.trim()) return json(request, env, { error: 'Meeting notes required' }, 400);
+
+  const DEBRIEF_PROMPT = `You are a pitch coach analyzing a post-meeting debrief.
+
+Investor Type: ${body.investorType ?? 'Unknown'}
+Meeting Notes: ${body.meetingNotes.slice(0, 2000)}
+
+Estimate the investor's belief shift during this meeting and recommend specific deck updates.
+
+Respond JSON only:
+{
+  "initialConviction": 0.0-1.0,
+  "finalConviction": 0.0-1.0,
+  "primaryShiftDriver": "what moved the needle (or didn't)",
+  "unresolvedObjection": "the objection still standing",
+  "recommendations": [
+    {"slide": "slide name", "action": "specific change", "priority": "high|medium|low"}
+  ]
+}`;
+
+  const response = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'x-api-key': env.ANTHROPIC_API_KEY,
+      'anthropic-version': '2023-06-01',
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: 'claude-haiku-4-5-20251001',
+      max_tokens: 1000,
+      messages: [{ role: 'user', content: DEBRIEF_PROMPT }],
+    }),
+  });
+
+  const data = (await response.json()) as { content: Array<{ text: string }> };
+  const text = data.content[0]?.text ?? '{}';
+  let analysis;
+  try {
+    analysis = JSON.parse(text.match(/\{[\s\S]*\}/)?.[0] ?? '{}');
+  } catch {
+    analysis = { error: 'Could not parse analysis' };
+  }
+
+  // Store debrief in build_retry_log (reusing table for meeting debriefs)
+  await env.DB.prepare(
+    'INSERT INTO build_retry_log (id, task_id, attempt, diagnosis, outcome, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+  ).bind(crypto.randomUUID(), taskId, 0, JSON.stringify(analysis), 'debrief', new Date().toISOString()).run();
+
+  return json(request, env, analysis);
 }
 
 async function handleListHumanTasks(
