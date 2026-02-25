@@ -135,6 +135,23 @@ export default {
           const taskId = path.split('/')[3];
           return handleBrandKitUpload(request, taskId, env, requestContext);
         }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/health-checks$/) && request.method === 'GET') {
+          const taskId = path.split('/')[3];
+          const checks = await env.DB.prepare(
+            'SELECT endpoint, status_code, latency_ms, checked_at FROM health_checks WHERE task_id = ? ORDER BY checked_at DESC LIMIT 50'
+          ).bind(taskId).all();
+          const total = (checks.results ?? []).length;
+          const healthy = (checks.results ?? []).filter((c: any) => c.status_code >= 200 && c.status_code < 400).length;
+          const uptimePct = total > 0 ? Math.round((healthy / total) * 1000) / 10 : 100;
+          return json(request, env, { checks: checks.results ?? [], uptimePct });
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/redeploy$/) && request.method === 'POST') {
+          const taskId = path.split('/')[3];
+          const doId = env.TASK_ORCHESTRATOR.idFromName(taskId);
+          const stub = env.TASK_ORCHESTRATOR.get(doId);
+          await stub.fetch(new Request(`https://internal/redeploy`, { method: 'POST' }));
+          return json(request, env, { ok: true, message: 'Redeploy triggered' });
+        }
         if (path.match(/^\/api\/tasks\/[\w-]+\/debrief$/) && request.method === 'POST') {
           const taskId = path.split('/')[3];
           return handleMeetingDebrief(request, taskId, env, requestContext);

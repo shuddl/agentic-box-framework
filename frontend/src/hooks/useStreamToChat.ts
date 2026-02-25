@@ -517,6 +517,37 @@ export function useStreamToChat(projectId: string | null) {
           timestamp: new Date().toISOString(),
         });
       },
+
+      onRunbookReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'version',
+          content: 'Operational runbook generated',
+          versionLabel: 'Runbook v1',
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onDeployPlanReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: `Deployment checklist: ${data.checklist.length} items across pre-deploy, deploy, post-deploy`,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onOpsChecksReady: (data) => {
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content: `${data.playbooks.length} incident playbooks + ${data.slos.length} SLOs defined`,
+          timestamp: new Date().toISOString(),
+        });
+      },
     });
 
     return () => {

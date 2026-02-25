@@ -1107,6 +1107,9 @@ interface StreamHandlers {
   onFunnelDiagnosisReady?: (data: { funnelStages: Array<{ stage: string; value: string; dropOffPct: number }>; biggestDropOff: string; diagnosis: string }) => void;
   onExperimentPlanReady?: (data: { experiments: Array<{ title: string; hypothesis: string; primaryMetric: string; targetValue: string; baselineValue: string; impact: number; confidence: number; ease: number; iceScore: number; status: string }> }) => void;
   onInstrumentationTasksReady?: (data: { tasks: Array<{ id: string; description: string; priority: string }> }) => void;
+  onRunbookReady?: (data: { runbookUrl: string; sections: string[] }) => void;
+  onDeployPlanReady?: (data: { checklist: Array<{ phase: string; description: string; command?: string; verifyCommand?: string }> }) => void;
+  onOpsChecksReady?: (data: { playbooks: Array<{ scenario: string; detect: string; diagnose: string; mitigate: string; escalate: string; postIncident: string }>; slos: Array<{ metric: string; target: number; unit: string; window: string }> }) => void;
 }
 
 export function streamGoal(goalId: string, handlers: StreamHandlers): () => void {
@@ -1426,6 +1429,21 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
       if (remember('instrumentation_tasks_ready', data)) handlers.onInstrumentationTasksReady?.(data);
     });
 
+    eventSource.addEventListener('runbook_ready', (e) => {
+      const data = parseEventData(e.data, { runbookUrl: '', sections: [] });
+      if (remember('runbook_ready', data)) handlers.onRunbookReady?.(data);
+    });
+
+    eventSource.addEventListener('deploy_plan_ready', (e) => {
+      const data = parseEventData(e.data, { checklist: [] });
+      if (remember('deploy_plan_ready', data)) handlers.onDeployPlanReady?.(data);
+    });
+
+    eventSource.addEventListener('ops_checks_ready', (e) => {
+      const data = parseEventData(e.data, { playbooks: [], slos: [] });
+      if (remember('ops_checks_ready', data)) handlers.onOpsChecksReady?.(data);
+    });
+
     eventSource.addEventListener('complete', (e) => {
       handlers.onComplete?.(parseEventData(e.data, { status: 'completed', totalTokens: 0, duration: 0 }));
       close();
@@ -1625,6 +1643,19 @@ export async function uploadBrandKit(taskId: string, data: FormData) {
       fontFamily: string;
     };
   }>;
+}
+
+export async function getHealthChecks(taskId: string) {
+  return request<{
+    checks: Array<{ endpoint: string; status_code: number; latency_ms: number; checked_at: string }>;
+    uptimePct: number;
+  }>(`/api/tasks/${encodeURIComponent(taskId)}/health-checks`);
+}
+
+export async function triggerRedeploy(taskId: string) {
+  return request<{ ok: boolean; message: string }>(`/api/tasks/${encodeURIComponent(taskId)}/redeploy`, {
+    method: 'POST',
+  });
 }
 
 export { API_BASE };
