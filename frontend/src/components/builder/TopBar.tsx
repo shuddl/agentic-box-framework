@@ -14,86 +14,122 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
   const previewMode = useStore((s) => s.previewMode);
   const setPreviewMode = useStore((s) => s.setPreviewMode);
   const previewUrl = useStore((s) => s.previewUrl);
+  const mobilePane = useStore((s) => s.mobilePane);
+  const setMobilePane = useStore((s) => s.setMobilePane);
 
   return (
-    <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border)] bg-[var(--bg-secondary)] px-3">
+    <header className="flex h-11 shrink-0 items-center justify-between border-b-2 border-[var(--border-strong)] bg-[var(--bg-primary)] px-4">
       {/* Left */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-3">
         {selectedProjectId ? (
           <>
             <button
               onClick={() => setSelectedProject(null)}
-              className="rounded-md p-1.5 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-              title="Back to projects"
+              className="flex h-7 w-7 items-center justify-center border border-[var(--border)] text-[var(--text-secondary)] transition-all hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] active:scale-95"
+              aria-label="Back to projects"
             >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                <path d="M10 4L6 8l4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                <path d="M9 3L5 7l4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
               </svg>
             </button>
-            <span className="text-sm font-medium text-[var(--text-primary)] truncate max-w-[200px]">
+            <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-[var(--text-primary)] truncate max-w-[180px] md:max-w-[300px]">
               {projectTitle || 'Untitled'}
             </span>
           </>
         ) : (
-          <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent)]">
-              <span className="text-xs font-bold text-white">A</span>
+          <div className="flex items-center gap-3">
+            <div className="flex h-6 w-6 items-center justify-center border-2 border-[var(--accent)]">
+              <span className="font-mono text-[10px] font-bold text-[var(--accent)]">A</span>
             </div>
-            <span className="text-sm font-semibold text-[var(--text-primary)]">AgentBox</span>
+            <span className="font-mono text-[11px] uppercase tracking-[0.2em] text-[var(--text-primary)]">
+              AgentBox
+            </span>
           </div>
         )}
       </div>
 
-      {/* Center — view toggle (only in builder) */}
-      {selectedProjectId && (
-        <div className="flex items-center gap-0.5 rounded-lg bg-[var(--bg-tertiary)] p-0.5">
-          <button
-            onClick={() => setPreviewMode('preview')}
-            className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-all ${
-              previewMode === 'preview'
-                ? 'bg-[var(--surface-hover)] text-[var(--text-primary)]'
-                : 'text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]'
-            }`}
-          >
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-              <circle cx="6" cy="6" r="2" stroke="currentColor" strokeWidth="1.2" />
-              <path d="M1 6s2-4 5-4 5 4 5 4-2 4-5 4-5-4-5-4z" stroke="currentColor" strokeWidth="1.2" />
-            </svg>
-            Preview
-          </button>
-          <button
-            onClick={() => setPreviewMode('code')}
-            className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-all ${
-              previewMode === 'code'
-                ? 'bg-[var(--surface-hover)] text-[var(--text-primary)]'
-                : 'text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]'
-            }`}
-          >
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-              <path d="M4 3L1 6l3 3M8 3l3 3-3 3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            Code
-          </button>
-        </div>
-      )}
+      {/* Center — view toggle + mobile pane toggle */}
+      <div className="flex items-center gap-2">
+        {selectedProjectId && (
+          <>
+            {/* Mobile pane toggle */}
+            <div className="flex md:hidden">
+              <button
+                onClick={() => setMobilePane(mobilePane === 'chat' ? 'preview' : 'chat')}
+                className="flex h-7 items-center gap-1 border border-[var(--border)] px-2 font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] active:scale-95"
+              >
+                {mobilePane === 'chat' ? (
+                  <>
+                    <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                      <circle cx="5" cy="5" r="2" stroke="currentColor" strokeWidth="1" />
+                      <path d="M0 5s2-4 5-4 5 4 5 4-2 4-5 4-5-4-5-4z" stroke="currentColor" strokeWidth="1" />
+                    </svg>
+                    Preview
+                  </>
+                ) : (
+                  <>
+                    <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                      <path d="M1 2h8M1 5h5M1 8h6" stroke="currentColor" strokeWidth="1" strokeLinecap="square" />
+                    </svg>
+                    Chat
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Desktop view toggle */}
+            <div className="hidden md:flex items-center">
+              {(['preview', 'code'] as const).map((v) => (
+                <button
+                  key={v}
+                  onClick={() => setPreviewMode(v)}
+                  className={`
+                    flex items-center gap-1.5 px-3 py-1 font-mono text-[10px] uppercase tracking-[0.15em] border-y border-r first:border-l transition-all
+                    ${previewMode === v
+                      ? 'border-[var(--border-strong)] bg-[var(--text-primary)] text-[var(--bg-primary)]'
+                      : 'border-[var(--border)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                    }
+                  `}
+                >
+                  {v === 'preview' && (
+                    <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                      <circle cx="5" cy="5" r="2" stroke="currentColor" strokeWidth="1" />
+                      <path d="M0 5s2-4 5-4 5 4 5 4-2 4-5 4-5-4-5-4z" stroke="currentColor" strokeWidth="1" />
+                    </svg>
+                  )}
+                  {v === 'code' && (
+                    <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                      <path d="M3 2L0 5l3 3M7 2l3 3-3 3" stroke="currentColor" strokeWidth="1" strokeLinecap="square" />
+                    </svg>
+                  )}
+                  {v}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
 
       {/* Right */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-3">
         {selectedProjectId && previewUrl && (
           <a
             href={previewUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+            className="group flex items-center gap-1.5 border-2 border-[var(--border-strong)] px-3 py-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-primary)] transition-all hover:bg-[var(--text-primary)] hover:text-[var(--bg-primary)] active:scale-95"
           >
             Publish
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5">
+              <path d="M3 7L7 3M7 3H4M7 3v3" stroke="currentColor" strokeWidth="1" strokeLinecap="square" />
+            </svg>
           </a>
         )}
         {clerkEnabled && (
           <>
             <SignedOut>
               <SignInButton mode="modal">
-                <button className="rounded-md border border-[var(--border-hover)] px-3 py-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]">
+                <button className="border border-[var(--border)] px-3 py-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]">
                   Sign in
                 </button>
               </SignInButton>
@@ -103,6 +139,9 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
             </SignedIn>
           </>
         )}
+
+        {/* Red status indicator */}
+        <div className="h-2.5 w-2.5 bg-[var(--accent)] animate-pulse-dot" />
       </div>
     </header>
   );

@@ -26,6 +26,8 @@ export default function ChatInput({
 }: ChatInputProps) {
   const [input, setInput] = useState('');
   const [goalType, setGoalType] = useState<GoalType>('build');
+  const [planMode, setPlanMode] = useState(false);
+  const [showActions, setShowActions] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const handleSend = useCallback(() => {
@@ -58,16 +60,17 @@ export default function ChatInput({
     <div
       className={`
         flex flex-col gap-2
-        ${isCentered ? 'w-full max-w-2xl mx-auto' : 'w-full'}
+        ${isCentered ? 'w-full max-w-3xl mx-auto' : 'w-full'}
       `}
     >
       <div
         className={`
-          flex items-end gap-2 rounded-xl border border-[var(--border-hover)] bg-[var(--bg-tertiary)]
+          relative flex flex-col border-2 border-[var(--border-strong)] bg-[var(--bg-secondary)]
           transition-colors focus-within:border-[var(--accent)]
-          ${isCentered ? 'p-3 shadow-lg shadow-black/20' : 'p-2'}
+          ${isCentered ? 'p-0' : 'p-0'}
         `}
       >
+        {/* Textarea */}
         <textarea
           ref={textareaRef}
           value={input}
@@ -75,48 +78,113 @@ export default function ChatInput({
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
           disabled={disabled}
-          rows={1}
+          rows={isCentered ? 3 : 1}
           className={`
-            flex-1 resize-none bg-transparent text-[var(--text-primary)] placeholder-[var(--text-tertiary)]
-            outline-none
-            ${isCentered ? 'text-base py-1' : 'text-sm py-0.5'}
+            w-full resize-none bg-transparent text-[var(--text-primary)] placeholder-[var(--text-tertiary)]
+            outline-none px-4
+            ${isCentered ? 'text-base py-4' : 'text-sm py-3'}
           `}
         />
 
-        {showGoalTypes && (
-          <div className="flex items-center gap-0.5 rounded-lg bg-[var(--bg-hover)] p-0.5">
-            {GOAL_TYPES.map((t) => (
+        {/* Bottom toolbar */}
+        <div className="flex items-center justify-between border-t border-[var(--border)] px-2 py-1.5">
+          <div className="flex items-center gap-1">
+            {/* [+] Action button */}
+            <div className="relative">
               <button
-                key={t.key}
-                onClick={() => setGoalType(t.key)}
-                className={`
-                  px-2.5 py-1 rounded-md text-xs font-medium transition-all
-                  ${goalType === t.key
-                    ? 'bg-[var(--accent)] text-white shadow-sm'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }
-                `}
+                onClick={() => setShowActions(!showActions)}
+                className="flex h-7 w-7 items-center justify-center border border-[var(--border)] text-[var(--text-secondary)] transition-all hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] active:scale-95"
+                aria-label="Actions menu"
               >
-                {t.label}
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                  <path d="M7 3v8M3 7h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
+                </svg>
               </button>
-            ))}
-          </div>
-        )}
 
-        <button
-          onClick={handleSend}
-          disabled={disabled || !input.trim()}
-          className={`
-            flex items-center justify-center rounded-lg bg-[var(--accent)] text-white
-            transition-all hover:bg-[var(--accent-hover)] disabled:opacity-30 disabled:cursor-not-allowed
-            ${isCentered ? 'w-9 h-9' : 'w-8 h-8'}
-          `}
-          aria-label="Send"
-        >
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-            <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
+              {/* Actions dropdown */}
+              {showActions && (
+                <div className="absolute bottom-full left-0 mb-1 w-44 border-2 border-[var(--border-strong)] bg-[var(--bg-primary)] py-1 z-50 animate-message-enter">
+                  <button
+                    onClick={() => setShowActions(false)}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                      <path d="M6 1v6M3 4l3-3 3 3M1 8v2h10V8" stroke="currentColor" strokeWidth="1" strokeLinecap="square" />
+                    </svg>
+                    Attach file
+                  </button>
+                  <button
+                    onClick={() => setShowActions(false)}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                      <path d="M1 6h10M8 3l3 3-3 3" stroke="currentColor" strokeWidth="1" strokeLinecap="square" />
+                    </svg>
+                    Import URL
+                  </button>
+                  <button
+                    onClick={() => setShowActions(false)}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                      <rect x="1" y="1" width="10" height="10" stroke="currentColor" strokeWidth="1" fill="none" />
+                      <path d="M4 4h4M4 6h4M4 8h2" stroke="currentColor" strokeWidth="1" />
+                    </svg>
+                    Templates
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Plan toggle */}
+            <button
+              onClick={() => setPlanMode(!planMode)}
+              className={`
+                flex h-7 items-center gap-1 px-2 border font-mono text-[10px] uppercase tracking-[0.15em] transition-all active:scale-95
+                ${planMode
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border)] text-[var(--text-tertiary)] hover:border-[var(--border-hover)] hover:text-[var(--text-secondary)]'
+                }
+              `}
+            >
+              Plan
+            </button>
+
+            {/* Goal type selector */}
+            {showGoalTypes && (
+              <div className="flex items-center gap-0 ml-1">
+                {GOAL_TYPES.map((t) => (
+                  <button
+                    key={t.key}
+                    onClick={() => setGoalType(t.key)}
+                    className={`
+                      px-2 py-1 font-mono text-[10px] uppercase tracking-[0.15em] border-y border-r first:border-l transition-all
+                      ${goalType === t.key
+                        ? 'border-[var(--border-strong)] bg-[var(--text-primary)] text-[var(--bg-primary)]'
+                        : 'border-[var(--border)] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                      }
+                    `}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Send button */}
+          <button
+            onClick={handleSend}
+            disabled={disabled || !input.trim()}
+            className="group flex items-center gap-2 border-2 border-[var(--border-strong)] bg-transparent px-3 py-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-primary)] transition-all hover:bg-[var(--text-primary)] hover:text-[var(--bg-primary)] disabled:opacity-20 disabled:cursor-not-allowed active:scale-95"
+            aria-label="Send"
+          >
+            Send
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" className="transition-transform group-hover:translate-x-0.5">
+              <path d="M2 6h8M7 3l3 3-3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
   );

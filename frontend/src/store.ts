@@ -19,6 +19,7 @@ interface BuilderState {
   // View state
   selectedProjectId: string | null;
   previewMode: 'preview' | 'code';
+  mobilePane: 'chat' | 'preview';
   activeTheme: DesignPhilosophy | null;
   activeModule: ActiveModule;
 
@@ -44,6 +45,7 @@ interface BuilderState {
   // Actions: view
   setSelectedProject: (id: string | null) => void;
   setPreviewMode: (mode: 'preview' | 'code') => void;
+  setMobilePane: (pane: 'chat' | 'preview') => void;
   setActiveTheme: (theme: DesignPhilosophy | null) => void;
 
   // Actions: projects
@@ -75,6 +77,7 @@ interface BuilderState {
 export const useStore = create<BuilderState>((set) => ({
   selectedProjectId: null,
   previewMode: 'preview',
+  mobilePane: 'chat',
   activeTheme: null,
   activeModule: 'default',
   projects: [],
@@ -87,6 +90,7 @@ export const useStore = create<BuilderState>((set) => ({
 
   setSelectedProject: (id) => set({ selectedProjectId: id }),
   setPreviewMode: (mode) => set({ previewMode: mode }),
+  setMobilePane: (pane) => set({ mobilePane: pane }),
   setActiveTheme: (theme) => set({ activeTheme: theme }),
 
   setProjects: (projects) => set({ projects }),

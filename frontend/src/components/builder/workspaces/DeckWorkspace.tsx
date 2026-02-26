@@ -41,14 +41,17 @@ export default function DeckWorkspace({ slides, onSlideAction }: DeckWorkspacePr
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleKeyDown]);
 
-  if (!active) return <div className="p-4 text-sm text-[var(--text-tertiary)]">No slides yet</div>;
+  if (!active) return <div className="p-4 font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-tertiary)]">No slides yet</div>;
 
   return (
-    <div className="grid h-full grid-cols-[180px_1fr_200px] gap-0">
-      <div className="border-r border-[var(--border)] bg-[var(--bg-secondary)]">
-        <SlidePanel slides={slides} activeIndex={activeIndex} onSelect={setActiveIndex} />
+    <div className="flex h-full flex-col md:grid md:grid-cols-[180px_1fr_200px] gap-0">
+      {/* Slide panel — collapses to horizontal scroll on mobile */}
+      <div className="border-b-2 md:border-b-0 md:border-r-2 border-[var(--border)] bg-[var(--bg-secondary)] overflow-x-auto md:overflow-x-visible">
+        <div className="flex md:flex-col">
+          <SlidePanel slides={slides} activeIndex={activeIndex} onSelect={setActiveIndex} />
+        </div>
       </div>
-      <div className="flex flex-col overflow-y-auto p-4">
+      <div className="flex flex-1 flex-col overflow-y-auto p-4">
         <SlideCanvas
           headline={active.headline}
           bullets={active.bullets}
@@ -59,7 +62,8 @@ export default function DeckWorkspace({ slides, onSlideAction }: DeckWorkspacePr
           showScanOverlay={showScanOverlay}
         />
       </div>
-      <div className="border-l border-[var(--border)] bg-[var(--bg-secondary)] px-3">
+      {/* Agent panel — stacked below on mobile */}
+      <div className="border-t-2 md:border-t-0 md:border-l-2 border-[var(--border)] bg-[var(--bg-secondary)] px-3">
         <AgentPanel
           lintStatus={active.lintStatus}
           lintIssues={active.lintIssues}

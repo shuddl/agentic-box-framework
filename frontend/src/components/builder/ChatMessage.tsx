@@ -21,7 +21,6 @@ export default function ChatMessage({ message }: ChatMessageProps) {
   const [intakeSubmitting, setIntakeSubmitting] = useState(false);
   const [stripeClientSecret, setStripeClientSecret] = useState<string | null>(null);
 
-  // Fetch Stripe PaymentIntent when intake_prd_review card mounts
   const priceCents = message.intakePriceCents ?? message.intakePrd?.priceCents;
   useEffect(() => {
     if (message.type !== 'intake_prd_review' || !message.intakePrd || message.approvalStatus === 'approved') return;
@@ -32,9 +31,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
       .then((res) => {
         if (!cancelled) setStripeClientSecret(res.clientSecret);
       })
-      .catch(() => {
-        // Payment intent creation failed — user can still approve without Stripe
-      });
+      .catch(() => {});
     return () => { cancelled = true; };
   }, [message.type, message.intakePrd, message.approvalStatus, message.projectId, priceCents, stripeClientSecret]);
 
@@ -55,9 +52,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     try {
       await sendIntakeAction(message.projectId, { type: 'answers', answers });
       updateMessage(message.projectId, message.id, { approvalStatus: 'approved' });
-    } catch {
-      // Keep visible
-    } finally {
+    } catch {} finally {
       setIntakeSubmitting(false);
     }
   };
@@ -70,9 +65,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
         ...(paymentIntentId ? { paymentIntentId } : {}),
       });
       updateMessage(message.projectId, message.id, { approvalStatus: 'approved' });
-    } catch {
-      // Keep visible
-    } finally {
+    } catch {} finally {
       setIntakeSubmitting(false);
     }
   };
@@ -82,9 +75,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     try {
       await sendIntakeAction(message.projectId, { type: 'revise', feedback });
       updateMessage(message.projectId, message.id, { approvalStatus: 'denied' });
-    } catch {
-      // Keep visible
-    } finally {
+    } catch {} finally {
       setIntakeSubmitting(false);
     }
   };
@@ -94,9 +85,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     try {
       await sendIntakeAction(message.projectId, { type: 'phase_approve' });
       updateMessage(message.projectId, message.id, { approvalStatus: 'approved' });
-    } catch {
-      // Keep visible
-    } finally {
+    } catch {} finally {
       setIntakeSubmitting(false);
     }
   };
@@ -106,19 +95,17 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     try {
       await sendIntakeAction(message.projectId, { type: 'phase_revise', feedback });
       updateMessage(message.projectId, message.id, { approvalStatus: 'denied' });
-    } catch {
-      // Keep visible
-    } finally {
+    } catch {} finally {
       setIntakeSubmitting(false);
     }
   };
 
-  // User message
+  // User message — right-aligned, hard border
   if (message.type === 'user') {
     return (
       <div className="animate-message-enter flex justify-end">
-        <div className="max-w-[80%] rounded-2xl rounded-br-md bg-[var(--accent-soft)] border border-[var(--accent)]/20 px-4 py-2.5">
-          <p className="text-sm text-[var(--text-primary)] whitespace-pre-wrap">{message.content}</p>
+        <div className="max-w-[80%] border-2 border-[var(--border-strong)] bg-[var(--bg-secondary)] px-4 py-3">
+          <p className="text-sm text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">{message.content}</p>
         </div>
       </div>
     );
@@ -128,20 +115,21 @@ export default function ChatMessage({ message }: ChatMessageProps) {
   if (message.type === 'error') {
     return (
       <div className="animate-message-enter flex justify-start">
-        <div className="max-w-[85%] rounded-2xl rounded-bl-md bg-[var(--error-soft)] border border-[var(--error)]/20 px-4 py-2.5">
-          <p className="text-sm text-[var(--error)]">{message.content}</p>
+        <div className="max-w-[85%] border-l-2 border-[var(--error)] bg-[var(--error-soft)] px-4 py-3">
+          <span className="type-accent-label block mb-1 text-[var(--error)]" style={{ fontSize: '9px' }}>Error</span>
+          <p className="text-sm text-[var(--text-primary)]">{message.content}</p>
         </div>
       </div>
     );
   }
 
-  // Version / preview message
+  // Version / preview message — centered structural stamp
   if (message.type === 'version') {
     return (
-      <div className="animate-message-enter flex justify-center py-2">
-        <div className="flex items-center gap-2 rounded-full bg-[var(--surface)] border border-[var(--border)] px-4 py-1.5">
-          <div className="h-1.5 w-1.5 rounded-full bg-[var(--success)]" />
-          <span className="text-xs text-[var(--text-secondary)]">
+      <div className="animate-message-enter flex justify-center py-3">
+        <div className="flex items-center gap-3 border border-[var(--border)] px-4 py-2">
+          <div className="h-2 w-2 bg-[var(--success)]" />
+          <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-secondary)]">
             {message.versionLabel || 'Preview ready'}
           </span>
           {message.previewUrl && (
@@ -149,7 +137,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
               href={message.previewUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-xs text-[var(--accent)] hover:underline"
+              className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--accent)] transition-colors hover:text-[var(--accent-hover)]"
             >
               Open
             </a>
@@ -159,39 +147,38 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     );
   }
 
-  // Approval message
+  // Approval message — structural card with action
   if (message.type === 'approval') {
     const approved = message.approvalStatus === 'approved';
     return (
       <div className="animate-message-enter flex justify-start">
-        <div className="max-w-[85%] rounded-2xl rounded-bl-md bg-[var(--warning-soft)] border border-[var(--warning)]/20 px-4 py-3 space-y-2">
+        <div className="max-w-[85%] border-l-2 border-[var(--warning)] bg-[var(--warning-soft)] px-4 py-3 space-y-3">
           <div className="flex items-center gap-2">
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" className="text-[var(--warning)]">
-              <circle cx="7" cy="7" r="6" stroke="currentColor" strokeWidth="1.2" />
-              <path d="M7 4v3M7 9h.01" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-            </svg>
-            <span className="text-xs font-medium text-[var(--warning)]">Needs your input</span>
+            <div className="h-2 w-2 bg-[var(--warning)]" />
+            <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--warning)]">
+              Needs your input
+            </span>
           </div>
-          <p className="text-sm text-[var(--text-primary)]">{message.content}</p>
+          <p className="text-sm text-[var(--text-primary)] leading-relaxed">{message.content}</p>
           {message.humanTask?.reason && (
-            <p className="text-xs text-[var(--text-secondary)]">{message.humanTask.reason}</p>
+            <p className="font-mono text-[10px] text-[var(--text-tertiary)]">{message.humanTask.reason}</p>
           )}
           {!approved ? (
             <button
               onClick={handleApprove}
               disabled={approving}
-              className="mt-1 rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              className="border-2 border-[var(--border-strong)] px-4 py-1.5 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-primary)] transition-all hover:bg-[var(--text-primary)] hover:text-[var(--bg-primary)] disabled:opacity-40 active:scale-95"
             >
               {approving ? 'Approving...' : 'Approve'}
             </button>
           ) : (
-            <div className="flex items-center gap-1.5 mt-1">
-              <div className="h-3.5 w-3.5 rounded-full bg-[var(--success)] flex items-center justify-center">
+            <div className="flex items-center gap-2">
+              <div className="h-3 w-3 bg-[var(--success)] flex items-center justify-center">
                 <svg width="8" height="8" viewBox="0 0 10 10" fill="none">
-                  <path d="M2 5.5L4 7.5L8 3" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M2 5.5L4 7.5L8 3" stroke="white" strokeWidth="1.5" strokeLinecap="square" />
                 </svg>
               </div>
-              <span className="text-xs text-[var(--success)]">Approved</span>
+              <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--success)]">Approved</span>
             </div>
           )}
         </div>
@@ -199,7 +186,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     );
   }
 
-  // Variants comparison (growth engine)
+  // Variants comparison
   if (message.type === 'variants' && message.variants) {
     return (
       <div className="animate-message-enter max-w-[90%]">
@@ -212,15 +199,15 @@ export default function ChatMessage({ message }: ChatMessageProps) {
                 useStore.getState().setPreviewUrl(v.previewUrl);
                 useStore.getState().setPreviewLoading(true);
               }}
-              className="flex flex-col gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg-secondary)] p-3 text-left transition-all hover:border-[var(--accent)] hover:shadow-md"
+              className="flex flex-col gap-2 border-2 border-[var(--border)] bg-[var(--bg-secondary)] p-3 text-left transition-all hover:border-[var(--border-strong)] active:scale-[0.98]"
             >
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+              <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--accent)]">
                 {v.label}
               </span>
               <span className="text-sm font-medium text-[var(--text-primary)] line-clamp-2">
                 {v.headline}
               </span>
-              <span className="text-xs text-[var(--text-tertiary)]">
+              <span className="font-mono text-[10px] text-[var(--text-tertiary)]">
                 {v.approach}
               </span>
             </button>
@@ -230,7 +217,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     );
   }
 
-  // Intake: questions round
+  // Intake: questions
   if (message.type === 'intake_question' && message.intakeQuestions && message.approvalStatus !== 'approved') {
     return (
       <div className="animate-message-enter flex justify-start">
@@ -246,7 +233,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     );
   }
 
-  // Intake: PRD review + price gate
+  // Intake: PRD review
   if (message.type === 'intake_prd_review' && message.intakePrd && message.approvalStatus !== 'approved') {
     return (
       <div className="animate-message-enter flex justify-start">
@@ -283,17 +270,17 @@ export default function ChatMessage({ message }: ChatMessageProps) {
   if (message.type === 'progress' && message.steps) {
     return (
       <div className="animate-message-enter flex justify-start">
-        <div className="max-w-[85%] rounded-2xl rounded-bl-md bg-[var(--surface)] px-4 py-3">
+        <div className="max-w-[85%] border-l-2 border-[var(--border-strong)] px-4 py-3">
           <BuildProgress steps={message.steps} />
         </div>
       </div>
     );
   }
 
-  // Assistant message (default)
+  // Assistant message — left-aligned, clean, no bubble
   return (
     <div className="animate-message-enter flex justify-start">
-      <div className="max-w-[85%] rounded-2xl rounded-bl-md px-4 py-2.5">
+      <div className="max-w-[85%] px-4 py-2.5">
         <p className="text-sm text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">{message.content}</p>
       </div>
     </div>

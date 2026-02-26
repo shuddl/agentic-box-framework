@@ -2,34 +2,50 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ============================================================
+   SWISS INTERNATIONAL x NEO-BRUTALISM DESIGN SYSTEM
+   AgentBox — structural austerity, mechanical precision,
+   print-like restraint
+   ============================================================ */
+
 :root {
-  --bg-primary: #0a0a0f;
-  --bg-secondary: #111118;
-  --bg-tertiary: #1a1a25;
-  --bg-hover: #222233;
+  /* Canvas — raw, concrete-textured off-white */
+  --bg-primary: #F0ECE6;
+  --bg-secondary: #E8E4DE;
+  --bg-tertiary: #DFDBD5;
+  --bg-hover: #D8D4CE;
 
-  --text-primary: #f0f0f5;
-  --text-secondary: #8888a0;
-  --text-tertiary: #55556a;
+  /* Text — pure black hierarchy */
+  --text-primary: #0A0A0A;
+  --text-secondary: #4A4A4A;
+  --text-tertiary: #8A8A86;
 
-  --accent: #3b82f6;
-  --accent-hover: #60a5fa;
-  --accent-soft: rgba(59, 130, 246, 0.12);
-  --accent-glow: rgba(59, 130, 246, 0.15);
+  /* Accent — muted warm red */
+  --accent: #C4463A;
+  --accent-hover: #A83A30;
+  --accent-soft: rgba(196, 70, 58, 0.08);
+  --accent-glow: rgba(196, 70, 58, 0.12);
 
-  --success: #22c55e;
-  --success-soft: rgba(34, 197, 94, 0.12);
-  --warning: #f59e0b;
-  --warning-soft: rgba(245, 158, 11, 0.12);
-  --error: #ef4444;
-  --error-soft: rgba(239, 68, 68, 0.12);
+  /* Grid — visible hairline structure */
+  --grid: #D4D0CC;
 
-  --border: rgba(255, 255, 255, 0.06);
-  --border-hover: rgba(255, 255, 255, 0.12);
-  --border-strong: rgba(255, 255, 255, 0.18);
+  /* Status — muted, structural */
+  --success: #2D6A4F;
+  --success-soft: rgba(45, 106, 79, 0.08);
+  --warning: #B08C2E;
+  --warning-soft: rgba(176, 140, 46, 0.08);
+  --error: #C4463A;
+  --error-soft: rgba(196, 70, 58, 0.08);
 
-  --surface: rgba(255, 255, 255, 0.03);
-  --surface-hover: rgba(255, 255, 255, 0.06);
+  /* Borders — hard, visible, mechanical */
+  --border: #D4D0CC;
+  --border-hover: #B8B4AE;
+  --border-strong: #0A0A0A;
+
+  /* Surface */
+  --surface: rgba(10, 10, 10, 0.03);
+  --surface-hover: rgba(10, 10, 10, 0.06);
+  --surface-secondary: #E8E4DE;
 
   /* Mapped for Tailwind */
   --background: var(--bg-primary);
@@ -48,54 +64,104 @@ html, body {
 body {
   color: var(--text-primary);
   background: var(--bg-primary);
-  font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  letter-spacing: 0.005em;
+  font-family: var(--font-geist-sans), 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  letter-spacing: -0.01em;
   -webkit-font-smoothing: antialiased;
+  cursor: crosshair;
 }
 
-/* Chat message entrance */
+/* Interactive elements get pointer */
+a, button, [role="button"], select, label {
+  cursor: pointer;
+}
+input[type="text"], input[type="email"], input[type="password"],
+input[type="search"], input[type="url"], textarea {
+  cursor: text;
+}
+
+/* ============================================================
+   EXPOSED SWISS GRID — 12-column compositional element
+   ============================================================ */
+
+.swiss-grid {
+  position: relative;
+}
+
+.swiss-grid::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent,
+    transparent calc(8.333% - 1px),
+    var(--grid) calc(8.333% - 1px),
+    var(--grid) 8.333%
+  );
+  opacity: 0.4;
+}
+
+/* ============================================================
+   TYPOGRAPHY — Swiss compressed, mechanical
+   ============================================================ */
+
+.type-headline {
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  line-height: 0.9;
+}
+
+.type-mono-label {
+  font-family: var(--font-geist-mono), 'SF Mono', 'Courier New', monospace;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.3em;
+  color: var(--text-secondary);
+}
+
+.type-mono-sm {
+  font-family: var(--font-geist-mono), 'SF Mono', 'Courier New', monospace;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.2em;
+  color: var(--text-tertiary);
+}
+
+.type-accent-label {
+  font-family: var(--font-geist-mono), 'SF Mono', 'Courier New', monospace;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.3em;
+  color: var(--accent);
+}
+
+/* ============================================================
+   ANIMATIONS — purposeful, mechanical, no bounce
+   ============================================================ */
+
 @keyframes message-enter {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .animate-message-enter {
-  animation: message-enter 280ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  animation: message-enter 180ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 
-/* Checklist checkmark pop */
 @keyframes check-in {
-  0% {
-    transform: scale(0);
-    opacity: 0;
-  }
-  60% {
-    transform: scale(1.15);
-  }
-  100% {
-    transform: scale(1);
-    opacity: 1;
-  }
+  from { transform: scale(0); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
 }
 
 .animate-check-in {
-  animation: check-in 320ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation: check-in 160ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 
-/* Preview loading shimmer */
 @keyframes shimmer {
-  0% {
-    background-position: -200% 0;
-  }
-  100% {
-    background-position: 200% 0;
-  }
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
 }
 
 .animate-shimmer {
@@ -106,63 +172,255 @@ body {
     var(--bg-secondary) 75%
   );
   background-size: 200% 100%;
-  animation: shimmer 1.5s ease-in-out infinite;
+  animation: shimmer 2s linear infinite;
 }
 
-/* Typing indicator */
 @keyframes typing-dot {
-  0%, 60%, 100% {
-    opacity: 0.3;
-    transform: translateY(0);
-  }
-  30% {
-    opacity: 1;
-    transform: translateY(-3px);
-  }
+  0%, 60%, 100% { opacity: 0.2; }
+  30% { opacity: 0.8; }
 }
 
 .typing-dot {
-  animation: typing-dot 1.2s ease-in-out infinite;
+  animation: typing-dot 1.4s ease-in-out infinite;
 }
 .typing-dot:nth-child(2) { animation-delay: 0.15s; }
 .typing-dot:nth-child(3) { animation-delay: 0.3s; }
 
-/* Pulsing status dot */
 @keyframes pulse-dot {
-  0%, 100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.4;
-    transform: scale(0.85);
-  }
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
 }
 
 .animate-pulse-dot {
-  animation: pulse-dot 1.8s ease-in-out infinite;
+  animation: pulse-dot 2s ease-in-out infinite;
 }
 
-/* View transition */
 @keyframes view-enter {
-  from {
-    opacity: 0;
-    transform: scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .animate-view-enter {
-  animation: view-enter 250ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  animation: view-enter 120ms linear both;
 }
 
-/* Scrollbar */
+@keyframes philosophy-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.animate-philosophy-enter {
+  animation: philosophy-enter 200ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+@keyframes intake-card-enter {
+  from { opacity: 0; transform: translateX(-6px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.animate-intake-card-enter {
+  animation: intake-card-enter 250ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+/* ============================================================
+   HIGH-DESIGN MICRO-INTERACTIONS
+   Unexpectedly appealing, purposeful motion
+   ============================================================ */
+
+/* Headline reveal — characters clip up from baseline */
+@keyframes clip-up {
+  from {
+    clip-path: inset(100% 0 0 0);
+    transform: translateY(20%);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+    transform: translateY(0);
+  }
+}
+
+.animate-clip-up {
+  animation: clip-up 500ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Horizontal rule grow — line draws from left */
+@keyframes line-draw {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+.animate-line-draw {
+  transform-origin: left;
+  animation: line-draw 600ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Card hover lift — subtle structural displacement */
+@keyframes card-hover-in {
+  from { transform: translate(0, 0); }
+  to { transform: translate(-2px, -2px); }
+}
+
+/* Border trace — draws border clockwise on hover */
+@keyframes border-trace {
+  0% {
+    clip-path: polygon(0 0, 0 0, 0 0, 0 0);
+  }
+  25% {
+    clip-path: polygon(0 0, 100% 0, 100% 0, 0 0);
+  }
+  50% {
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 0);
+  }
+  75% {
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+  }
+  100% {
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+  }
+}
+
+/* Stagger reveal — for lists and grids */
+@keyframes stagger-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-stagger-up {
+  animation: stagger-up 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Glitch flicker — accent element micro-glitch */
+@keyframes glitch-flicker {
+  0%, 100% { opacity: 1; transform: translate(0); }
+  10% { opacity: 0.8; transform: translate(-1px, 1px); }
+  20% { opacity: 1; transform: translate(1px, -1px); }
+  30% { opacity: 0.9; transform: translate(0); }
+}
+
+.hover-glitch:hover {
+  animation: glitch-flicker 300ms steps(4) 1;
+}
+
+/* Scale press — satisfying button press feedback */
+.press-scale {
+  transition: transform 60ms cubic-bezier(0.2, 0, 0, 1);
+}
+.press-scale:active {
+  transform: scale(0.96);
+}
+
+/* Underline reveal — mechanical left-to-right */
+.hover-underline {
+  position: relative;
+}
+.hover-underline::after {
+  content: '';
+  position: absolute;
+  bottom: -2px;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.hover-underline:hover::after {
+  transform: scaleX(1);
+}
+
+/* Crosshair expand — focus ring alternative */
+@keyframes crosshair-pulse {
+  0% { box-shadow: 0 0 0 0 var(--accent-glow); }
+  50% { box-shadow: 0 0 0 4px var(--accent-glow); }
+  100% { box-shadow: 0 0 0 0 var(--accent-glow); }
+}
+
+*:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Cursor trail — red accent dot follows cursor on hero */
+@keyframes cursor-dot-fade {
+  from { opacity: 0.6; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.3); }
+}
+
+/* Slide-in from left — for sidebar/chat pane elements */
+@keyframes slide-in-left {
+  from { opacity: 0; transform: translateX(-16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.animate-slide-in-left {
+  animation: slide-in-left 250ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Slide-in from right — for preview pane */
+@keyframes slide-in-right {
+  from { opacity: 0; transform: translateX(16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.animate-slide-in-right {
+  animation: slide-in-right 250ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Counter increment — for progress numbers */
+@keyframes number-pop {
+  0% { transform: scale(1); }
+  50% { transform: scale(1.15); }
+  100% { transform: scale(1); }
+}
+
+.animate-number-pop {
+  animation: number-pop 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Red accent bar slide */
+@keyframes accent-bar {
+  from { width: 0; }
+  to { width: 100%; }
+}
+
+.animate-accent-bar {
+  animation: accent-bar 400ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Marquee — for status strips */
+@keyframes marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+.animate-marquee {
+  animation: marquee 20s linear infinite;
+}
+
+/* Rotate in — for icons/indicators */
+@keyframes rotate-in {
+  from { opacity: 0; transform: rotate(-90deg) scale(0.5); }
+  to { opacity: 1; transform: rotate(0) scale(1); }
+}
+
+.animate-rotate-in {
+  animation: rotate-in 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* ============================================================
+   SCROLLBAR — minimal, square, structural
+   ============================================================ */
+
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 4px;
+  height: 4px;
 }
 
 ::-webkit-scrollbar-track {
@@ -170,15 +428,18 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 20px;
+  background: var(--border);
+  border-radius: 0;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.28);
+  background: var(--text-tertiary);
 }
 
-/* Reduced motion */
+/* ============================================================
+   REDUCED MOTION
+   ============================================================ */
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 1ms !important;
@@ -188,23 +449,54 @@ body {
   }
 }
 
-/* ======================================================
+/* ============================================================
+   SPLIT PANE DIVIDER
+   ============================================================ */
+
+.split-divider {
+  cursor: col-resize;
+  background: var(--border);
+  transition: background 80ms;
+  position: relative;
+}
+
+.split-divider::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 2px;
+  height: 20px;
+  background: var(--text-tertiary);
+  opacity: 0;
+  transition: opacity 80ms;
+}
+
+.split-divider:hover::after,
+.split-divider.dragging::after {
+  opacity: 1;
+}
+
+.split-divider:hover,
+.split-divider.dragging {
+  background: var(--accent);
+}
+
+/* ============================================================
    DESIGN PHILOSOPHY THEMES
    Applied via html[data-theme="..."] by useStreamToChat
-   600ms cinematic transition on theme switch
-   ====================================================== */
+   ============================================================ */
 
-/* Theme transition class (JS adds/removes) */
 html.theme-transitioning,
 html.theme-transitioning * {
   transition:
-    background-color 600ms cubic-bezier(0.4, 0, 0.2, 1),
-    color 600ms cubic-bezier(0.4, 0, 0.2, 1),
-    border-color 600ms cubic-bezier(0.4, 0, 0.2, 1),
-    box-shadow 600ms cubic-bezier(0.4, 0, 0.2, 1) !important;
+    background-color 400ms cubic-bezier(0.2, 0, 0, 1),
+    color 400ms cubic-bezier(0.2, 0, 0, 1),
+    border-color 400ms cubic-bezier(0.2, 0, 0, 1) !important;
 }
 
-/* Philosophy 1: Void Glass — dark obsidian + electric blue */
+/* Philosophy 1: Void Glass */
 html[data-theme="void_glass"] {
   --bg-primary: #050508;
   --bg-secondary: #0d0d14;
@@ -217,6 +509,7 @@ html[data-theme="void_glass"] {
   --accent-hover: #60a5fa;
   --accent-soft: rgba(59,130,246,0.08);
   --accent-glow: rgba(59,130,246,0.20);
+  --grid: rgba(100,100,255,0.07);
   --border: rgba(100,100,255,0.07);
   --border-hover: rgba(100,100,255,0.14);
   --border-strong: rgba(100,100,255,0.22);
@@ -224,7 +517,7 @@ html[data-theme="void_glass"] {
   --surface-hover: rgba(59,130,246,0.08);
 }
 
-/* Philosophy 2: Editorial Precision — pure white with ink black */
+/* Philosophy 2: Editorial Precision */
 html[data-theme="editorial_precision"] {
   --bg-primary: #fafafa;
   --bg-secondary: #f4f4f4;
@@ -237,6 +530,7 @@ html[data-theme="editorial_precision"] {
   --accent-hover: #333333;
   --accent-soft: rgba(17,17,17,0.06);
   --accent-glow: rgba(17,17,17,0.10);
+  --grid: rgba(0,0,0,0.06);
   --border: rgba(0,0,0,0.08);
   --border-hover: rgba(0,0,0,0.16);
   --border-strong: rgba(0,0,0,0.26);
@@ -247,7 +541,7 @@ html[data-theme="editorial_precision"] {
   --muted-foreground: var(--text-secondary);
 }
 
-/* Philosophy 3: Raw Signal — terminal green on near-black */
+/* Philosophy 3: Raw Signal */
 html[data-theme="raw_signal"] {
   --bg-primary: #040f04;
   --bg-secondary: #081208;
@@ -260,6 +554,7 @@ html[data-theme="raw_signal"] {
   --accent-hover: #4ade80;
   --accent-soft: rgba(34,197,94,0.08);
   --accent-glow: rgba(34,197,94,0.20);
+  --grid: rgba(34,197,94,0.06);
   --border: rgba(34,197,94,0.08);
   --border-hover: rgba(34,197,94,0.16);
   --border-strong: rgba(34,197,94,0.24);
@@ -267,7 +562,7 @@ html[data-theme="raw_signal"] {
   --surface-hover: rgba(34,197,94,0.08);
 }
 
-/* Philosophy 4: Terra Warmth — warm stone + deep amber */
+/* Philosophy 4: Terra Warmth */
 html[data-theme="terra_warmth"] {
   --bg-primary: #0f0c09;
   --bg-secondary: #161209;
@@ -280,6 +575,7 @@ html[data-theme="terra_warmth"] {
   --accent-hover: #f59e0b;
   --accent-soft: rgba(217,119,6,0.10);
   --accent-glow: rgba(217,119,6,0.20);
+  --grid: rgba(217,119,6,0.06);
   --border: rgba(217,119,6,0.08);
   --border-hover: rgba(217,119,6,0.16);
   --border-strong: rgba(217,119,6,0.26);
@@ -287,7 +583,7 @@ html[data-theme="terra_warmth"] {
   --surface-hover: rgba(217,119,6,0.08);
 }
 
-/* Philosophy 5: Neon Flux — deep violet + hot magenta */
+/* Philosophy 5: Neon Flux */
 html[data-theme="neon_flux"] {
   --bg-primary: #07030f;
   --bg-secondary: #0d0618;
@@ -300,6 +596,7 @@ html[data-theme="neon_flux"] {
   --accent-hover: #ea80fc;
   --accent-soft: rgba(224,64,251,0.08);
   --accent-glow: rgba(224,64,251,0.22);
+  --grid: rgba(224,64,251,0.06);
   --border: rgba(224,64,251,0.08);
   --border-hover: rgba(224,64,251,0.16);
   --border-strong: rgba(224,64,251,0.26);
@@ -307,46 +604,17 @@ html[data-theme="neon_flux"] {
   --surface-hover: rgba(224,64,251,0.08);
 }
 
-/* Philosophy preview cards */
-@keyframes philosophy-enter {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.98);
+/* ============================================================
+   MOBILE: Stacked layout with pane toggle
+   ============================================================ */
+
+@media (max-width: 768px) {
+  .mobile-pane-hidden {
+    display: none !important;
   }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
+  .mobile-pane-visible {
+    display: flex !important;
+    width: 100% !important;
+    flex: 1 !important;
   }
-}
-
-.animate-philosophy-enter {
-  animation: philosophy-enter 350ms cubic-bezier(0.4, 0, 0.2, 1) both;
-}
-
-/* Intake question card entrance */
-@keyframes intake-card-enter {
-  from {
-    opacity: 0;
-    transform: translateX(-12px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-.animate-intake-card-enter {
-  animation: intake-card-enter 400ms cubic-bezier(0.4, 0, 0.2, 1) both;
-}
-
-/* Split pane divider */
-.split-divider {
-  cursor: col-resize;
-  background: var(--border);
-  transition: background 150ms;
-}
-
-.split-divider:hover,
-.split-divider.dragging {
-  background: var(--accent);
 }

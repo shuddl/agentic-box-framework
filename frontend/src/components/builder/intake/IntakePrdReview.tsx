@@ -39,16 +39,16 @@ export default function IntakePrdReview({
   const philosophyMeta = PHILOSOPHY_META[prd.designPhilosophy];
 
   return (
-    <div className="animate-intake-card-enter w-full max-w-[520px] rounded-2xl border border-[var(--border)] bg-[var(--bg-secondary)] overflow-hidden">
+    <div className="animate-intake-card-enter w-full max-w-[520px] border-2 border-[var(--border)] bg-[var(--bg-secondary)] overflow-hidden">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
+      <div className="flex items-center justify-between border-b-2 border-[var(--border)] px-4 py-3">
         <div className="flex items-center gap-2">
-          <div className="h-2 w-2 rounded-full bg-[var(--success)]" />
-          <span className="text-xs font-medium text-[var(--text-secondary)]">
+          <div className="h-2 w-2 bg-[var(--success)]" />
+          <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)]">
             {isSmartShortcut ? 'Quick plan ready' : 'Plan ready for review'}
           </span>
         </div>
-        <span className="text-xs font-semibold text-[var(--accent)]">{formatPrice(priceCents)}</span>
+        <span className="font-mono text-xs font-semibold text-[var(--accent)]">{formatPrice(priceCents)}</span>
       </div>
 
       <div className="p-4 space-y-4">
@@ -60,8 +60,8 @@ export default function IntakePrdReview({
 
         {/* Philosophy chip */}
         <div className="flex items-center gap-2">
-          <span className="text-[10px] font-semibold uppercase tracking-widest text-[var(--text-tertiary)]">Design</span>
-          <span className="rounded-full border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent)]">
+          <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">Design</span>
+          <span className="border border-[var(--accent)] bg-[var(--accent-soft)] px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--accent)]">
             {philosophyMeta?.label ?? prd.designPhilosophy}
           </span>
         </div>
@@ -69,12 +69,12 @@ export default function IntakePrdReview({
         {/* Pages */}
         {prd.pages.length > 0 && (
           <div className="space-y-1.5">
-            <div className="text-[10px] font-semibold uppercase tracking-widest text-[var(--text-tertiary)]">Pages</div>
+            <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">Pages</div>
             <div className="flex flex-wrap gap-1.5">
               {prd.pages.map((p) => (
                 <span
                   key={p.route}
-                  className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-xs text-[var(--text-secondary)]"
+                  className="border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
                 >
                   {p.name}
                 </span>
@@ -86,11 +86,11 @@ export default function IntakePrdReview({
         {/* Phase gates */}
         {prd.phaseGates.length > 0 && (
           <div className="space-y-1.5">
-            <div className="text-[10px] font-semibold uppercase tracking-widest text-[var(--text-tertiary)]">Build phases</div>
+            <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">Build phases</div>
             <div className="space-y-1">
               {prd.phaseGates.map((gate) => (
                 <div key={gate.phase} className="flex items-center gap-2">
-                  <div className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[var(--border)] text-[9px] text-[var(--text-tertiary)]">
+                  <div className="flex h-4 w-4 shrink-0 items-center justify-center border border-[var(--border)] font-mono text-[9px] text-[var(--text-tertiary)]">
                     {gate.phase}
                   </div>
                   <span className="text-xs text-[var(--text-secondary)]">{gate.name}</span>
@@ -101,12 +101,12 @@ export default function IntakePrdReview({
         )}
 
         {/* Price agreement */}
-        <div className="rounded-xl border border-[var(--accent)]/20 bg-[var(--accent-soft)] p-3 space-y-2">
+        <div className="border-2 border-[var(--accent)]/20 bg-[var(--accent-soft)] p-3 space-y-2">
           <div className="flex items-baseline justify-between">
             <span className="text-sm font-medium text-[var(--text-primary)]">Estimated build cost</span>
-            <span className="text-lg font-bold text-[var(--accent)]">{formatPrice(priceCents)}</span>
+            <span className="font-mono text-lg font-bold text-[var(--accent)]">{formatPrice(priceCents)}</span>
           </div>
-          <p className="text-xs text-[var(--text-secondary)]">
+          <p className="font-mono text-[10px] text-[var(--text-secondary)]">
             Based on ~{prd.estimatedTokens.toLocaleString()} tokens. You agree to this price before building starts.
           </p>
           <label className="flex items-center gap-2 cursor-pointer">
@@ -116,7 +116,7 @@ export default function IntakePrdReview({
               onChange={(e) => setAgreed(e.target.checked)}
               className="h-3.5 w-3.5 accent-[var(--accent)] cursor-pointer"
             />
-            <span className="text-xs text-[var(--text-secondary)]">
+            <span className="font-mono text-[10px] text-[var(--text-secondary)]">
               I agree to pay {formatPrice(priceCents)} for this build
             </span>
           </label>
@@ -124,7 +124,7 @@ export default function IntakePrdReview({
 
         {/* Card element for Stripe payment */}
         {agreed && clientSecret && !paymentIntentId && (
-          <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg-tertiary)] px-3 py-2.5">
+          <div className="mt-3 border-2 border-[var(--border)] bg-[var(--bg-tertiary)] px-3 py-2.5">
             <CardElement options={{
               style: {
                 base: {
@@ -134,7 +134,7 @@ export default function IntakePrdReview({
                 }
               }
             }} />
-            {cardError && <p className="mt-1.5 text-xs text-[var(--error)]">{cardError}</p>}
+            {cardError && <p className="mt-1.5 font-mono text-[10px] text-[var(--error)]">{cardError}</p>}
           </div>
         )}
 
@@ -145,9 +145,9 @@ export default function IntakePrdReview({
               rows={3}
               value={feedback}
               onChange={(e) => setFeedback(e.target.value)}
-              placeholder="What would you like to change? (e.g. add a dashboard, remove payments)"
+              placeholder="What would you like to change?"
               autoFocus
-              className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--bg-tertiary)] px-3 py-2.5 text-sm text-[var(--text-primary)] placeholder-[var(--text-tertiary)] outline-none focus:border-[var(--accent)] transition-colors"
+              className="w-full resize-none border-2 border-[var(--border)] bg-[var(--bg-tertiary)] px-3 py-2.5 text-sm text-[var(--text-primary)] placeholder-[var(--text-tertiary)] outline-none focus:border-[var(--accent)] transition-colors"
             />
           </div>
         )}
@@ -160,7 +160,7 @@ export default function IntakePrdReview({
                 onClick={async () => {
                   if (clientSecret && !paymentIntentId) {
                     const piId = await confirmPayment(clientSecret);
-                    if (!piId) return; // payment failed, cardError is set
+                    if (!piId) return;
                     setPaymentIntentId(piId);
                     onApprove(piId);
                   } else {
@@ -168,14 +168,14 @@ export default function IntakePrdReview({
                   }
                 }}
                 disabled={!agreed || isSubmitting || processing}
-                className="flex-1 rounded-xl bg-[var(--accent)] py-2.5 text-sm font-medium text-white transition-all hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+                className="flex-1 border-2 border-[var(--border-strong)] bg-[var(--accent)] py-2.5 font-mono text-xs uppercase tracking-[0.15em] text-white transition-all hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                {processing ? 'Processing payment...' : isSubmitting ? 'Starting build...' : clientSecret && !paymentIntentId ? 'Pay & Build' : 'Approve & Build'}
+                {processing ? 'Processing...' : isSubmitting ? 'Starting build...' : clientSecret && !paymentIntentId ? 'Pay & Build' : 'Approve & Build'}
               </button>
               <button
                 onClick={() => setRevising(true)}
                 disabled={isSubmitting}
-                className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm text-[var(--text-secondary)] transition-all hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                className="border-2 border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 font-mono text-xs uppercase tracking-[0.15em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
               >
                 Revise
               </button>
@@ -187,13 +187,13 @@ export default function IntakePrdReview({
                   if (feedback.trim()) onRevise(feedback.trim());
                 }}
                 disabled={!feedback.trim() || isSubmitting}
-                className="flex-1 rounded-xl bg-[var(--accent)] py-2.5 text-sm font-medium text-white transition-all hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+                className="flex-1 border-2 border-[var(--border-strong)] bg-[var(--accent)] py-2.5 font-mono text-xs uppercase tracking-[0.15em] text-white transition-all hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {isSubmitting ? 'Sending...' : 'Send revision'}
               </button>
               <button
                 onClick={() => { setRevising(false); setFeedback(''); }}
-                className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm text-[var(--text-secondary)] transition-all hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
+                className="border-2 border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 font-mono text-xs uppercase tracking-[0.15em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
               >
                 Cancel
               </button>

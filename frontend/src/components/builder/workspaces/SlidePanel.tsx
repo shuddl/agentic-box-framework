@@ -32,22 +32,22 @@ export default function SlidePanel({ slides, activeIndex, onSelect }: SlidePanel
         <button
           key={s.index}
           onClick={() => onSelect(s.index)}
-          className={`flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+          className={`flex items-center gap-2 px-3 py-2 text-left font-mono text-[10px] transition-colors ${
             s.index === activeIndex
-              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-l-2 border-[var(--accent)]'
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]'
           }`}
         >
-          <span className="w-6 text-right text-[10px] text-[var(--text-tertiary)]">
+          <span className="w-6 text-right text-[var(--text-tertiary)]">
             {String(s.index + 1).padStart(2, '0')}
           </span>
-          <span className="flex-1 truncate text-xs">{s.slideType.replace('_', ' ')}</span>
-          <span className={`text-xs ${LINT_COLORS[s.lintStatus]}`}>
+          <span className="flex-1 truncate uppercase tracking-[0.1em]">{s.slideType.replace('_', ' ')}</span>
+          <span className={`${LINT_COLORS[s.lintStatus]}`}>
             {LINT_ICONS[s.lintStatus]}
           </span>
         </button>
       ))}
-      <button className="mt-2 rounded-lg px-3 py-2 text-left text-xs text-[var(--text-tertiary)] hover:bg-[var(--bg-tertiary)]">
+      <button className="mt-2 px-3 py-2 text-left font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-tertiary)] hover:bg-[var(--bg-tertiary)]">
         + Add slide
       </button>
     </div>
