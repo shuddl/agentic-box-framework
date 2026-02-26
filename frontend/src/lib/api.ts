@@ -1452,8 +1452,12 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     eventSource.addEventListener('error', (e) => {
       if (closed) return;
 
-      if (e instanceof MessageEvent && e.data) {
-        handlers.onError?.(parseEventData(e.data, { error: 'Stream error' }));
+      try {
+        if (e instanceof MessageEvent && e.data) {
+          handlers.onError?.(parseEventData(e.data, { error: 'Stream error' }));
+        }
+      } catch {
+        // Error event without parseable data — network error
       }
 
       if (eventSource) {
@@ -1461,11 +1465,17 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
         eventSource = null;
       }
 
-      reconnectAttempt += 1;
-      const baseDelay = Math.min(5000, 300 * 2 ** reconnectAttempt);
-      const jitter = Math.floor(Math.random() * 250);
-      reconnectTimer = setTimeout(connect, baseDelay + jitter);
+      if (!closed) {
+        reconnectAttempt += 1;
+        const baseDelay = Math.min(5000, 300 * 2 ** reconnectAttempt);
+        const jitter = Math.floor(Math.random() * 250);
+        reconnectTimer = setTimeout(connect, baseDelay + jitter);
+      }
     });
+
+    eventSource.onerror = () => {
+      // Prevent unhandled error — reconnection handled by addEventListener above
+    };
 
     reconnectAttempt = 0;
   };

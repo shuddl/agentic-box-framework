@@ -16,9 +16,10 @@ export default function ChatPane({ projectId, onSend, isStreaming }: ChatPanePro
   const isConnected = useStore((s) => s.isConnected);
   const bottomRef = useRef<HTMLDivElement>(null);
 
+  const messageCount = messages.length;
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
+  }, [messageCount]);
 
   return (
     <div className="flex h-full flex-col bg-[var(--bg-primary)]">

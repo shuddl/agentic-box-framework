@@ -60,11 +60,13 @@ export default function PreviewPane() {
   }
 
   let displayUrl = '';
-  try {
-    const u = new URL(previewUrl);
-    displayUrl = u.hostname;
-  } catch {
-    displayUrl = previewUrl;
+  if (previewUrl) {
+    try {
+      const u = new URL(previewUrl);
+      displayUrl = u.hostname;
+    } catch {
+      displayUrl = previewUrl;
+    }
   }
 
   return (

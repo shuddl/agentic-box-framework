@@ -67,14 +67,14 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
     if (activeModule === 'pitch_deck' && deckSlides.length > 0) {
       return <DeckWorkspace slides={deckSlides} onSlideAction={handleSlideAction} />;
     }
-    if (activeModule === 'prd_studio') {
-      return <PrdWorkspace prdMarkdown="" taskId={selectedProjectId!} evaluatorScores={{}} />;
+    if (activeModule === 'prd_studio' && selectedProjectId) {
+      return <PrdWorkspace prdMarkdown="" taskId={selectedProjectId} evaluatorScores={{}} />;
     }
     if (activeModule === 'growth_lab') {
       return <GrowthWorkspace funnelStages={[]} biggestDropOff="" experiments={[]} onLogResult={() => {}} />;
     }
-    if (activeModule === 'deploy_operate') {
-      return <OperateWorkspace taskId={selectedProjectId!} slos={[]} checklist={[]} playbooks={[]} />;
+    if (activeModule === 'deploy_operate' && selectedProjectId) {
+      return <OperateWorkspace taskId={selectedProjectId} slos={[]} checklist={[]} playbooks={[]} />;
     }
     return <PreviewPane />;
   };

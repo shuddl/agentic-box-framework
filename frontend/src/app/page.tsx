@@ -14,7 +14,7 @@ export default function App() {
     <>
       {clerkEnabled && <ClerkTokenBridge />}
       {selectedProjectId ? (
-        <BuilderView clerkEnabled={clerkEnabled} />
+        <BuilderView key={selectedProjectId} clerkEnabled={clerkEnabled} />
       ) : (
         <HomeView clerkEnabled={clerkEnabled} />
       )}
