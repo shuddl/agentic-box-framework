@@ -35,6 +35,23 @@ export default function GrowthWorkspace({
   onLogResult,
 }: GrowthWorkspaceProps) {
   const [selectedExp, setSelectedExp] = useState<number>(0);
+
+  if (!experiments.length && !funnelStages.length) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-4">
+        <div className="h-12 w-12 border-2 border-[var(--border)] flex items-center justify-center">
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" className="text-[var(--text-tertiary)]">
+            <path d="M3 17L10 3l7 14H3z" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
+            <path d="M10 10v3M10 15v1" stroke="currentColor" strokeWidth="1.5" />
+          </svg>
+        </div>
+        <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">
+          Growth experiments will appear here
+        </p>
+      </div>
+    );
+  }
+
   const maxDropOff = Math.max(...funnelStages.map((s) => s.dropOffPct), 1);
 
   return (

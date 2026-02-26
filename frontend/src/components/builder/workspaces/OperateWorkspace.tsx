@@ -18,6 +18,7 @@ interface OperateWorkspaceProps {
 export default function OperateWorkspace({
   taskId, slos, checklist, playbooks, runbookUrl,
 }: OperateWorkspaceProps) {
+  const isEmpty = !slos.length && !checklist.length && !playbooks.length;
   const [health, setHealth] = useState<{
     checks: Array<{ endpoint: string; status_code: number; latency_ms: number; checked_at: string }>;
     uptimePct: number;
@@ -26,6 +27,7 @@ export default function OperateWorkspace({
   const [activeTab, setActiveTab] = useState<'status' | 'runbook' | 'checklist' | 'playbooks'>('status');
 
   useEffect(() => {
+    if (isEmpty) return;
     getHealthChecks(taskId).then(setHealth).catch(() => {});
     const interval = setInterval(() => {
       getHealthChecks(taskId).then(setHealth).catch(() => {});
@@ -41,6 +43,22 @@ export default function OperateWorkspace({
       setRedeploying(false);
     }
   };
+
+  if (isEmpty) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-4">
+        <div className="h-12 w-12 border-2 border-[var(--border)] flex items-center justify-center">
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" className="text-[var(--text-tertiary)]">
+            <rect x="3" y="3" width="14" height="14" stroke="currentColor" strokeWidth="1.5" />
+            <path d="M7 10h6M10 7v6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
+          </svg>
+        </div>
+        <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">
+          Operational tools will appear here
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full flex-col overflow-y-auto">
