@@ -99,8 +99,13 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
         timestamp: new Date().toISOString(),
       });
       setSelectedProject(newProject.id);
-    } catch {
-      setCreateError('Failed to create project. Check your connection and try again.');
+    } catch (err: unknown) {
+      const isAuth = err instanceof Error && 'status' in err && (err as any).status === 401;
+      setCreateError(
+        isAuth
+          ? 'Sign in required. Redirecting...'
+          : 'Failed to create project. Check your connection and try again.',
+      );
     } finally {
       setIsCreating(false);
     }
