@@ -73,7 +73,8 @@ export default function ChatMessage({ message }: ChatMessageProps) {
   const handleIntakeRevise = async (feedback: string) => {
     setIntakeSubmitting(true);
     try {
-      await sendIntakeAction(message.projectId, { type: 'revise', feedback });
+      // Consultative flow uses `note`; legacy pitch deck flow uses `feedback`
+      await sendIntakeAction(message.projectId, { type: 'revise', feedback, note: feedback });
       updateMessage(message.projectId, message.id, { approvalStatus: 'denied' });
     } catch {} finally {
       setIntakeSubmitting(false);
@@ -233,20 +234,33 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     );
   }
 
-  // Intake: PRD review
-  if (message.type === 'intake_prd_review' && message.intakePrd && message.approvalStatus !== 'approved') {
+  // Intake: PRD review — consultative flow (proposal) or legacy flow (prd)
+  if (message.type === 'intake_prd_review' && message.approvalStatus !== 'approved') {
+    const hasProposal = !!message.intakeProposal;
+    const hasPrd = !!message.intakePrd;
+    if (!hasProposal && !hasPrd) return null;
+    const priceCents = message.intakePriceCents ?? message.intakeProposal?.priceCents ?? message.intakePrd?.priceCents ?? 0;
     return (
       <div className="animate-message-enter flex justify-start">
         <StripeWrapper clientSecret={stripeClientSecret ?? ''}>
-          <IntakePrdReview
-            prd={message.intakePrd}
-            priceCents={message.intakePriceCents ?? message.intakePrd.priceCents}
-            isSmartShortcut={message.intakeIsSmartShortcut}
-            clientSecret={stripeClientSecret ?? undefined}
-            onApprove={handleIntakeApprove}
-            onRevise={handleIntakeRevise}
-            isSubmitting={intakeSubmitting}
-          />
+          {hasProposal ? (
+            <IntakePrdReview
+              proposal={message.intakeProposal!}
+              priceCents={priceCents}
+              onApprove={handleIntakeApprove}
+              onRevise={handleIntakeRevise}
+              isSubmitting={intakeSubmitting}
+            />
+          ) : (
+            <IntakePrdReview
+              prd={message.intakePrd!}
+              priceCents={priceCents}
+              isSmartShortcut={message.intakeIsSmartShortcut}
+              onApprove={handleIntakeApprove}
+              onRevise={handleIntakeRevise}
+              isSubmitting={intakeSubmitting}
+            />
+          )}
         </StripeWrapper>
       </div>
     );
@@ -282,6 +296,17 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     <div className="animate-message-enter flex justify-start">
       <div className="max-w-[85%] px-4 py-2.5">
         <p className="text-sm text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">{message.content}</p>
+        {message.hasPdf && message.taskIdForPdf && (
+          <a
+            href={`${process.env.NEXT_PUBLIC_API_URL}/api/tasks/${message.taskIdForPdf}/proposal-pdf`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-3 inline-flex items-center gap-2 border border-[var(--border)] bg-[var(--surface)] px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
+          >
+            <span>↓</span>
+            Download your plan
+          </a>
+        )}
       </div>
     </div>
   );

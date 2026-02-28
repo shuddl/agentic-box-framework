@@ -186,6 +186,18 @@ export interface PhaseCheckpointData {
   previewUrl?: string;
 }
 
+export interface UserFacingProposal {
+  productName: string;
+  theIdea: string;
+  whoItsFor: string;
+  whatItDoes: string[];
+  notIncluded: Array<{ item: string; reason: string }>;
+  howWeWillBuildIt: string[];
+  whatSuccessLooksLike: string;
+  ourAssumptions: string[];
+  priceCents: number;
+}
+
 // === Builder UI types (new) ===
 
 export type ChatMessageType =
@@ -231,8 +243,12 @@ export interface ChatMessage {
   intakeRound?: number;
   intakeTotalRounds?: number;
   intakePrd?: CanonicalPrd;
+  intakeProposal?: UserFacingProposal;
   intakePriceCents?: number;
   intakeIsSmartShortcut?: boolean;
   phaseCheckpoint?: PhaseCheckpointData;
+  // Completion fields
+  hasPdf?: boolean;
+  taskIdForPdf?: string;
   timestamp: string;
 }

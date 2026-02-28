@@ -55,7 +55,9 @@ export default function IntakeQuestionCard({
           ))}
         </div>
         <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-tertiary)]">
-          Round {round} of {totalRounds}
+          {totalRounds <= 2
+            ? round === 1 ? 'Quick question' : 'One more thing'
+            : `Round ${round} of ${totalRounds}`}
         </span>
       </div>
 
@@ -174,7 +176,7 @@ export default function IntakeQuestionCard({
             {/* Freeform */}
             {q.type === 'freeform' && (
               <textarea
-                rows={3}
+                rows={4}
                 value={answers[q.id] || ''}
                 onChange={(e) => setAnswer(q.id, e.target.value)}
                 placeholder="Type your answer..."

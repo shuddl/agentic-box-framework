@@ -210,7 +210,9 @@ export function useStreamToChat(projectId: string | null) {
           id: makeId(),
           projectId,
           type: 'assistant',
-          content: `Done. ${data.totalTokens ? `Used ${Math.round(data.totalTokens / 1000)}K tokens.` : ''}`,
+          content: 'Your build is complete.',
+          hasPdf: true,
+          taskIdForPdf: projectId,
           timestamp: new Date().toISOString(),
         });
       },
@@ -312,7 +314,9 @@ export function useStreamToChat(projectId: string | null) {
           id: makeId(),
           projectId,
           type: 'intake_prd_review',
-          content: data.summary,
+          content: data.summary ?? '',
+          // Consultative flow sends proposal; legacy pitch deck/PRD studio sends prd
+          intakeProposal: data.proposal as import('@/types').UserFacingProposal | undefined,
           intakePrd: data.prd as CanonicalPrd,
           intakePriceCents: data.priceCents,
           intakeIsSmartShortcut: data.isSmartShortcut,
