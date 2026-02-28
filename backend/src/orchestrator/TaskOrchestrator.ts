@@ -2738,28 +2738,6 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
     const isGrowthLab = classification.buildType === 'growth_lab';
     const isOperate = classification.buildType === 'deploy_operate';
 
-    // Smart shortcut for unambiguous requests (skip for pitch decks, PRD studio, growth lab, and operate — always need intake questions)
-    if (!isPitchDeck && !isPrdStudio && !isGrowthLab && !isOperate && classification.ambiguityScore <= 2 && classification.missingRequirements.length === 0) {
-      console.log('intake_smart_shortcut_prd_start', { taskId: this.state.taskId });
-      const prd = await this.generateCanonicalPrd(classification, []);
-      intake.canonicalPrd = prd;
-      console.log('intake_smart_shortcut_prd_done', { taskId: this.state.taskId, productName: prd?.productName, hasPages: !!prd?.pages, priceCents: prd?.priceCents });
-      await this.persist();
-
-      console.log('intake_smart_shortcut_broadcast', { taskId: this.state.taskId });
-      this.broadcast('intake_prd_review', {
-        prd,
-        summary: this.formatPrdSummary(prd),
-        priceCents: prd.priceCents,
-        isSmartShortcut: true,
-      });
-
-      console.log('intake_smart_shortcut_waiting_approval', { taskId: this.state.taskId });
-      await this.waitForIntakeAction(['approve', 'revise']);
-      console.log('intake_smart_shortcut_approved', { taskId: this.state.taskId });
-      return;
-    }
-
     // PRD Studio flow — intake questions, outline, competitive analysis, draft, evaluators, persist
     if (isPrdStudio) {
       await this.runPrdStudioIntake(intake);
@@ -2778,51 +2756,49 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       return;
     }
 
-    // Question rounds
-    let round = 1;
-    const maxRounds = isPitchDeck ? 3 : 2;
-
-    while (round <= maxRounds) {
-      const questions = isPitchDeck
-        ? this.getPitchDeckQuestions(intake.answers.map(a => a.questionId))
-        : await this.generateIntakeQuestions(classification, intake.answers);
-      if (questions.length === 0) break;
-
-      this.broadcast('intake_question', {
-        round,
-        totalRounds: maxRounds,
-        questions,
-        progress:
-          round === 1
-            ? `I understand — let me ask a few quick questions to make sure I build exactly what you need.`
-            : `Almost there. One more thing:`,
-      });
-
-      await this.waitForIntakeAction(['answers']);
-
-      const philosophyAnswer = intake.answers.find((a) => a.questionId === 'design_philosophy');
-      if (philosophyAnswer) {
-        this.broadcast('theme_selected', { philosophy: philosophyAnswer.selectedOption });
-      }
-
-      round++;
-      const hasPhilosophy = intake.answers.some((a) => a.questionId === 'design_philosophy');
-      if (hasPhilosophy && intake.answers.length >= 2) break;
-    }
-
-    // Narrative coherence check for pitch decks before PRD generation
-    if (isPitchDeck && intake.answers.length >= 5) {
-      const coherence = await this.validateNarrativeCoherence(intake.answers);
-      if (coherence.conflicts.length > 0) {
-        this.broadcast('narrative_conflicts', {
-          conflicts: coherence.conflicts,
-          coherenceScore: coherence.coherenceScore,
-        });
-      }
-    }
-
-    // Fundability scoring + traction backsolving for pitch decks (run in parallel)
+    // Pitch deck flow — specialist questions, coherence check, fundability, pitch deck PRD
     if (isPitchDeck) {
+      let pdRound = 1;
+      const pdMaxRounds = 3;
+
+      while (pdRound <= pdMaxRounds) {
+        const questions = this.getPitchDeckQuestions(intake.answers.map(a => a.questionId));
+        if (questions.length === 0) break;
+
+        this.broadcast('intake_question', {
+          round: pdRound,
+          totalRounds: pdMaxRounds,
+          questions,
+          progress:
+            pdRound === 1
+              ? `I understand — let me ask a few quick questions to make sure I build exactly what you need.`
+              : `Almost there. One more thing:`,
+        });
+
+        await this.waitForIntakeAction(['answers']);
+
+        const philosophyAnswer = intake.answers.find((a) => a.questionId === 'design_philosophy');
+        if (philosophyAnswer) {
+          this.broadcast('theme_selected', { philosophy: philosophyAnswer.selectedOption });
+        }
+
+        pdRound++;
+        const hasPhilosophy = intake.answers.some((a) => a.questionId === 'design_philosophy');
+        if (hasPhilosophy && intake.answers.length >= 2) break;
+      }
+
+      // Narrative coherence check
+      if (intake.answers.length >= 5) {
+        const coherence = await this.validateNarrativeCoherence(intake.answers);
+        if (coherence.conflicts.length > 0) {
+          this.broadcast('narrative_conflicts', {
+            conflicts: coherence.conflicts,
+            coherenceScore: coherence.coherenceScore,
+          });
+        }
+      }
+
+      // Fundability scoring + traction backsolving (run in parallel)
       const answerMap = Object.fromEntries(
         intake.answers.map((a) => [a.questionId, a.freeformNote || a.selectedOption])
       );
@@ -2831,28 +2807,111 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
         this.backsolveTractionRequirements(answerMap),
       ]);
       this.broadcast('fundability_analysis', { fundability, tractionRequirements: tractionReq });
+
+      // Generate + confirm pitch deck PRD
+      let pdConfirmed = false;
+      while (!pdConfirmed && intake.prdRevisions <= 2) {
+        const prd = await this.generatePitchDeckPrd(classification, intake.answers);
+        intake.canonicalPrd = prd;
+        intake.prdRevisions++;
+        await this.persist();
+
+        this.broadcast('intake_prd_review', {
+          prd,
+          summary: this.formatPrdSummary(prd),
+          priceCents: prd.priceCents,
+          isSmartShortcut: false,
+        });
+
+        await this.waitForIntakeAction(['approve', 'revise']);
+        if (intake.prdApproved) pdConfirmed = true;
+      }
+      return;
     }
 
-    // Generate + confirm PRD
-    let prdConfirmed = false;
-    while (!prdConfirmed && intake.prdRevisions <= 2) {
-      const prd = isPitchDeck
-        ? await this.generatePitchDeckPrd(classification, intake.answers)
-        : await this.generateCanonicalPrd(classification, intake.answers);
-      intake.canonicalPrd = prd;
-      intake.prdRevisions++;
-      await this.persist();
+    // ── Consultative intake for general app builds ──────────────────────────
+    // Every request goes through discovery — no smart shortcut.
+    // Act 1: Discovery questions (problem + context, not build decisions)
+    let round = 1;
+    const maxRounds = 2;
 
-      this.broadcast('intake_prd_review', {
-        prd,
-        summary: this.formatPrdSummary(prd),
-        priceCents: prd.priceCents,
-        isSmartShortcut: false,
+    while (round <= maxRounds) {
+      const questions = await this.generateConsultationQuestions(
+        this.state.instruction,
+        intake.answers,
+        round
+      );
+      if (questions.length === 0) break;
+
+      this.broadcast('intake_question', {
+        round,
+        totalRounds: maxRounds,
+        questions,
+        progress: round === 1
+          ? `Let me ask a couple of quick questions so I can build exactly what you need.`
+          : `One more thing before I put your plan together:`,
       });
 
-      await this.waitForIntakeAction(['approve', 'revise']);
-      if (intake.prdApproved) prdConfirmed = true;
+      await this.waitForIntakeAction(['answers']);
+      round++;
+
+      // If we have 2+ answers and understand the context, we can move on
+      if (intake.answers.length >= 2) break;
     }
+
+    // Act 2: Synthesis — signal transition to user
+    const synthesisMessage = await this.generateSynthesisMessage(
+      this.state.instruction,
+      intake.answers
+    );
+    this.broadcast('output', { message: synthesisMessage });
+    await this.persist();
+
+    // Act 3: Generate user-facing proposal and canonical PRD in parallel.
+    // The proposal is shown to the user; the PRD is hidden and used by the build engine.
+    const [proposal, prd] = await Promise.all([
+      this.generateUserFacingProposal(this.state.instruction, intake.answers, 0),
+      this.generateCanonicalPrd(classification, intake.answers),
+    ]);
+
+    // Sync price from PRD into proposal
+    proposal.priceCents = prd.priceCents;
+    intake.userFacingProposal = proposal;
+    intake.canonicalPrd = prd;
+    await this.persist();
+
+    // Proposal revision loop — user can request changes before approving
+    let proposalAction = '';
+    while (proposalAction !== 'approve') {
+      this.broadcast('intake_prd_review', {
+        proposal,
+        priceCents: prd.priceCents,
+      });
+
+      proposalAction = await this.waitForIntakeAction(['approve', 'revise']);
+
+      if (proposalAction === 'revise') {
+        const revisionNote = (intake as IntakeState & { pendingRevisionNote?: string }).pendingRevisionNote || '';
+        intake.proposalRevisions = (intake.proposalRevisions || 0) + 1;
+
+        // Incorporate revision note as a new answer so both docs update with it
+        intake.answers.push({
+          questionId: `revision_${intake.proposalRevisions}`,
+          selectedOption: revisionNote,
+        });
+
+        const [revisedProposal, revisedPrd] = await Promise.all([
+          this.generateUserFacingProposal(this.state.instruction, intake.answers, 0),
+          this.generateCanonicalPrd(classification, intake.answers),
+        ]);
+
+        revisedProposal.priceCents = revisedPrd.priceCents;
+        Object.assign(proposal, revisedProposal);
+        intake.canonicalPrd = revisedPrd;
+        await this.persist();
+      }
+    }
+    // ── End consultative intake ──────────────────────────────────────────────
   }
 
   // ─── PRD STUDIO INTAKE ─────────────────────────────────────────────────────
@@ -3532,13 +3591,19 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       return new Response(JSON.stringify({ ok: true, agreedPriceCents: intake.agreedPriceCents }));
     }
 
-    if (actionType === 'revise' && body.feedback) {
-      const feedback = String(body.feedback).slice(0, 2000);
-      intake.answers.push({
-        questionId: `revision_${intake.prdRevisions}`,
-        selectedOption: 'revision',
-        freeformNote: feedback,
-      });
+    if (actionType === 'revise') {
+      const feedback = body.feedback ? String(body.feedback).slice(0, 2000) : '';
+      const note = body.note ? String(body.note).slice(0, 2000) : feedback;
+      // Store revision note so consultative runIntake() can incorporate it into both documents
+      (intake as IntakeState & { pendingRevisionNote?: string }).pendingRevisionNote = note;
+      // Also push to answers for the old pitch-deck PRD revision path
+      if (feedback) {
+        intake.answers.push({
+          questionId: `revision_${intake.prdRevisions}`,
+          selectedOption: 'revision',
+          freeformNote: feedback,
+        });
+      }
       if (this.intakeResolver) this.intakeResolver({ type: 'revise' });
       return new Response(JSON.stringify({ ok: true }));
     }
