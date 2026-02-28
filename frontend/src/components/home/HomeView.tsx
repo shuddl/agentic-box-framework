@@ -103,7 +103,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
       const isAuth = err instanceof Error && 'status' in err && (err as any).status === 401;
       setCreateError(
         isAuth
-          ? 'Sign in required. Redirecting...'
+          ? 'Sign in required to create a project.'
           : 'Failed to create project. Check your connection and try again.',
       );
     } finally {
