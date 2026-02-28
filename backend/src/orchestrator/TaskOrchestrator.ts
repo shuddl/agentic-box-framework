@@ -117,6 +117,19 @@ interface CanonicalPrd {
   successDefinition: string;
 }
 
+
+interface UserFacingProposal {
+  productName: string;
+  theIdea: string;           // One paragraph: what it is, the problem, who it's for
+  whoItsFor: string;         // Target user description in plain language
+  whatItDoes: string[];      // Features as "You can..." / "Your users can..." sentences
+  notIncluded: Array<{ item: string; reason: string }>;  // Out of scope with brief plain-language reason
+  howWeWillBuildIt: string[]; // Phases as outcome sentences — no technical language
+  whatSuccessLooksLike: string; // Plain-language success definition
+  ourAssumptions: string[];  // Explicit list so user can correct before approving
+  priceCents: number;
+}
+
 interface PitchDeckVariant {
   investorType: string;
   label: string;
@@ -154,7 +167,10 @@ interface IntakeState {
   canonicalPrd?: CanonicalPrd;
   selectedPhilosophy?: DesignPhilosophy;
   prdApproved: boolean;
+  buildApproved?: boolean;
   prdRevisions: number;
+  userFacingProposal?: UserFacingProposal;
+  proposalRevisions: number;
   currentPhase: number;
   phaseApprovals: Record<number, boolean>;
   agreedPriceCents: number;
@@ -235,8 +251,8 @@ interface QueuedComment {
   createdAt: string;
 }
 
-/** Markup multiplier: token cost × Anthropic rate × 150× markup, converted to cents */
-const PRICE_PER_TOKEN_CENTS = 0.0008 * 150 * 100;
+/** Price per token in cents: actual API cost (0.0008¢/token) × 150× markup = 0.12¢/token */
+const PRICE_PER_TOKEN_CENTS = 0.0008 * 150; // = 0.12 cents/token
 
 const DESIGN_TOKENS: Record<string, Record<string, string>> = {
   void_glass: {
@@ -358,6 +374,9 @@ const PHILOSOPHY_AUTO_SELECT: Record<string, DesignPhilosophy> = {
 export class TaskOrchestrator extends DurableObject {
   private state: TaskState | null = null;
   private aborted = false;
+  private executing = false;
+  private alarmStepNumber: number | null = null;
+  private activeAbortControllers: Set<AbortController> = new Set();
   private intakeResolver: ((action: Record<string, unknown>) => void) | null = null;
   private intakeAllowedActions: string[] | null = null;
   private connections: Set<ReadableStreamDefaultController<Uint8Array>> = new Set();
@@ -372,7 +391,8 @@ export class TaskOrchestrator extends DurableObject {
   private readonly anthropicCircuitWindowMs = 60_000;
   private readonly anthropicCircuitCooldownMs = 30_000;
   private readonly estimatedCentsPerToken = 0.0008;
-  private static readonly MAX_BUILD_RETRIES = 2;
+  private static readonly MAX_BUILD_RETRIES = 1;
+  private static readonly MAX_TOKENS_PER_TASK = 200_000;
 
   private static readonly INVESTOR_PROFILES: Record<string, {
     label: string; priorBeliefs: string; riskBias: string; dominantFears: string[];
@@ -402,7 +422,57 @@ export class TaskOrchestrator extends DurableObject {
     this.appEnv = env;
   }
 
+  /** DO alarm handler — fires as backstop when a wave exceeds its timeout. */
+  async alarm(): Promise<void> {
+    console.log('do_alarm_fired', {
+      taskId: this.state?.taskId,
+      activeControllers: this.activeAbortControllers.size,
+      executing: this.executing,
+      status: this.state?.status,
+      currentStep: this.state?.currentStep,
+    });
+
+    // Abort all active API calls — the alarm runs concurrently with pending I/O
+    for (const controller of this.activeAbortControllers) {
+      try { controller.abort(); } catch { /* ignore */ }
+    }
+
+    // If not executing, this is a stale alarm — nothing more to do
+    if (!this.executing) return;
+
+    // Set aborted flag so the execution loop stops after current awaits resolve
+    this.aborted = true;
+  }
+
   async fetch(request: Request): Promise<Response> {
+    // Rehydrate state from D1 if lost after hibernation
+    if (!this.state) {
+      const taskIdHint = request.headers.get('x-task-id') || null;
+      await this.rehydrateFromD1(taskIdHint);
+    }
+
+    // Auto-resume: if task was active but DO was evicted (e.g. deploy), resume execution
+    if (this.state && !this.executing) {
+      const activeStatuses = new Set(['planning', 'executing']);
+      if (activeStatuses.has(this.state.status)) {
+        console.log('auto_resume_detected', {
+          taskId: this.state.taskId,
+          status: this.state.status,
+          hasPlan: !!this.state.plan,
+          currentStep: this.state.currentStep,
+          totalSteps: this.state.totalSteps,
+          tokensUsed: this.state.tokensUsed,
+        });
+        if (this.state.status === 'executing' && this.state.plan) {
+          // Mid-execution: skip intake/planning/approval, resume from where we left off
+          this.ctx.waitUntil(this.resumeExecution());
+        } else {
+          // Mid-planning or no plan yet: restart execute() (skips completed intake)
+          this.ctx.waitUntil(this.execute());
+        }
+      }
+    }
+
     const path = new URL(request.url).pathname;
     if (path === '/start') return this.start(request);
     if (path === '/stream') return this.stream(request);
@@ -416,6 +486,22 @@ export class TaskOrchestrator extends DurableObject {
       return new Response('OK');
     }
     if (path === '/status') return new Response(JSON.stringify(this.state || {}));
+    if (path === '/diag') {
+      return new Response(JSON.stringify({
+        hasState: !!this.state,
+        taskId: this.state?.taskId,
+        status: this.state?.status,
+        executing: this.executing,
+        hasResolver: !!this.intakeResolver,
+        allowedActions: this.intakeAllowedActions,
+        connections: this.connections.size,
+        aborted: this.aborted,
+        tokensUsed: this.state?.tokensUsed,
+        currentStep: this.state?.currentStep,
+        totalSteps: this.state?.totalSteps,
+        checkpointState: this.state?.checkpointState,
+      }), { headers: { 'Content-Type': 'application/json' } });
+    }
     if (path === '/iterate' && request.method === 'POST') {
       const { comment } = (await request.json()) as { comment: string };
       await this.handleIterativeUpdate(comment);
@@ -426,6 +512,54 @@ export class TaskOrchestrator extends DurableObject {
       return await this.handleIntake(body);
     }
     return new Response('Not found', { status: 404 });
+  }
+
+  /** Reload task state from D1 after DO hibernation/eviction */
+  private async rehydrateFromD1(taskIdHint?: string | null): Promise<void> {
+    const taskId = taskIdHint || (await this.ctx.storage.get<string>('taskId')) || null;
+    if (!taskId) return;
+    // Persist for future rehydrations
+    await this.ctx.storage.put('taskId', taskId);
+
+    const row = await this.appEnv.DB.prepare(
+      `SELECT id, user_id, goal_type, description, status, plan, current_step, total_steps,
+              output_data, artifacts, execution_log, llm_tokens_used, cost_cents,
+              checkpoint_mode, requirements_json, canonical_prd, active_phase,
+              checkpoint_state, started_at, completed_at, error_message, intake_state, input_data
+       FROM tasks WHERE id = ?`
+    )
+      .bind(taskId)
+      .first<Record<string, unknown>>();
+
+    if (!row) return;
+
+    this.state = {
+      taskId: row.id as string,
+      userId: row.user_id as string,
+      goalType: (row.goal_type as GoalType) || 'custom',
+      instruction: (row.description as string) || '',
+      inputs: row.input_data ? (typeof row.input_data === 'string' ? JSON.parse(row.input_data) : row.input_data) as Record<string, unknown> : {},
+      checkpointMode: (row.checkpoint_mode as CheckpointMode) || 'phase',
+      requirements: row.requirements_json ? (typeof row.requirements_json === 'string' ? JSON.parse(row.requirements_json) : row.requirements_json) as TaskRequirements : { providerKeysRequired: [], deployTarget: 'cloudflare_managed', agentSquad: { enabled: false, desiredAgents: 1 }, autonomousIteration: { enabled: false, maxCycles: 1 } },
+      canonicalPrd: (row.canonical_prd as string) || '',
+      activePhase: (row.active_phase as Phase) || 'define',
+      checkpointState: (row.checkpoint_state as CheckpointState) || 'idle',
+      status: (row.status as TaskState['status']) || 'pending',
+      plan: row.plan ? (typeof row.plan === 'string' ? JSON.parse(row.plan) : row.plan) as TaskState['plan'] : null,
+      currentStep: (row.current_step as number) || 0,
+      totalSteps: (row.total_steps as number) || 0,
+      outputData: row.output_data ? (typeof row.output_data === 'string' ? JSON.parse(row.output_data) : row.output_data) as Record<string, unknown> : {},
+      artifacts: row.artifacts ? (typeof row.artifacts === 'string' ? JSON.parse(row.artifacts) : row.artifacts) as Artifact[] : [],
+      executionLog: row.execution_log ? (typeof row.execution_log === 'string' ? JSON.parse(row.execution_log) : row.execution_log) as LogEntry[] : [],
+      tokensUsed: (row.llm_tokens_used as number) || 0,
+      costCents: (row.cost_cents as number) || 0,
+      startedAt: (row.started_at as string) || null,
+      completedAt: (row.completed_at as string) || null,
+      errorMessage: (row.error_message as string) || null,
+      iterationCycle: 0,
+      intakeState: row.intake_state ? (typeof row.intake_state === 'string' ? JSON.parse(row.intake_state) : row.intake_state) as IntakeState : undefined,
+    };
+    console.log('rehydrated_from_d1', { taskId, status: this.state.status, checkpointState: this.state.checkpointState });
   }
 
   private async start(request: Request): Promise<Response> {
@@ -472,6 +606,9 @@ export class TaskOrchestrator extends DurableObject {
       iterationCycle: 0,
     };
 
+    // Persist taskId to DO storage so we can rehydrate after hibernation
+    await this.ctx.storage.put('taskId', body.taskId);
+
     this.ctx.waitUntil(this.execute());
     return new Response(JSON.stringify({ taskId: body.taskId, status: 'pending' }));
   }
@@ -515,8 +652,13 @@ export class TaskOrchestrator extends DurableObject {
 
   private async execute(): Promise<void> {
     if (!this.state) return;
+    if (this.executing) {
+      console.log('execute_already_running', { taskId: this.state.taskId });
+      return;
+    }
+    this.executing = true;
 
-    this.state.startedAt = new Date().toISOString();
+    if (!this.state.startedAt) this.state.startedAt = new Date().toISOString();
     this.state.status = 'planning';
     this.state.activePhase = 'define';
     this.state.checkpointState = 'running';
@@ -533,13 +675,16 @@ export class TaskOrchestrator extends DurableObject {
     });
 
     try {
+      console.log('execute_try_start', { taskId: this.state.taskId, intakeStatus: this.state.intakeState?.status, prdApproved: this.state.intakeState?.prdApproved });
       await this.ensureManagedSandbox();
       await this.ensureAgentSquad();
       await this.ensureRequiredSecrets();
 
       // Run intake if not yet completed
       if (!this.state.intakeState || this.state.intakeState.status !== 'confirmed') {
+        console.log('execute_running_intake', { taskId: this.state.taskId });
         await this.runIntake();
+        console.log('execute_intake_done', { taskId: this.state.taskId, prdApproved: this.state.intakeState?.prdApproved });
         if (this.aborted) return;
       }
 
@@ -601,6 +746,47 @@ export class TaskOrchestrator extends DurableObject {
               maxCycles,
             });
             await this.persist();
+
+            // ── Build approval checkpoint (skip if already approved after rehydration) ──
+            const alreadyBuildApproved = this.state.intakeState?.buildApproved === true;
+            let buildAction = alreadyBuildApproved ? 'build_approve' : '';
+            while (buildAction !== 'build_approve') {
+              this.broadcast('build_approval_required', {
+                plan: this.state.plan,
+                totalSteps: this.state.totalSteps,
+                cycle,
+                maxCycles,
+                message: `Plan ready with ${this.state.plan!.steps.length} steps. Approve to start building, or revise.`,
+              });
+              this.state.checkpointState = 'awaiting_input';
+              await this.persist();
+              buildAction = await this.waitForIntakeAction(['build_approve', 'build_revise']);
+              if (this.aborted) throw new Error('Task cancelled');
+
+              if (buildAction === 'build_revise') {
+                this.broadcast('status', {
+                  status: 'planning',
+                  message: 'Revising plan based on your feedback...',
+                  stepNumber: 0,
+                  totalSteps: 0,
+                  activePhase: 'define' as Phase,
+                  checkpointState: 'running' as CheckpointState,
+                });
+                const revisedPlan = await this.plan(cycle, retryContext);
+                this.state.plan = revisedPlan;
+                this.state.totalSteps = revisedPlan.steps.length;
+                this.broadcast('plan', {
+                  plan: revisedPlan,
+                  totalSteps: this.state.totalSteps,
+                  cycle,
+                  maxCycles,
+                });
+                await this.persist();
+              }
+            }
+            this.state.checkpointState = 'running';
+            await this.persist();
+            // ── End build approval checkpoint ─────────────────────────
 
             await this.runExecutionCycle(cycle);
 
@@ -715,6 +901,88 @@ export class TaskOrchestrator extends DurableObject {
         stepNumber: this.state.currentStep,
         totalSteps: this.state.totalSteps,
       });
+    } finally {
+      this.executing = false;
+    }
+  }
+
+  /** Resume execution after DO eviction — skips intake, planning, and approval */
+  private async resumeExecution(): Promise<void> {
+    if (!this.state || !this.state.plan) return;
+    if (this.executing) {
+      console.log('resume_already_running', { taskId: this.state.taskId });
+      return;
+    }
+    this.executing = true;
+
+    console.log('resume_execution_starting', {
+      taskId: this.state.taskId,
+      iterationCycle: this.state.iterationCycle,
+      totalSteps: this.state.totalSteps,
+      tokensUsed: this.state.tokensUsed,
+      completedLog: this.state.executionLog?.filter(e => e.status === 'completed').map(e => e.stepNumber),
+    });
+
+    try {
+      this.state.status = 'executing';
+      this.state.checkpointState = 'running';
+      await this.persist();
+
+      this.broadcast('status', {
+        status: 'executing',
+        message: 'Resuming execution after interruption...',
+        stepNumber: this.state.currentStep,
+        totalSteps: this.state.totalSteps,
+        activePhase: this.state.activePhase || 'execute',
+        checkpointState: 'running' as CheckpointState,
+      });
+
+      await this.runExecutionCycle(this.state.iterationCycle || 1);
+
+      // Check if pitch deck simulation needed
+      if (this.state?.intakeState?.classification?.buildType === 'pitch_deck') {
+        const answerMap = Object.fromEntries(
+          (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
+        );
+        const investorType = answerMap.investor_type ?? 'seed';
+        const reportCard = await this.runCognitiveAttackSimulation(
+          JSON.stringify(this.state.intakeState.canonicalPrd ?? {}),
+          investorType, answerMap
+        );
+        this.broadcast('investor_report_card', reportCard);
+      }
+
+      this.state.status = 'completed';
+      this.state.completedAt = new Date().toISOString();
+      this.state.checkpointState = 'idle';
+      await this.persist();
+      await this.emitCoordinatorStatus('completed', 'Execution completed successfully (resumed).', {
+        totalTokens: this.state.tokensUsed,
+        totalCostCents: this.state.costCents,
+      });
+      this.broadcast('complete', {
+        status: 'completed',
+        artifacts: this.state.artifacts,
+        totalTokens: this.state.tokensUsed,
+        totalCostCents: this.state.costCents,
+        duration: this.duration(),
+        stepNumber: this.state.totalSteps,
+        totalSteps: this.state.totalSteps,
+      });
+    } catch (error) {
+      this.state.status = 'failed';
+      this.state.errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      this.state.completedAt = new Date().toISOString();
+      this.state.checkpointState = 'idle';
+      await this.persist();
+      this.broadcast('error', {
+        status: 'failed',
+        error: this.state.errorMessage,
+        stepNumber: this.state.currentStep,
+        totalSteps: this.state.totalSteps,
+      });
+    } finally {
+      this.executing = false;
     }
   }
 
@@ -723,8 +991,34 @@ export class TaskOrchestrator extends DurableObject {
 
     await this.checkpoint('define');
 
-    const remaining = [...this.state.plan.steps].sort((a, b) => a.stepNumber - b.stepNumber);
+    // Pre-populate completed steps from execution log (handles resume after DO eviction)
     const completed = new Set<number>();
+    if (this.state.executionLog?.length) {
+      for (const entry of this.state.executionLog) {
+        if (entry.status === 'completed') {
+          completed.add(entry.stepNumber);
+        }
+      }
+    }
+
+    // Filter out already-completed steps from remaining
+    const remaining = [...this.state.plan.steps]
+      .filter(s => !completed.has(s.stepNumber))
+      .sort((a, b) => a.stepNumber - b.stepNumber);
+
+    if (remaining.length === 0) {
+      console.log('execution_cycle_all_steps_already_completed', {
+        taskId: this.state.taskId,
+        completedSteps: [...completed],
+      });
+      return;
+    }
+
+    console.log('execution_cycle_starting', {
+      taskId: this.state.taskId,
+      alreadyCompleted: [...completed],
+      remainingSteps: remaining.map(s => s.stepNumber),
+    });
 
     while (remaining.length > 0) {
       if (this.aborted) throw new Error('Task cancelled');
@@ -735,6 +1029,13 @@ export class TaskOrchestrator extends DurableObject {
         throw new Error('Execution graph deadlock: no schedulable step (check dependencies).');
       }
 
+      console.log('wave_starting', {
+        taskId: this.state.taskId,
+        readySteps: ready.map(s => ({ n: s.stepNumber, action: s.action })),
+        completedSteps: [...completed],
+        remainingCount: remaining.length,
+      });
+
       await this.emitCoordinatorStatus(
         'running',
         `Scheduling ${ready.length} ready step${ready.length === 1 ? '' : 's'} in parallel.`,
@@ -743,6 +1044,12 @@ export class TaskOrchestrator extends DurableObject {
           readyStepNumbers: ready.map((step) => step.stepNumber),
         }
       );
+
+      // Set DO alarm as backstop — fires if wave exceeds max step timeout + buffer
+      const buildActions = new Set(['build_frontend', 'build_backend', 'build_presentation', 'generate_variants']);
+      const maxStepTimeoutMs = ready.some(s => buildActions.has(s.action)) ? 360_000 : 180_000;
+      const ALARM_BUFFER_MS = 15_000;
+      await this.ctx.storage.setAlarm(Date.now() + maxStepTimeoutMs + ALARM_BUFFER_MS);
 
       const waveResults = await Promise.all(
         ready.map(async (step) => {
@@ -772,10 +1079,39 @@ export class TaskOrchestrator extends DurableObject {
             cycle,
           });
 
-          const result = await this.executeStepWithRetry(step, cycle);
+          console.log('step_dispatch', { taskId: this.state!.taskId, stepNumber: step.stepNumber, action: step.action });
+          const STEP_TIMEOUT_MS = buildActions.has(step.action) ? 360_000 : 180_000; // 6min for builds, 3min for others
+          const stepPromise = this.executeStepWithRetry(step, cycle);
+          const stepTimeout = new Promise<never>((_, reject) => {
+            const id = setTimeout(() => reject(new Error(`Step ${step.stepNumber} (${step.action}) timed out after ${STEP_TIMEOUT_MS / 1000}s`)), STEP_TIMEOUT_MS);
+            // Allow GC if step finishes first
+            stepPromise.then(() => clearTimeout(id), () => clearTimeout(id));
+          });
+          const result = await Promise.race([stepPromise, stepTimeout]).catch(err => ({
+            success: false as const,
+            tokensUsed: 0,
+            message: `Timeout: ${err.message}`,
+            error: err.message,
+            artifact: undefined as undefined,
+          }));
+          console.log('step_result', { taskId: this.state!.taskId, stepNumber: step.stepNumber, action: step.action, success: result.success, tokens: result.tokensUsed });
           return { step, phase, result };
         })
       );
+
+      // Clear DO alarm — wave completed (or timed out gracefully)
+      await this.ctx.storage.deleteAlarm();
+
+      console.log('wave_completed', {
+        taskId: this.state.taskId,
+        results: waveResults.map(r => ({
+          step: r.step.stepNumber,
+          action: r.step.action,
+          success: r.result.success,
+          tokens: r.result.tokensUsed,
+          error: r.result.error?.slice(0, 200),
+        })),
+      });
 
       const ordered = [...waveResults].sort((a, b) => a.step.stepNumber - b.step.stepNumber);
       for (const { step, phase, result } of ordered) {
@@ -810,7 +1146,20 @@ export class TaskOrchestrator extends DurableObject {
           this.state.artifacts.push(result.artifact);
           this.broadcast('artifact', result.artifact);
         }
-        if (!result.success) throw new Error(result.error || `Step ${step.stepNumber} failed`);
+
+        // Critical steps crash the build; non-critical steps log failure and continue
+        const criticalActions = new Set(['build_frontend', 'build_backend', 'build_presentation']);
+        if (!result.success) {
+          if (criticalActions.has(step.action)) {
+            throw new Error(result.error || `Critical step ${step.stepNumber} (${step.action}) failed`);
+          }
+          console.log('step_soft_failure', {
+            taskId: this.state.taskId,
+            stepNumber: step.stepNumber,
+            action: step.action,
+            error: result.error?.slice(0, 200),
+          });
+        }
 
         completed.add(step.stepNumber);
         this.state.currentStep = Math.max(this.state.currentStep, step.stepNumber);
@@ -822,6 +1171,12 @@ export class TaskOrchestrator extends DurableObject {
       }
 
       await this.persist();
+      console.log('wave_persisted', {
+        taskId: this.state.taskId,
+        tokensUsed: this.state.tokensUsed,
+        completedSteps: [...completed],
+        remainingSteps: remaining.map(s => s.stepNumber),
+      });
       if (this.state.checkpointMode === 'milestone') {
         const uniquePhases = Array.from(new Set(ready.map((step) => this.phaseForAction(step.action))));
         for (const phase of uniquePhases) {
@@ -1904,7 +2259,7 @@ Respond with JSON only:
 
     try {
       const data = await this.callAnthropic({
-        model: 'claude-sonnet-4-6-20250514',
+        model: 'claude-sonnet-4-6',
         max_tokens: 4096,
         messages: [{ role: 'user', content: COGNITIVE_ATTACK_PROMPT }],
       });
@@ -2127,14 +2482,14 @@ ANTI-FILLER RULES:
 CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
   }
 
-  private waitForIntakeAction(allowedActions: string[]): Promise<void> {
+  private waitForIntakeAction(allowedActions: string[]): Promise<string> {
     this.intakeAllowedActions = allowedActions;
     return new Promise((resolve) => {
       this.intakeResolver = (action) => {
         if (allowedActions.includes(action.type as string)) {
           this.intakeResolver = null;
           this.intakeAllowedActions = null;
-          resolve();
+          resolve(action.type as string);
         }
       };
     });
@@ -2167,6 +2522,7 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       answers: [],
       prdApproved: false,
       prdRevisions: 0,
+      proposalRevisions: 0,
       currentPhase: 0,
       phaseApprovals: {},
       agreedPriceCents: 0,
@@ -2184,8 +2540,10 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       checkpointState: 'running',
     });
 
+    console.log('intake_step_classify_start', { taskId: this.state.taskId });
     const classification = await this.classifyRequest();
     intake.classification = classification;
+    console.log('intake_step_classify_done', { taskId: this.state.taskId, buildType: classification.buildType, ambiguity: classification.ambiguityScore, missingReqs: classification.missingRequirements?.length });
     await this.persist();
 
     const isPitchDeck = classification.buildType === 'pitch_deck';
@@ -2195,10 +2553,13 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
 
     // Smart shortcut for unambiguous requests (skip for pitch decks, PRD studio, growth lab, and operate — always need intake questions)
     if (!isPitchDeck && !isPrdStudio && !isGrowthLab && !isOperate && classification.ambiguityScore <= 2 && classification.missingRequirements.length === 0) {
+      console.log('intake_smart_shortcut_prd_start', { taskId: this.state.taskId });
       const prd = await this.generateCanonicalPrd(classification, []);
       intake.canonicalPrd = prd;
+      console.log('intake_smart_shortcut_prd_done', { taskId: this.state.taskId, productName: prd?.productName, hasPages: !!prd?.pages, priceCents: prd?.priceCents });
       await this.persist();
 
+      console.log('intake_smart_shortcut_broadcast', { taskId: this.state.taskId });
       this.broadcast('intake_prd_review', {
         prd,
         summary: this.formatPrdSummary(prd),
@@ -2206,7 +2567,9 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
         isSmartShortcut: true,
       });
 
+      console.log('intake_smart_shortcut_waiting_approval', { taskId: this.state.taskId });
       await this.waitForIntakeAction(['approve', 'revise']);
+      console.log('intake_smart_shortcut_approved', { taskId: this.state.taskId });
       return;
     }
 
@@ -2918,42 +3281,45 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
     }
 
     if (actionType === 'approve') {
-      // ── Payment verification guard ──────────────────────────────────
-      const paymentIntentId = body.paymentIntentId as string | undefined;
-      if (!paymentIntentId) {
-        return new Response(
-          JSON.stringify({ error: 'Payment required before approving build' }),
-          { status: 402, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
+      // ── Payment verification guard (skipped when payment not required) ──────────
+      const requirePayment = this.appEnv.REQUIRE_PAYMENT !== 'false' && this.appEnv.DEV_BYPASS_AUTH !== 'true';
+      if (requirePayment) {
+        const paymentIntentId = body.paymentIntentId as string | undefined;
+        if (!paymentIntentId) {
+          return new Response(
+            JSON.stringify({ error: 'Payment required before approving build' }),
+            { status: 402, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
 
-      const paymentRecord = await this.appEnv.DB.prepare(
-        'SELECT id FROM build_payments WHERE task_id = ? AND stripe_payment_intent_id = ?'
-      )
-        .bind(this.state.taskId, paymentIntentId)
-        .first();
-      if (!paymentRecord) {
-        return new Response(
-          JSON.stringify({ error: 'Payment record not found' }),
-          { status: 402, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
+        const paymentRecord = await this.appEnv.DB.prepare(
+          'SELECT id FROM build_payments WHERE task_id = ? AND stripe_payment_intent_id = ?'
+        )
+          .bind(this.state.taskId, paymentIntentId)
+          .first();
+        if (!paymentRecord) {
+          return new Response(
+            JSON.stringify({ error: 'Payment record not found' }),
+            { status: 402, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
 
-      const stripeService = createStripeService(this.appEnv.STRIPE_SECRET_KEY!);
-      const verified = await stripeService.verifyPayment(paymentIntentId);
-      if (!verified) {
-        return new Response(
-          JSON.stringify({ error: 'Payment not yet confirmed by Stripe' }),
-          { status: 402, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
+        const stripeService = createStripeService(this.appEnv.STRIPE_SECRET_KEY!);
+        const verified = await stripeService.verifyPayment(paymentIntentId);
+        if (!verified) {
+          return new Response(
+            JSON.stringify({ error: 'Payment not yet confirmed by Stripe' }),
+            { status: 402, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
 
-      // Mark payment as succeeded
-      await this.appEnv.DB.prepare(
-        'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ?'
-      )
-        .bind('succeeded', new Date().toISOString(), paymentIntentId)
-        .run();
+        // Mark payment as succeeded
+        await this.appEnv.DB.prepare(
+          'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ?'
+        )
+          .bind('succeeded', new Date().toISOString(), paymentIntentId)
+          .run();
+      }
       // ── End payment verification ────────────────────────────────────
 
       intake.prdApproved = true;
@@ -2968,7 +3334,14 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
           fontImports: intake.canonicalPrd.fontImports,
         };
       }
-      if (this.intakeResolver) this.intakeResolver({ type: 'approve' });
+      if (this.intakeResolver) {
+        this.intakeResolver({ type: 'approve' });
+      } else {
+        // Execution flow was lost (DO hibernated). Persist and restart.
+        console.log('approve_without_resolver', { taskId: this.state.taskId, restarting: true });
+        await this.persist();
+        this.ctx.waitUntil(this.execute());
+      }
       return new Response(JSON.stringify({ ok: true, agreedPriceCents: intake.agreedPriceCents }));
     }
 
@@ -2981,6 +3354,35 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       });
       if (this.intakeResolver) this.intakeResolver({ type: 'revise' });
       return new Response(JSON.stringify({ ok: true }));
+    }
+
+    if (actionType === 'build_approve') {
+      intake.buildApproved = true;
+      if (this.intakeResolver) {
+        this.intakeResolver({ type: 'build_approve' });
+      } else {
+        console.log('build_approve_without_resolver', { taskId: this.state.taskId, restarting: true });
+        await this.persist();
+        this.ctx.waitUntil(this.execute());
+      }
+      return new Response(JSON.stringify({ ok: true, message: 'Build approved, execution starting.' }));
+    }
+
+    if (actionType === 'build_revise' && body.feedback) {
+      const feedback = String(body.feedback).slice(0, 2000);
+      intake.answers.push({
+        questionId: `build_revision_${Date.now()}`,
+        selectedOption: 'build_revision',
+        freeformNote: feedback,
+      });
+      if (this.intakeResolver) {
+        this.intakeResolver({ type: 'build_revise' });
+      } else {
+        console.log('build_revise_without_resolver', { taskId: this.state.taskId, restarting: true });
+        await this.persist();
+        this.ctx.waitUntil(this.execute());
+      }
+      return new Response(JSON.stringify({ ok: true, message: 'Build revision noted, replanning.' }));
     }
 
     if (actionType === 'phase_approve') {
@@ -4854,7 +5256,7 @@ Make it SPECIFIC to this application.`,
     maxTokens: number
   ): Promise<{ text: string; raw: ClaudeResponse }> {
     const data = await this.callAnthropic({
-      model: 'claude-sonnet-4-6-20250514',
+      model: 'claude-sonnet-4-6',
       max_tokens: maxTokens,
       messages: [{ role: 'user', content: prompt }],
     });
@@ -4864,7 +5266,7 @@ Make it SPECIFIC to this application.`,
 
   private async claudeWithSearch(prompt: string): Promise<ClaudeResponse> {
     return this.callAnthropic({
-      model: 'claude-sonnet-4-6-20250514',
+      model: 'claude-sonnet-4-6',
       max_tokens: 4096,
       tools: [{ type: 'web_search_20250305', name: 'web_search' }],
       messages: [{ role: 'user', content: prompt }],
@@ -4872,6 +5274,11 @@ Make it SPECIFIC to this application.`,
   }
 
   private async callAnthropic(payload: Record<string, unknown>): Promise<ClaudeResponse> {
+    // Token budget guard — abort if task has exceeded limit
+    if (this.state && this.state.tokensUsed >= TaskOrchestrator.MAX_TOKENS_PER_TASK) {
+      throw new Error(`Token budget exceeded (${this.state.tokensUsed}/${TaskOrchestrator.MAX_TOKENS_PER_TASK}). Task stopped to prevent runaway costs.`);
+    }
+
     await this.ensureAnthropicCircuitReady();
 
     const userSecret = await this.getProviderSecret('anthropic');
@@ -4884,15 +5291,35 @@ Make it SPECIFIC to this application.`,
     let lastError: Error | null = null;
 
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      const controller = new AbortController();
+      this.activeAbortControllers.add(controller);
+      const timeoutId = setTimeout(() => controller.abort(), 120_000);
       try {
+        const callStartMs = Date.now();
+        console.log('anthropic_fetch_start', {
+          taskId: this.state?.taskId,
+          model: payload.model,
+          maxTokens: payload.max_tokens,
+          attempt,
+          timestamp: new Date().toISOString(),
+        });
         const r = await fetch('https://api.anthropic.com/v1/messages', {
           method: 'POST',
+          signal: controller.signal,
           headers: {
             'Content-Type': 'application/json',
             'x-api-key': apiKey,
             'anthropic-version': '2023-06-01',
           },
           body: JSON.stringify(payload),
+        });
+        clearTimeout(timeoutId);
+        this.activeAbortControllers.delete(controller);
+        console.log('anthropic_fetch_done', {
+          taskId: this.state?.taskId,
+          status: r.status,
+          elapsedMs: Date.now() - callStartMs,
+          attempt,
         });
 
         if (!r.ok) {
@@ -4907,9 +5334,37 @@ Make it SPECIFIC to this application.`,
 
         const data = (await r.json()) as ClaudeResponse;
         await this.recordAnthropicCircuitSuccess();
+        // Track token usage for budget guard
+        if (this.state && data.usage) {
+          const callTokens = (data.usage.input_tokens || 0) + (data.usage.output_tokens || 0);
+          this.state.tokensUsed += callTokens;
+          console.log('anthropic_call_tokens', {
+            taskId: this.state.taskId,
+            model: payload.model,
+            callTokens,
+            totalTokens: this.state.tokensUsed,
+            budget: TaskOrchestrator.MAX_TOKENS_PER_TASK,
+          });
+        }
         return data;
       } catch (error) {
-        lastError = error instanceof Error ? error : new Error('Unknown Anthropic error');
+        clearTimeout(timeoutId);
+        this.activeAbortControllers.delete(controller);
+        const isAbort = error instanceof Error && error.name === 'AbortError';
+        lastError = isAbort
+          ? new Error('Anthropic API timeout after 120s (aborted)')
+          : error instanceof Error ? error : new Error('Unknown Anthropic error');
+        console.error('anthropic_call_error', {
+          taskId: this.state?.taskId,
+          model: payload.model,
+          attempt,
+          maxAttempts: attempts,
+          error: lastError.message,
+          isAbort,
+          maxTokens: payload.max_tokens,
+        });
+        // Don't retry on abort (timeout) — it won't help
+        if (isAbort) break;
         if (attempt < attempts) {
           await this.sleep(250 * attempt);
           continue;
@@ -4918,6 +5373,11 @@ Make it SPECIFIC to this application.`,
     }
 
     const finalError = lastError || new Error('Anthropic request failed');
+    console.error('anthropic_call_all_retries_failed', {
+      taskId: this.state?.taskId,
+      model: payload.model,
+      error: finalError.message,
+    });
     await this.recordAnthropicCircuitFailure(finalError.message);
     throw finalError;
   }
