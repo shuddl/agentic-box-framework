@@ -970,7 +970,8 @@ async function handleTaskIntake(
     })
   );
   const result = await resp.json();
-  return json(request, env, result);
+  // Propagate DO status code so frontend can distinguish errors from success
+  return json(request, env, result, resp.status);
 }
 
 async function handleCreatePaymentIntent(

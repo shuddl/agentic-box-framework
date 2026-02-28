@@ -210,6 +210,7 @@ export type ChatMessageType =
   | 'variants'
   | 'intake_question'
   | 'intake_prd_review'
+  | 'build_approval'
   | 'phase_checkpoint';
 
 export interface BuildStep {
@@ -247,6 +248,11 @@ export interface ChatMessage {
   intakePriceCents?: number;
   intakeIsSmartShortcut?: boolean;
   phaseCheckpoint?: PhaseCheckpointData;
+  // Build approval checkpoint
+  buildApproval?: {
+    message: string;
+    totalSteps: number;
+  };
   // Completion fields
   hasPdf?: boolean;
   taskIdForPdf?: string;

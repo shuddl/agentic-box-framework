@@ -325,6 +325,22 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
+      onBuildApprovalRequired: (data) => {
+        if (!mounted) return;
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'build_approval',
+          content: data.message,
+          buildApproval: {
+            message: data.message,
+            totalSteps: data.totalSteps,
+          },
+          approvalStatus: 'pending',
+          timestamp: new Date().toISOString(),
+        });
+      },
+
       onPhaseCheckpoint: (data) => {
         if (!mounted) return;
         addMessage(projectId, {

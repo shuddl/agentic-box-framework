@@ -81,6 +81,16 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     }
   };
 
+  const handleBuildApprove = async () => {
+    setIntakeSubmitting(true);
+    try {
+      await sendIntakeAction(message.projectId, { type: 'build_approve' });
+      updateMessage(message.projectId, message.id, { approvalStatus: 'approved' });
+    } catch {} finally {
+      setIntakeSubmitting(false);
+    }
+  };
+
   const handlePhaseApprove = async () => {
     setIntakeSubmitting(true);
     try {
@@ -262,6 +272,37 @@ export default function ChatMessage({ message }: ChatMessageProps) {
             />
           )}
         </StripeWrapper>
+      </div>
+    );
+  }
+
+  // Build approval checkpoint — approve to start building
+  if (message.type === 'build_approval' && message.buildApproval && message.approvalStatus !== 'approved') {
+    return (
+      <div className="animate-message-enter flex justify-start">
+        <div className="w-full max-w-[520px] border-2 border-[var(--border)] bg-[var(--bg-secondary)] overflow-hidden">
+          <div className="flex items-center gap-2 border-b-2 border-[var(--border)] px-4 py-3">
+            <div className="h-2 w-2 bg-[var(--accent)]" />
+            <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)]">
+              Plan ready
+            </span>
+          </div>
+          <div className="p-4 space-y-4">
+            <p className="text-sm text-[var(--text-primary)]">{message.buildApproval.message}</p>
+            {message.buildApproval.totalSteps > 0 && (
+              <p className="font-mono text-[10px] text-[var(--text-tertiary)]">
+                {message.buildApproval.totalSteps} steps planned
+              </p>
+            )}
+            <button
+              onClick={handleBuildApprove}
+              disabled={intakeSubmitting}
+              className="w-full border-2 border-[var(--border-strong)] bg-[var(--accent)] py-2.5 font-mono text-xs uppercase tracking-[0.15em] text-white transition-all hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {intakeSubmitting ? 'Starting...' : 'Start Building'}
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
