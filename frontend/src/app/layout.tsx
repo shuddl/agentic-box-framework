@@ -57,5 +57,14 @@ export default function RootLayout({
 
   if (!clerkEnabled) return inner;
 
-  return <ClerkProvider>{inner}</ClerkProvider>;
+  return (
+    <ClerkProvider
+      signInUrl="/sign-in"
+      signUpUrl="/sign-up"
+      signInFallbackRedirectUrl="/"
+      signUpFallbackRedirectUrl="/"
+    >
+      {inner}
+    </ClerkProvider>
+  );
 }
