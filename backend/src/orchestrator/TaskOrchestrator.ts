@@ -1889,6 +1889,193 @@ RULES:
     return (raw as IntakeQuestion[]).filter((q) => !answeredIds.includes(q.id));
   }
 
+  /**
+   * Generates discovery questions focused on problem and business context.
+   * Used in the consultative intake flow for general app builds.
+   * These are NOT build questions — no design philosophy, no technical features.
+   */
+  private async generateConsultationQuestions(
+    instruction: string,
+    previousAnswers: IntakeAnswer[],
+    round: number
+  ): Promise<IntakeQuestion[]> {
+    const answeredIds = previousAnswers.map((a) => a.questionId);
+    const answeredContext = previousAnswers.length > 0
+      ? `\nWHAT WE KNOW SO FAR:\n${previousAnswers
+          .map((a) => `- ${a.questionId}: ${a.selectedOption}${a.freeformNote ? ` (${a.freeformNote})` : ''}`)
+          .join('\n')}`
+      : '';
+
+    const roundGuidance = round === 1
+      ? 'Round 1: Focus on the PROBLEM and the PEOPLE. What pain does this solve? Who experiences it? How do they deal with it today?'
+      : 'Round 2: Focus on CONTEXT and GOALS. Is this for personal use, a team, or customers? What does success look like? Any constraints?';
+
+    const response = await this.claude(
+      `You are a product consultant helping someone figure out what to build. Ask discovery questions — not build questions.
+
+USER'S IDEA: "${instruction}"
+${answeredContext}
+
+${roundGuidance}
+
+Generate 2-3 short, plain-English questions. Do NOT ask about:
+- Design style or visual preferences
+- Technical features (auth, payments, APIs)
+- Database or storage needs
+- Deployment or hosting
+
+DO ask about:
+- The problem being solved
+- Who the users are and what they need
+- How they currently handle this pain
+- Business model (personal tool vs. product for others)
+- What success looks like
+- Any constraints or priorities
+
+IMPORTANT: Assume the user is non-technical. Use plain, friendly language.
+
+Respond ONLY with a JSON array (no markdown):
+[
+  {
+    "id": "unique_snake_case_id",
+    "resolves": "what this helps us understand",
+    "question": "Plain English question?",
+    "isPhilosophyQuestion": false,
+    "type": "freeform",
+    "options": []
+  }
+]
+
+For questions where options make sense, use type "single_choice" and include 2-4 options.
+For open-ended questions, use type "freeform" with empty options array.
+Never include a design_philosophy question here.`,
+      1200
+    );
+
+    let raw: unknown;
+    try {
+      const text = response.text.trim();
+      const start = text.indexOf('[');
+      const end = text.lastIndexOf(']');
+      raw = start >= 0 && end > start ? JSON.parse(text.slice(start, end + 1)) : [];
+    } catch {
+      raw = [];
+    }
+
+    if (!Array.isArray(raw)) return [];
+    return (raw as IntakeQuestion[]).filter((q) => !answeredIds.includes(q.id));
+  }
+
+  /**
+   * Generates a natural transition message summarising what AgentBox learned
+   * and signalling that it is about to generate the detailed proposal.
+   * This is shown to the user in the chat as an assistant message.
+   */
+  private async generateSynthesisMessage(
+    instruction: string,
+    answers: IntakeAnswer[]
+  ): Promise<string> {
+    const answeredContext = answers
+      .map((a) => `- ${a.questionId}: ${a.selectedOption}${a.freeformNote ? ` (${a.freeformNote})` : ''}`)
+      .join('\n');
+
+    const response = await this.claude(
+      `You are a product consultant who just finished a discovery conversation.
+
+ORIGINAL IDEA: "${instruction}"
+WHAT YOU LEARNED:
+${answeredContext || '(no additional context)'}
+
+Write a SHORT (2-4 sentences) transition message to the user. It should:
+1. Briefly reflect back what you understood (show you listened)
+2. Mention 1-2 assumptions you'll make to fill any gaps
+3. Signal that you are about to generate their plan
+
+Tone: warm, confident, non-technical. No jargon. No bullet points. Plain prose.
+End with something like "Give me a moment to put this together." or "Let me build your plan now."
+
+Respond with ONLY the message text — no JSON, no markdown, no quotes around it.`,
+      400
+    );
+
+    return response.text.trim();
+  }
+
+  /**
+   * Generates the user-facing proposal — plain English, no technical details.
+   * Runs in parallel with generateCanonicalPrd() and is shown to the user.
+   * The CanonicalPrd is hidden; this proposal is what the user approves.
+   */
+  private async generateUserFacingProposal(
+    instruction: string,
+    answers: IntakeAnswer[],
+    priceCents: number
+  ): Promise<UserFacingProposal> {
+    const answeredContext = answers
+      .map((a) => `- ${a.questionId}: ${a.selectedOption}${a.freeformNote ? ` (${a.freeformNote})` : ''}`)
+      .join('\n');
+
+    const response = await this.claude(
+      `You are writing a clear, friendly project proposal for a non-technical founder.
+
+THEIR IDEA: "${instruction}"
+WHAT THEY TOLD US:
+${answeredContext || '(no additional context provided)'}
+
+Generate a proposal with these exact sections. Write in plain English — no code, no technical terms, no jargon.
+Every feature in "whatItDoes" must start with "You can" or "Your users can".
+Every phase in "howWeWillBuildIt" must describe an OUTCOME the user can see or use, not a technical step.
+
+Respond ONLY with valid JSON (no markdown):
+{
+  "productName": "2-4 word name, title case",
+  "theIdea": "One paragraph (3-5 sentences): what this is, the problem it solves, and who it is for. Plain language, no jargon.",
+  "whoItsFor": "1-2 sentences describing the person who will use this and what situation they are in.",
+  "whatItDoes": [
+    "You can do X",
+    "Your users can do Y",
+    "You can track Z"
+  ],
+  "notIncluded": [
+    { "item": "Name of thing not included", "reason": "Brief plain-language reason why" }
+  ],
+  "howWeWillBuildIt": [
+    "First, you will have a working home page and the core layout — you can see and navigate the whole app.",
+    "Then, the main workflow will be live — you can actually use the core feature.",
+    "Next, your data will save between sessions so nothing gets lost.",
+    "Finally, we will polish the details — smooth animations, clean edges, and any last tweaks."
+  ],
+  "whatSuccessLooksLike": "One sentence: what does 'done' mean for this project in plain language.",
+  "ourAssumptions": [
+    "Plain English assumption we made to fill a gap"
+  ]
+}
+
+RULES:
+- productName: 2-4 words, title case
+- whatItDoes: 4-8 items, all starting with "You can" or "Your users can"
+- notIncluded: 2-4 items that set realistic expectations
+- howWeWillBuildIt: 3-5 phases described as outcomes
+- ourAssumptions: 2-4 things inferred from context that the user should confirm
+- NEVER mention: HTML, CSS, JavaScript, API, database, localStorage, component, endpoint, deploy, server`,
+      2500
+    );
+
+    const raw = this.parseJsonObject(response.text, 'user-facing proposal') as Record<string, unknown>;
+
+    return {
+      productName: (raw.productName as string) || 'Your Project',
+      theIdea: (raw.theIdea as string) || '',
+      whoItsFor: (raw.whoItsFor as string) || '',
+      whatItDoes: (raw.whatItDoes as string[]) || [],
+      notIncluded: (raw.notIncluded as Array<{ item: string; reason: string }>) || [],
+      howWeWillBuildIt: (raw.howWeWillBuildIt as string[]) || [],
+      whatSuccessLooksLike: (raw.whatSuccessLooksLike as string) || '',
+      ourAssumptions: (raw.ourAssumptions as string[]) || [],
+      priceCents,
+    };
+  }
+
   private async generateCanonicalPrd(
     classification: Classification,
     answers: IntakeAnswer[]
