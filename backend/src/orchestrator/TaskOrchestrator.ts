@@ -1757,7 +1757,8 @@ PHILOSOPHY SELECTION:
     }
 
     // PRD Studio detection override — keyword signals in the instruction
-    const PRD_SIGNALS = ['prd', 'product requirements', 'spec', 'specification', 'requirements document', 'product spec'];
+    // NOTE: 'spec' and 'specification' intentionally excluded — too broad, appear in general app requests
+    const PRD_SIGNALS = ['prd', 'product requirements document', 'requirements document', 'write me a prd', 'create a prd', 'write a prd', 'product spec document'];
     const isPrd = PRD_SIGNALS.some(s => instructionLower.includes(s));
     if (isPrd && !isPitchDeck) {
       parsed.buildType = 'prd_studio';
@@ -3068,7 +3069,16 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       ),
       2000
     );
-    const outline = this.parseJsonObject(outlineResponse.text, 'PRD outline') as Record<string, unknown>;
+    let outline: Record<string, unknown>;
+    try {
+      outline = this.parseJsonObject(outlineResponse.text, 'PRD outline') as Record<string, unknown>;
+    } catch {
+      outline = {
+        sections: ['Problem Statement', 'Goals', 'User Stories', 'API Surface', 'Data Schema', 'Success Metrics', 'Milestone Plan'],
+        keyDecisions: [],
+        suggestedTechStack: [],
+      };
+    }
     this.broadcast('prd_outline_ready', { outline });
 
     // Phase 3: Competitive analysis (in parallel with draft if possible)
