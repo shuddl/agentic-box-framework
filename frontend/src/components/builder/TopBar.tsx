@@ -135,7 +135,7 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
               </SignInButton>
             </SignedOut>
             <SignedIn>
-              <UserButton afterSignOutUrl="/" />
+              <UserButton afterSignOutUrl="/sign-in" />
             </SignedIn>
           </>
         )}

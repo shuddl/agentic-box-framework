@@ -62,8 +62,11 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
           updatedAt: item.updated_at || new Date().toISOString(),
         }));
         setProjects(mapped);
-      } catch {
-        // Hydration failed — projects stay empty
+      } catch (err: unknown) {
+        // Non-auth errors: projects stay empty (network hiccup, etc.)
+        // Auth errors: surface to user so they know sign-in is needed
+        const isAuth = err instanceof Error && 'status' in err && (err as any).status === 401;
+        if (!cancelled && isAuth) setCreateError('Session expired. Please sign in again.');
       } finally {
         if (!cancelled) setIsLoading(false);
       }
