@@ -1,6 +1,8 @@
 'use client';
 
+import { useState } from 'react';
 import { useStore } from '@/store';
+import { rollbackVersion } from '@/lib/api';
 import { SignInButton, SignedIn, SignedOut, UserButton } from '@clerk/nextjs';
 
 interface TopBarProps {
@@ -17,6 +19,22 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
   const buildVersion = useStore((s) => s.buildVersion);
   const mobilePane = useStore((s) => s.mobilePane);
   const setMobilePane = useStore((s) => s.setMobilePane);
+  const [rollingBack, setRollingBack] = useState(false);
+
+  const handleRollback = async () => {
+    if (!selectedProjectId || rollingBack || !buildVersion || buildVersion <= 1) return;
+    setRollingBack(true);
+    try {
+      const result = await rollbackVersion(selectedProjectId);
+      if (result.success) {
+        useStore.getState().setBuildVersion(result.version);
+      }
+    } catch {
+      // Rollback error handled via SSE broadcast
+    } finally {
+      setRollingBack(false);
+    }
+  };
 
   return (
     <header className="flex h-11 shrink-0 items-center justify-between border-b-2 border-[var(--border-strong)] bg-[var(--bg-primary)] px-4">
@@ -36,10 +54,25 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
             <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-[var(--text-primary)] truncate max-w-[180px] md:max-w-[300px]">
               {projectTitle || 'Untitled'}
             </span>
-            {buildVersion !== null && (
-              <span className="font-mono text-[9px] uppercase tracking-[0.1em] px-1.5 py-0.5 bg-[var(--accent)] text-[var(--bg-primary)] shrink-0">
-                v{buildVersion}
-              </span>
+            {buildVersion !== null && buildVersion > 0 && (
+              <div className="flex items-center gap-1 shrink-0">
+                <span className="font-mono text-[9px] uppercase tracking-[0.1em] px-1.5 py-0.5 bg-[var(--accent)] text-[var(--bg-primary)]">
+                  v{buildVersion}
+                </span>
+                {buildVersion > 1 && (
+                  <button
+                    onClick={handleRollback}
+                    disabled={rollingBack}
+                    className="flex h-5 items-center gap-0.5 border border-[var(--border)] px-1.5 font-mono text-[8px] uppercase tracking-[0.1em] text-[var(--text-tertiary)] transition-all hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                    title={`Roll back to v${buildVersion - 1}`}
+                  >
+                    <svg width="8" height="8" viewBox="0 0 10 10" fill="none">
+                      <path d="M3 1v3H0M0.3 4A4.5 4.5 0 1 1 1 7" stroke="currentColor" strokeWidth="1.2" strokeLinecap="square" />
+                    </svg>
+                    {rollingBack ? '...' : 'Undo'}
+                  </button>
+                )}
+              </div>
             )}
           </>
         ) : (

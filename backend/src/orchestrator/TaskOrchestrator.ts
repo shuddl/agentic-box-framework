@@ -202,6 +202,8 @@ interface TaskState {
   errorMessage: string | null;
   iterationCycle: number;
   intakeState?: IntakeState;
+  buildVersion: number;
+  activePreviewId: string | null;
 }
 
 interface Step {
@@ -507,6 +509,9 @@ export class TaskOrchestrator extends DurableObject {
       await this.handleIterativeUpdate(comment);
       return new Response(JSON.stringify({ ok: true }), { headers: { 'Content-Type': 'application/json' } });
     }
+    if (path === '/rollback' && request.method === 'POST') {
+      return this.handleRollback();
+    }
     if (path === '/intake' && request.method === 'POST') {
       const body = (await request.json()) as Record<string, unknown>;
       return await this.handleIntake(body);
@@ -561,6 +566,8 @@ export class TaskOrchestrator extends DurableObject {
       errorMessage: (row.error_message as string) || null,
       iterationCycle: 0,
       intakeState: row.intake_state ? (typeof row.intake_state === 'string' ? JSON.parse(row.intake_state) : row.intake_state) as IntakeState : undefined,
+      buildVersion: 0,
+      activePreviewId: null,
     };
     console.log('rehydrated_from_d1', { taskId, status: this.state.status, checkpointState: this.state.checkpointState });
   }
@@ -607,6 +614,8 @@ export class TaskOrchestrator extends DurableObject {
       completedAt: null,
       errorMessage: null,
       iterationCycle: 0,
+      buildVersion: 0,
+      activePreviewId: null,
     };
 
     // Persist taskId to DO storage so we can rehydrate after hibernation
@@ -837,6 +846,26 @@ export class TaskOrchestrator extends DurableObject {
           if (isCancellation) throw buildErr;
 
           if (buildAttempt > TaskOrchestrator.MAX_BUILD_RETRIES || isAuthError) {
+            // If we have a previous working version, restore it instead of crashing
+            if (this.state.buildVersion > 0 && this.state.activePreviewId) {
+              const prevPreview = await this.appEnv.DB.prepare(
+                'SELECT r2_prefix, preview_url FROM previews WHERE id = ? LIMIT 1'
+              ).bind(this.state.activePreviewId).first<{ r2_prefix: string; preview_url: string }>();
+              if (prevPreview) {
+                const rollbackVersion = this.state.buildVersion;
+                await this.restoreCheckpoint(prevPreview.r2_prefix, rollbackVersion);
+                this.broadcast('version_rollback', {
+                  previewUrl: prevPreview.preview_url,
+                  rolledBackTo: rollbackVersion,
+                  reason: `Build failed after ${buildAttempt} attempt(s) — staying on v${rollbackVersion}`,
+                });
+                this.broadcast('output', {
+                  content: `Build failed — your app is still running on v${rollbackVersion}. Nothing was broken.`,
+                });
+                // Don't throw — the task completes with the previous working version
+                break;
+              }
+            }
             await this.handleBuildFailureRefund(errorMsg);
             this.broadcast('error', { error: `Build failed after ${buildAttempt} attempt(s): ${errorMsg}` });
             throw buildErr;
@@ -3761,14 +3790,26 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
     }
 
     const manifest: Record<string, string> = await manifestObj.json();
-    this.broadcast('status', { status: 'executing', message: 'Applying changes...' });
+    const previousManifestJson = JSON.stringify(manifest);
+    const previousVersion = this.state.buildVersion;
+
+    // Snapshot current state as checkpoint before making changes
+    if (previousVersion > 0) {
+      await this.appEnv.WORKSPACES.put(
+        `${preview.r2_prefix}/_checkpoints/v${previousVersion}/_manifest.json`,
+        previousManifestJson,
+        { httpMetadata: { contentType: 'application/json' } }
+      );
+    }
+
+    this.broadcast('status', { status: 'executing', message: `Applying changes (v${previousVersion} → v${previousVersion + 1})...` });
 
     const fileContext = Object.entries(manifest)
       .map(([path, content]) => `--- ${path} ---\n${content}`)
       .join('\n\n');
 
     const response = await this.claude(
-      `You are modifying an existing web application based on user feedback.
+      `You are modifying an existing WORKING web application based on user feedback.
 
 Current files:
 ${fileContext}
@@ -3781,10 +3822,13 @@ Return ONLY valid JSON (no markdown, no backticks):
 RULES:
 - Only include files that ACTUALLY need to change
 - Return the COMPLETE file content for each changed file (not diffs)
-- Preserve all existing functionality that was not mentioned
+- Preserve all existing functionality that was not mentioned — do NOT break working features
 - Keep the same file structure and naming
-- You may add NEW files if the request requires them`,
-      10000
+- You may add NEW files if the request requires them
+- If the app uses localStorage for data, preserve the data layer and all CRUD operations
+- If the app uses hash routing, preserve all routes and add new ones if needed
+- All forms must remain functional — data must save to localStorage on submit`,
+      12000
     );
 
     try {
@@ -3794,6 +3838,12 @@ RULES:
       };
 
       const changedFiles = result.changedFiles || [];
+      if (changedFiles.length === 0) {
+        this.broadcast('output', { content: 'No changes needed for this request.' });
+        this.broadcast('status', { status: 'completed' });
+        return;
+      }
+
       for (const file of changedFiles) {
         const safePath = file.path
           .split('/')
@@ -3806,26 +3856,129 @@ RULES:
         manifest[safePath] = file.content;
       }
 
-      await this.appEnv.WORKSPACES.put(`${preview.r2_prefix}/_manifest.json`, JSON.stringify(manifest), {
+      const newManifestJson = JSON.stringify(manifest);
+      await this.appEnv.WORKSPACES.put(`${preview.r2_prefix}/_manifest.json`, newManifestJson, {
         httpMetadata: { contentType: 'application/json' },
       });
+
+      // Increment version and save new checkpoint
+      this.state.buildVersion += 1;
+      const newVersion = this.state.buildVersion;
+      await this.appEnv.WORKSPACES.put(
+        `${preview.r2_prefix}/_checkpoints/v${newVersion}/_manifest.json`,
+        newManifestJson,
+        { httpMetadata: { contentType: 'application/json' } }
+      );
+      await this.persist();
+
+      console.log('iterate_checkpoint_saved', { taskId: this.state.taskId, version: newVersion, changedFiles: changedFiles.length });
 
       this.broadcast('preview_updated', {
         previewUrl: preview.preview_url,
         changedFiles: changedFiles.map((f) => f.path),
         explanation: result.explanation,
+        version: newVersion,
       });
 
       this.broadcast('output', {
-        content: result.explanation || `Updated ${changedFiles.length} file(s).`,
+        content: `v${newVersion}: ${result.explanation || `Updated ${changedFiles.length} file(s).`}`,
       });
 
       this.broadcast('status', { status: 'completed' });
     } catch (err) {
-      this.broadcast('error', {
-        error: `Failed to apply changes: ${err instanceof Error ? err.message : 'Parse error'}`,
+      // Rollback to previous version on failure
+      console.log('iterate_rollback', { taskId: this.state.taskId, version: previousVersion, error: err instanceof Error ? err.message : 'unknown' });
+
+      if (previousVersion > 0) {
+        await this.restoreCheckpoint(preview.r2_prefix, previousVersion);
+        this.broadcast('version_rollback', {
+          previewUrl: preview.preview_url,
+          rolledBackTo: previousVersion,
+          reason: `Update failed: ${err instanceof Error ? err.message : 'Parse error'}`,
+        });
+        this.broadcast('output', {
+          content: `Update failed — rolled back to v${previousVersion}. Your app is unchanged.`,
+        });
+      } else {
+        this.broadcast('error', {
+          error: `Failed to apply changes: ${err instanceof Error ? err.message : 'Parse error'}`,
+        });
+      }
+      this.broadcast('status', { status: 'completed' });
+    }
+  }
+
+  /** Restore a previous version checkpoint — copies manifest and all files back */
+  private async restoreCheckpoint(r2Prefix: string, version: number): Promise<void> {
+    const checkpointObj = await this.appEnv.WORKSPACES.get(
+      `${r2Prefix}/_checkpoints/v${version}/_manifest.json`
+    );
+    if (!checkpointObj) {
+      console.log('restore_checkpoint_not_found', { r2Prefix, version });
+      return;
+    }
+
+    const manifest: Record<string, string> = await checkpointObj.json();
+
+    // Re-upload all files from the checkpoint manifest
+    for (const [path, content] of Object.entries(manifest)) {
+      await this.appEnv.WORKSPACES.put(`${r2Prefix}/${path}`, content, {
+        httpMetadata: { contentType: this.mimeType(path) },
       });
     }
+
+    // Overwrite current manifest
+    await this.appEnv.WORKSPACES.put(
+      `${r2Prefix}/_manifest.json`,
+      JSON.stringify(manifest),
+      { httpMetadata: { contentType: 'application/json' } }
+    );
+
+    this.state!.buildVersion = version;
+    await this.persist();
+    console.log('checkpoint_restored', { r2Prefix, version, fileCount: Object.keys(manifest).length });
+  }
+
+  /** Handle explicit rollback request from user */
+  private async handleRollback(): Promise<Response> {
+    if (!this.state) {
+      return new Response(JSON.stringify({ error: 'No active task' }), { status: 400 });
+    }
+
+    const currentVersion = this.state.buildVersion;
+    if (currentVersion <= 1) {
+      return new Response(JSON.stringify({ error: 'Already at v1 — nothing to roll back to' }), { status: 400 });
+    }
+
+    const preview = await this.appEnv.DB.prepare(
+      'SELECT id, r2_prefix, preview_url FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
+    )
+      .bind(this.state.taskId)
+      .first<{ id: string; r2_prefix: string; preview_url: string }>();
+
+    if (!preview) {
+      return new Response(JSON.stringify({ error: 'No preview to roll back' }), { status: 404 });
+    }
+
+    const targetVersion = currentVersion - 1;
+    await this.restoreCheckpoint(preview.r2_prefix, targetVersion);
+
+    this.broadcast('version_rollback', {
+      previewUrl: preview.preview_url,
+      rolledBackTo: targetVersion,
+      reason: 'User requested rollback',
+    });
+    this.broadcast('output', {
+      content: `Rolled back to v${targetVersion}.`,
+    });
+    this.broadcast('preview_updated', {
+      previewUrl: preview.preview_url,
+      changedFiles: [],
+      explanation: `Restored to v${targetVersion}`,
+      version: targetVersion,
+    });
+
+    return new Response(JSON.stringify({ success: true, version: targetVersion }));
   }
 
   private async ensureManagedSandbox(): Promise<void> {
@@ -5043,9 +5196,20 @@ SIGNATURE EFFECTS: ${PHILOSOPHY_INSTRUCTIONS[philosophy] || ''}
 `
           : '';
 
-        const canonicalPrdText = this.state!.intakeState?.canonicalPrd
-          ? this.formatPrdSummary(this.state!.intakeState.canonicalPrd)
-          : (this.state!.canonicalPrd ?? '');
+        const prd = this.state!.intakeState?.canonicalPrd;
+        const prdJson = prd ? JSON.stringify({
+          productName: prd.productName,
+          oneLiner: prd.oneLiner,
+          pages: prd.pages,
+          hasDataLayer: prd.hasDataLayer,
+          hasAuth: prd.hasAuth,
+          designPhilosophy: prd.designPhilosophy,
+          successDefinition: prd.successDefinition,
+        }) : (this.state!.canonicalPrd ?? '');
+
+        const pagesSpec = prd?.pages?.map(p =>
+          `  - ${p.name} (${p.route}): ${p.purpose}\n    Sections: ${p.sections.map(s => `${s.name} — ${s.description}`).join('; ')}`
+        ).join('\n') || '';
 
         let frontendPrompt: string;
 
@@ -5054,14 +5218,10 @@ SIGNATURE EFFECTS: ${PHILOSOPHY_INSTRUCTIONS[philosophy] || ''}
             (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
           );
           const investorType = answerMap.investor_type ?? 'seed';
-
-          // Step 1: Generate outline via Outline Agent
           const outlinePrompt = buildOutlinePrompt(answerMap, investorType);
           const outlineResp = await this.claude(outlinePrompt, 2000);
           const outline = parseOutlineResponse(outlineResp.text);
           this.broadcast('deck_outline_ready', { outline: outline.slides });
-
-          // Step 2: Research each slide (parallel, batch of 3) via Research Agent
           const researchResults: DeckResearch[] = [];
           for (let i = 0; i < outline.slides.length; i += 3) {
             const batch = outline.slides.slice(i, i + 3);
@@ -5073,36 +5233,76 @@ SIGNATURE EFFECTS: ${PHILOSOPHY_INSTRUCTIONS[philosophy] || ''}
             researchResults.push(...results);
           }
           this.broadcast('deck_research_ready', { research: researchResults });
-
           frontendPrompt = this.buildPitchDeckSystemPrompt(
             this.state.intakeState.canonicalPrd as CanonicalPrd & { variants?: PitchDeckVariant[] },
             investorType
           );
         } else {
-          frontendPrompt = `You are building a complete web application. Generate multiple files.
+          frontendPrompt = `You are building a COMPLETE, WORKING web application — not a mockup, not a template, not a placeholder. This app must be fully functional from the moment the user opens it.
 
-TASK: ${canonicalPrdText}
-CONTEXT: ${JSON.stringify(this.state!.outputData)}
-REQUIREMENT: ${step.description}
+APP SPECIFICATION:
+${prdJson}
+
+PAGES AND SECTIONS:
+${pagesSpec}
+
+ORIGINAL REQUEST: ${this.state!.instruction}
+BUILD STEP: ${step.description}
 ${designTokenBlock}
-Respond ONLY with JSON (no markdown, no backticks):
-{"framework":"vanilla","files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"body {...}"},{"path":"app.js","content":"// logic..."}]}
 
-RULES:
-1. Generate AT LEAST 3 separate files: index.html, styles.css, app.js
-2. CSS MUST be in a separate styles.css file, linked via <link> tag
-3. JavaScript MUST be in separate .js files, loaded via <script> tags
-4. index.html is the entry point that loads everything
-5. Use CDN imports for frameworks if needed (React: unpkg.com/react@18, Vue: cdn.jsdelivr.net/npm/vue@3)
-6. All file paths are relative: ./styles.css, ./app.js
-7. No build tools, bundlers, or TypeScript — browser-ready code only
-8. Apply the design tokens above as CSS custom properties in :root — use them throughout the stylesheet
-9. Include responsive design (mobile-first)
-10. Every file must contain complete, working code
-11. If a data-fallback.js file exists in the context, import and use it for data operations`;
+ARCHITECTURE REQUIREMENTS:
+1. Single-page application with hash-based routing (window.location.hash)
+2. Every page listed above MUST be implemented as a navigable view
+3. Navigation bar/sidebar linking all pages — clicking a nav item shows that page
+4. All data stored in localStorage — this app must work with NO backend server
+5. Data persists across page refreshes and browser restarts
+6. Mobile-responsive (works on phones, tablets, and desktops)
+
+DATA LAYER (MANDATORY — every app needs this):
+- Create a data.js file that handles ALL data operations via localStorage
+- Use a consistent pattern: const DB_KEY = 'appname_data';
+- Implement these operations for EVERY data entity:
+  * getAll() — read all records
+  * getById(id) — read single record
+  * create(record) — add new record with auto-generated ID (crypto.randomUUID())
+  * update(id, changes) — modify existing record
+  * remove(id) — delete record
+- Seed with 3-5 realistic sample records on first load so the app isn't empty
+- Export functions for each entity: e.g., getClients(), createClient(data), updateClient(id, data), deleteClient(id)
+
+UI REQUIREMENTS:
+- Forms for creating and editing records — with input validation (required fields, format checks)
+- List/table views for browsing records with search/filter
+- Detail views for individual records
+- Delete confirmation before removing records
+- Success/error feedback after actions (toast notifications or inline messages)
+- Empty states with clear calls-to-action ("No projects yet — create your first one")
+- Loading states where appropriate
+
+FILE STRUCTURE — generate AT LEAST these files:
+- index.html — entry point, loads all scripts and styles, contains the app shell (nav + main content area)
+- styles.css — complete CSS with design tokens, responsive breakpoints, component styles
+- data.js — localStorage data layer with all CRUD operations and seed data
+- app.js — routing, page rendering, event handling, form logic
+- Additional page-specific .js files if the app has 4+ pages
+
+Respond ONLY with JSON (no markdown, no backticks, no explanation):
+{"framework":"vanilla","files":[{"path":"index.html","content":"..."},{"path":"styles.css","content":"..."},{"path":"data.js","content":"..."},{"path":"app.js","content":"..."}]}
+
+CRITICAL RULES:
+1. Every file must contain COMPLETE, WORKING code — no placeholders, no "// TODO", no "..."
+2. CSS in separate styles.css, JS in separate .js files, linked via <link> and <script> tags
+3. All file paths are relative: ./styles.css, ./data.js, ./app.js
+4. No build tools, no bundlers, no TypeScript — browser-ready vanilla JS only
+5. Use CDN imports only if truly needed (e.g., chart library for dashboards)
+6. Apply design tokens as CSS custom properties in :root
+7. The app MUST work immediately when index.html is opened — no setup required
+8. Forms MUST actually save data to localStorage, not just look pretty
+9. Navigation MUST actually switch between pages, not just highlight nav items
+10. Data MUST persist across page refreshes — test this mentally before returning code`;
         }
 
-        const response = await this.claude(frontendPrompt, 12000);
+        const response = await this.claude(frontendPrompt, 16000);
 
         let parsed: { framework?: string; files?: Array<{ path: string; content: string }> };
 
@@ -5124,10 +5324,12 @@ RULES:
             this.broadcast('output', { content: 'Retrying build with simplified output...\n' });
             const retryResponse = await this.claude(
               `Your previous response was not valid JSON. Generate the app files again.
-TASK: ${step.description}
-Respond with ONLY a JSON object — no markdown, no backticks, no explanation:
-{"framework":"vanilla","files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"..."},{"path":"app.js","content":"..."}]}`,
-              12000
+APP: ${prd?.productName || 'Web App'} — ${prd?.oneLiner || step.description}
+Respond with ONLY a valid JSON object — no markdown, no backticks, no explanation before or after the JSON.
+The JSON must have this exact shape:
+{"framework":"vanilla","files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"body{...}"},{"path":"data.js","content":"// localStorage CRUD..."},{"path":"app.js","content":"// routing and UI logic..."}]}
+CRITICAL: Every file content must be complete working code. Data layer uses localStorage. App uses hash routing. Include 3-5 seed records.`,
+              16000
             );
             parsed = this.parseJsonObject(retryResponse.text, 'frontend build retry') as typeof parsed;
           }
@@ -5163,11 +5365,23 @@ Respond with ONLY a JSON object — no markdown, no backticks, no explanation:
         );
 
         // Store full file contents manifest for iterative refinement
+        const manifestJson = JSON.stringify(contentsManifest);
         await this.appEnv.WORKSPACES.put(
           `${r2Prefix}/_manifest.json`,
-          JSON.stringify(contentsManifest),
+          manifestJson,
           { httpMetadata: { contentType: 'application/json' } }
         );
+
+        // Increment build version and save checkpoint snapshot to R2
+        this.state!.buildVersion += 1;
+        this.state!.activePreviewId = previewId;
+        const version = this.state!.buildVersion;
+        await this.appEnv.WORKSPACES.put(
+          `${r2Prefix}/_checkpoints/v${version}/_manifest.json`,
+          manifestJson,
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+        console.log('build_checkpoint_saved', { taskId: this.state!.taskId, version, previewId, fileCount: fileManifest.length });
 
         const previewUrl = `https://preview.box.j--a.net/${previewId}/`;
         const now = new Date().toISOString();
@@ -5200,7 +5414,7 @@ Respond with ONLY a JSON object — no markdown, no backticks, no explanation:
           ).bind(
             deckId,
             this.state!.taskId,
-            1,
+            version,
             deckAnswerMap.investor_type ?? 'seed',
             JSON.stringify(contentsManifest),
             JSON.stringify(null),
@@ -5209,12 +5423,13 @@ Respond with ONLY a JSON object — no markdown, no backticks, no explanation:
           ).run();
         }
 
-        this.broadcast('preview', { previewId, previewUrl, status: 'live', files: fileManifest.map((f) => f.path) });
+        this.broadcast('preview', { previewId, previewUrl, status: 'live', files: fileManifest.map((f) => f.path), version });
         this.broadcast('demo_stage_ready', {
           stage: 'deliver_preview',
           status: 'ready',
           previewId,
           previewUrl,
+          version,
         });
 
         const totalSize = fileManifest.reduce((s, f) => s + f.size, 0);

@@ -123,7 +123,8 @@ export function useStreamToChat(projectId: string | null) {
         if (!mounted) return;
         setPreviewUrl(data.previewUrl);
         setPreviewLoading(true);
-        useStore.getState().setBuildVersion(1);
+        const version = (data as { version?: number }).version ?? 1;
+        useStore.getState().setBuildVersion(version);
         updateProject(projectId, { previewUrl: data.previewUrl });
 
         addMessage(projectId, {
@@ -268,16 +269,41 @@ export function useStreamToChat(projectId: string | null) {
           const cacheBust = `${data.previewUrl}${data.previewUrl.includes('?') ? '&' : '?'}_t=${Date.now()}`;
           setPreviewUrl(cacheBust);
           setPreviewLoading(true);
-          const currentV = useStore.getState().buildVersion ?? 1;
-          useStore.getState().setBuildVersion(currentV + 1);
+          // Use version from backend if available, otherwise increment
+          if (data.version) {
+            useStore.getState().setBuildVersion(data.version);
+          } else {
+            const currentV = useStore.getState().buildVersion ?? 1;
+            useStore.getState().setBuildVersion(currentV + 1);
+          }
         }
 
+        const version = data.version ?? useStore.getState().buildVersion;
         addMessage(projectId, {
           id: makeId(),
           projectId,
           type: 'version',
           content: data.explanation || 'Preview updated',
-          versionLabel: `Updated ${data.changedFiles?.length || 0} file(s)`,
+          versionLabel: version ? `v${version}` : `Updated ${data.changedFiles?.length || 0} file(s)`,
+          previewUrl: data.previewUrl,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onVersionRollback: (data) => {
+        if (!mounted) return;
+        useStore.getState().setBuildVersion(data.rolledBackTo);
+        if (data.previewUrl) {
+          const cacheBust = `${data.previewUrl}${data.previewUrl.includes('?') ? '&' : '?'}_t=${Date.now()}`;
+          setPreviewUrl(cacheBust);
+          setPreviewLoading(true);
+        }
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'version',
+          content: data.reason || `Rolled back to v${data.rolledBackTo}`,
+          versionLabel: `v${data.rolledBackTo} (restored)`,
           previewUrl: data.previewUrl,
           timestamp: new Date().toISOString(),
         });

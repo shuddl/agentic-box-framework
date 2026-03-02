@@ -738,6 +738,12 @@ export async function replanGoal(goalId: string, prdDelta: string): Promise<{ ac
   });
 }
 
+export async function rollbackVersion(goalId: string): Promise<{ success: boolean; version: number }> {
+  return request(`/api/tasks/${goalId}/rollback`, {
+    method: 'POST',
+  });
+}
+
 export interface DeliverableItem {
   id: string;
   taskId: string;
@@ -1007,6 +1013,12 @@ interface StreamHandlers {
     previewUrl: string;
     changedFiles: string[];
     explanation: string;
+    version?: number;
+  }) => void;
+  onVersionRollback?: (data: {
+    previewUrl: string;
+    rolledBackTo: number;
+    reason: string;
   }) => void;
   onVariantsReady?: (data: {
     variantGroupId: string;
@@ -1169,6 +1181,7 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     node_retried: { key: 'onNodeRetried', fallback: { stepNumber: 0, action: 'generate', attempt: 1, reason: 'retry' }, dedup: true },
     runtime_policy_violation: { key: 'onRuntimePolicyViolation', fallback: { stepNumber: 0, action: 'generate', reason: 'Runtime policy violation' }, dedup: true },
     preview_updated: { key: 'onPreviewUpdated', fallback: { previewUrl: '', changedFiles: [], explanation: '' }, dedup: true },
+    version_rollback: { key: 'onVersionRollback', fallback: { previewUrl: '', rolledBackTo: 0, reason: '' }, dedup: true },
     variants_ready: { key: 'onVariantsReady', fallback: { variantGroupId: '', variants: [] }, dedup: true },
     intake_question: { key: 'onIntakeQuestion', fallback: { round: 1, totalRounds: 1, questions: [], progress: '' }, dedup: true },
     intake_prd_review: { key: 'onIntakePrdReview', fallback: { prd: null, summary: '', priceCents: 0, isSmartShortcut: false }, dedup: true },
