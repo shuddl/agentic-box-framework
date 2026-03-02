@@ -391,7 +391,7 @@ export class TaskOrchestrator extends DurableObject {
   private readonly anthropicCircuitWindowMs = 60_000;
   private readonly anthropicCircuitCooldownMs = 30_000;
   private readonly estimatedCentsPerToken = 0.0008;
-  private static readonly MAX_BUILD_RETRIES = 1;
+  private static readonly MAX_BUILD_RETRIES = 2;
   private static readonly MAX_TOKENS_PER_TASK = 200_000;
 
   private static readonly INVESTOR_PROFILES: Record<string, {
@@ -1716,7 +1716,13 @@ PHILOSOPHY SELECTION:
       1000
     );
 
-    const raw = this.parseJsonObject(response.text, 'classification') as Record<string, unknown>;
+    let raw: Record<string, unknown>;
+    try {
+      raw = this.parseJsonObject(response.text, 'classification') as Record<string, unknown>;
+    } catch {
+      console.log('classification_parse_fallback', { taskId: this.state!.taskId });
+      raw = { appType: 'web_app', complexity: 'medium', hasDataLayer: false, hasAuth: false, hasPayments: false, hasExternalApis: false, ambiguityScore: 5, missingRequirements: [], estimatedTokens: 60000, suggestedPhilosophy: 'void_glass', buildType: 'general' };
+    }
     const complexityRaw = raw.complexity as string;
     const complexity: 'simple' | 'medium' | 'complex' =
       complexityRaw === 'simple' ? 'simple' : complexityRaw === 'medium' ? 'medium' : 'complex';
@@ -5110,7 +5116,21 @@ RULES:
           }
           parsed = { framework: 'vanilla', files };
         } else {
-          parsed = this.parseJsonObject(response.text, 'frontend build response') as typeof parsed;
+          try {
+            parsed = this.parseJsonObject(response.text, 'frontend build response') as typeof parsed;
+          } catch (parseErr) {
+            // Retry with a tighter prompt focused on getting valid JSON
+            console.log('build_frontend_parse_retry', { taskId: this.state!.taskId, error: parseErr instanceof Error ? parseErr.message : 'unknown' });
+            this.broadcast('output', { content: 'Retrying build with simplified output...\n' });
+            const retryResponse = await this.claude(
+              `Your previous response was not valid JSON. Generate the app files again.
+TASK: ${step.description}
+Respond with ONLY a JSON object — no markdown, no backticks, no explanation:
+{"framework":"vanilla","files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"..."},{"path":"app.js","content":"..."}]}`,
+              12000
+            );
+            parsed = this.parseJsonObject(retryResponse.text, 'frontend build retry') as typeof parsed;
+          }
         }
 
         if (!Array.isArray(parsed.files) || parsed.files.length === 0) {
@@ -6103,6 +6123,11 @@ Make it SPECIFIC to this application.`,
       candidates.push(normalized.slice(firstBrace, lastBrace + 1));
     }
 
+    // Also try from first brace to end (for truncated responses where closing } is missing)
+    if (firstBrace >= 0) {
+      candidates.push(normalized.slice(firstBrace));
+    }
+
     for (const candidate of candidates) {
       if (!candidate) continue;
       try {
@@ -6111,11 +6136,87 @@ Make it SPECIFIC to this application.`,
           return parsed as Record<string, unknown>;
         }
       } catch {
-        // Try next candidate.
+        // Try to repair truncated JSON by closing open structures
+        const repaired = this.repairTruncatedJson(candidate);
+        if (repaired) {
+          try {
+            const parsed = JSON.parse(repaired);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              console.log('json_repair_success', { source, originalLen: candidate.length, repairedLen: repaired.length });
+              return parsed as Record<string, unknown>;
+            }
+          } catch {
+            // Repair didn't help, try next candidate.
+          }
+        }
       }
     }
 
     throw new Error(`Unable to parse JSON from ${source}`);
+  }
+
+  private repairTruncatedJson(text: string): string | null {
+    // Find the last complete value boundary (end of a string, number, true/false/null)
+    // Then close all open structures
+    let inString = false;
+    let escape = false;
+    const stack: string[] = [];
+    let lastSafeIdx = -1;
+
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (escape) { escape = false; continue; }
+      if (ch === '\\' && inString) { escape = true; continue; }
+      if (ch === '"') {
+        inString = !inString;
+        if (!inString) lastSafeIdx = i; // end of string
+        continue;
+      }
+      if (inString) continue;
+      if (ch === '{') stack.push('}');
+      else if (ch === '[') stack.push(']');
+      else if (ch === '}' || ch === ']') {
+        if (stack.length > 0 && stack[stack.length - 1] === ch) {
+          stack.pop();
+          lastSafeIdx = i;
+        }
+      } else if (ch === ',' || ch === ':') {
+        // These are separators, safe points
+      }
+    }
+
+    if (stack.length === 0) return null; // Already balanced, nothing to repair
+
+    // Truncate to last safe boundary if we're mid-string
+    let base = inString ? text.slice(0, lastSafeIdx + 1) : text;
+
+    // Remove any trailing comma or colon or incomplete key
+    base = base.replace(/[,:\s]+$/, '');
+    // If we ended mid-value after a key, remove the dangling key
+    base = base.replace(/,\s*"[^"]*"\s*:\s*$/, '');
+    base = base.replace(/,\s*"[^"]*"\s*$/, '');
+
+    // Re-count stack after truncation
+    const stack2: string[] = [];
+    let inStr2 = false;
+    let esc2 = false;
+    for (let i = 0; i < base.length; i++) {
+      const ch = base[i];
+      if (esc2) { esc2 = false; continue; }
+      if (ch === '\\' && inStr2) { esc2 = true; continue; }
+      if (ch === '"') { inStr2 = !inStr2; continue; }
+      if (inStr2) continue;
+      if (ch === '{') stack2.push('}');
+      else if (ch === '[') stack2.push(']');
+      else if (ch === '}' || ch === ']') {
+        if (stack2.length > 0) stack2.pop();
+      }
+    }
+
+    if (stack2.length === 0) return null;
+
+    // Close all open structures
+    return base + stack2.reverse().join('');
   }
 
   private context(): string {
