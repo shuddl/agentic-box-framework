@@ -1771,12 +1771,7 @@ PHILOSOPHY SELECTION:
       parsed.buildType = 'growth_lab';
     }
 
-    // Operate detection override — keyword signals in the instruction
-    const OPERATE_SIGNALS = ['operate', 'runbook', 'deploy', 'devops', 'monitoring', 'incident', 'slo', 'health check'];
-    const isOperate = OPERATE_SIGNALS.some(s => instructionLower.includes(s));
-    if (isOperate && !isPitchDeck && !isPrd && !isGrowthLab) {
-      parsed.buildType = 'deploy_operate';
-    }
+    // Operate engine is M4 — disabled. All requests go through consultative flow.
 
     return parsed;
   }
@@ -2824,8 +2819,6 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
     const isPitchDeck = classification.buildType === 'pitch_deck';
     const isPrdStudio = classification.buildType === 'prd_studio';
     const isGrowthLab = classification.buildType === 'growth_lab';
-    const isOperate = classification.buildType === 'deploy_operate';
-
     // PRD Studio flow — intake questions, outline, competitive analysis, draft, evaluators, persist
     if (isPrdStudio) {
       await this.runPrdStudioIntake(intake);
@@ -2835,12 +2828,6 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
     // Growth Lab flow — intake questions, funnel diagnosis, experiments, ad creative
     if (isGrowthLab) {
       await this.runGrowthLabIntake(intake);
-      return;
-    }
-
-    // Operate flow — runbook, deployment checklist, incident playbooks, SLOs
-    if (isOperate) {
-      await this.runOperateIntake(intake);
       return;
     }
 
