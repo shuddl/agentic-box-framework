@@ -43,6 +43,7 @@ export default function IntakePrdReview({
 }: IntakePrdReviewProps) {
   const [showRevise, setShowRevise] = useState(false);
   const [reviseNote, setReviseNote] = useState('');
+  const integrationsEnabled = process.env.NEXT_PUBLIC_INTEGRATIONS_ENABLED !== 'false';
 
   // Consultative flow — user-facing proposal
   if (proposal) {
@@ -57,7 +58,7 @@ export default function IntakePrdReview({
             <span className="font-mono text-xs font-semibold text-[var(--accent)]">
               {formatPrice(priceCents)}
             </span>
-            {(proposal.addOnMonthlyCents ?? 0) > 0 && (
+            {integrationsEnabled && (proposal.addOnMonthlyCents ?? 0) > 0 && (
               <span className="block font-mono text-[9px] text-[var(--text-tertiary)] mt-0.5">
                 + ${((proposal.addOnMonthlyCents ?? 0) / 100).toFixed(0)}/mo add-ons
               </span>
@@ -126,7 +127,7 @@ export default function IntakePrdReview({
           )}
 
           {/* Integration Add-ons */}
-          {proposal.integrations && proposal.integrations.length > 0 && (
+          {integrationsEnabled && proposal.integrations && proposal.integrations.length > 0 && (
             <div className="border-t-2 border-[var(--border)] px-4 py-3 -mx-5">
               <div className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)] mb-2 px-1">
                 Integrations

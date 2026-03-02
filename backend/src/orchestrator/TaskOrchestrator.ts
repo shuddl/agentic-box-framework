@@ -1835,6 +1835,13 @@ PHILOSOPHY SELECTION:
     // are disabled. Force buildType to 'general' regardless of what Claude returns.
     parsed.buildType = 'general';
 
+    // Gate integrations behind feature flag
+    const integrationsEnabled = this.appEnv.INTEGRATIONS_ENABLED !== 'false';
+    if (!integrationsEnabled) {
+      parsed.integrations = [];
+      parsed.addOnMonthlyCents = 0;
+    }
+
     return parsed;
   }
 
@@ -2144,9 +2151,10 @@ RULES:
       priceCents,
     };
 
-    // Inject integration line items from classification
+    // Inject integration line items from classification (gated by feature flag)
     const classification = this.state!.intakeState?.classification;
-    if (classification?.integrations?.length) {
+    const integrationsEnabled = this.appEnv.INTEGRATIONS_ENABLED !== 'false';
+    if (classification?.integrations?.length && integrationsEnabled) {
       proposal.integrations = classification.integrations.map((i: { type: string; reason: string }) => {
         const def = INTEGRATION_CATALOG[i.type as IntegrationType];
         return {

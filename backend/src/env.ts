@@ -13,6 +13,7 @@ export interface AppEnv {
   ENABLE_CLERK_AUTH?: string;
   DEV_BYPASS_AUTH?: string;
   REQUIRE_PAYMENT?: string;
+  INTEGRATIONS_ENABLED?: string;
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUDIENCE?: string;
   ACCESS_ISSUER?: string;
