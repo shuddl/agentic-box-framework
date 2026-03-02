@@ -1743,35 +1743,10 @@ PHILOSOPHY SELECTION:
       buildType: (raw.buildType as 'general' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate') || 'general',
     };
 
-    // Pitch deck detection override — keyword signals in the instruction
-    const PITCH_DECK_SIGNALS = [
-      'pitch deck', 'investor deck', 'fundraising deck', 'seed deck',
-      'series a deck', 'investor presentation', 'raise funding',
-      'raise capital', 'vc deck',
-    ];
-    const instructionLower = this.state!.instruction.toLowerCase();
-    const isPitchDeck = PITCH_DECK_SIGNALS.some(s => instructionLower.includes(s));
-    if (isPitchDeck) {
-      parsed.buildType = 'pitch_deck';
-      parsed.ambiguityScore = Math.min(parsed.ambiguityScore, 2);
-    }
-
-    // PRD Studio detection override — keyword signals in the instruction
-    // NOTE: 'spec' and 'specification' intentionally excluded — too broad, appear in general app requests
-    const PRD_SIGNALS = ['prd', 'product requirements document', 'requirements document', 'write me a prd', 'create a prd', 'write a prd', 'product spec document'];
-    const isPrd = PRD_SIGNALS.some(s => instructionLower.includes(s));
-    if (isPrd && !isPitchDeck) {
-      parsed.buildType = 'prd_studio';
-    }
-
-    // Growth Lab detection override — keyword signals in the instruction
-    const GROWTH_SIGNALS = ['growth', 'experiment', 'funnel', 'acquisition', 'retention', 'growth lab', 'marketing strategy'];
-    const isGrowthLab = GROWTH_SIGNALS.some(s => instructionLower.includes(s));
-    if (isGrowthLab && !isPitchDeck && !isPrd) {
-      parsed.buildType = 'growth_lab';
-    }
-
-    // Operate engine is M4 — disabled. All requests go through consultative flow.
+    // M1: All requests go through the consultative general build flow.
+    // Pitch deck (removed), PRD studio (removed), growth lab (M3), operate (M4)
+    // are disabled. Force buildType to 'general' regardless of what Claude returns.
+    parsed.buildType = 'general';
 
     return parsed;
   }
@@ -2845,23 +2820,11 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
     console.log('intake_step_classify_done', { taskId: this.state.taskId, buildType: classification.buildType, ambiguity: classification.ambiguityScore, missingReqs: classification.missingRequirements?.length });
     await this.persist();
 
-    const isPitchDeck = classification.buildType === 'pitch_deck';
-    const isPrdStudio = classification.buildType === 'prd_studio';
-    const isGrowthLab = classification.buildType === 'growth_lab';
-    // PRD Studio flow — intake questions, outline, competitive analysis, draft, evaluators, persist
-    if (isPrdStudio) {
-      await this.runPrdStudioIntake(intake);
-      return;
-    }
+    // M1: All specialized flows disabled (pitch deck, PRD studio, growth lab, operate).
+    // Everything goes through the consultative general build flow below.
 
-    // Growth Lab flow — intake questions, funnel diagnosis, experiments, ad creative
-    if (isGrowthLab) {
-      await this.runGrowthLabIntake(intake);
-      return;
-    }
-
-    // Pitch deck flow — specialist questions, coherence check, fundability, pitch deck PRD
-    if (isPitchDeck) {
+    // Pitch deck flow — disabled for M1, kept for future re-enable
+    if (false) {
       let pdRound = 1;
       const pdMaxRounds = 3;
 
