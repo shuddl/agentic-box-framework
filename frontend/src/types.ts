@@ -186,6 +186,15 @@ export interface PhaseCheckpointData {
   previewUrl?: string;
 }
 
+export interface IntegrationLineItem {
+  type: string;
+  label: string;
+  description: string;
+  monthlyCents: number;
+  included: boolean;
+  requiresUserKey: boolean;
+}
+
 export interface UserFacingProposal {
   productName: string;
   theIdea: string;
@@ -196,6 +205,10 @@ export interface UserFacingProposal {
   whatSuccessLooksLike: string;
   ourAssumptions: string[];
   priceCents: number;
+  integrations?: IntegrationLineItem[];
+  addOnMonthlyCents?: number;
+  basePriceCents?: number;
+  totalMonthlyCents?: number;
 }
 
 // === Builder UI types (new) ===
