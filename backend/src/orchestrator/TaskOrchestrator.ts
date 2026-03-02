@@ -4443,7 +4443,7 @@ Create a plan with 5-12 concrete steps using these actions:
 - generate_brand_assets: Generate brand/logo asset kit and usage guidance
 - mobile_release: Prepare app-store publication plans and release assets
 - write_file: Create output file (spreadsheet or document)
-- build_backend: Generate backend API (Cloudflare Worker) + client-side localStorage fallback data layer
+- build_backend: Generate declarative runtime config (_runtime.json) with database tables, API endpoints, and seed data — creates D1 tables automatically
 - build_frontend: Generate a complete multi-file frontend application (HTML/CSS/JS) with a live preview
 - validate_parity: Validate that all frontend API calls match backend endpoints (FE/BE parity check)
 - generate_variants: Generate 3 landing page variants with different strategies (growth engine)
@@ -4461,7 +4461,7 @@ FE/BE PARITY RULES (MANDATORY for build goals with data persistence):
 - For "build" goals involving data storage, user accounts, or CRUD operations:
   1. ALWAYS include a "build_backend" step BEFORE "build_frontend"
   2. ALWAYS include a "validate_parity" step AFTER both build steps
-  3. The frontend must use the data-fallback.js module as its data layer
+  3. build_backend creates the database tables and API endpoints — build_frontend then uses fetch() to call them
   4. Step order: research → analyze → build_backend → build_frontend → validate_parity
 
 GROWTH GOALS (goal type = "grow"):
@@ -5798,8 +5798,9 @@ RULES:
 
         const manifestObj = await this.appEnv.WORKSPACES.get(`${preview.r2_prefix}/_manifest.json`);
         const manifest: Record<string, string> = manifestObj ? await manifestObj.json() : {};
-        const endpointsObj = await this.appEnv.WORKSPACES.get(`${preview.r2_prefix}/api/_endpoints.json`);
-        const endpoints = endpointsObj ? await endpointsObj.json() : [];
+        const runtimeObj = await this.appEnv.WORKSPACES.get(`${preview.r2_prefix}/_runtime.json`);
+        const runtimeConfig = runtimeObj ? await runtimeObj.json<RuntimeConfig>() : null;
+        const endpoints = runtimeConfig?.endpoints || [];
 
         const frontendCode = Object.entries(manifest)
           .filter(([p]) => p.endsWith('.js') || p.endsWith('.html'))
@@ -5818,7 +5819,7 @@ ${JSON.stringify(endpoints, null, 2)}
 Check:
 1. Every fetch() or API call in frontend has a matching backend endpoint
 2. Request/response shapes are compatible
-3. The data-fallback.js mirrors the backend API shape
+3. If the app has a backend API, the frontend uses fetch() to call the API endpoints (not localStorage)
 
 Return ONLY valid JSON:
 {"valid":true,"matched":[{"frontend":"fetch('/api/items')","backend":"GET /api/items"}],"missingBackend":[],"unusedBackend":[],"summary":"All API calls matched"}`,
