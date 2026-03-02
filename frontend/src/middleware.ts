@@ -16,7 +16,7 @@ export default function middleware(req: NextRequest, event: NextFetchEvent) {
 
   return clerkMiddleware((auth, request) => {
     if (!isPublicRoute(request)) {
-      auth().protect();
+      auth.protect();
     }
   })(req, event);
 }

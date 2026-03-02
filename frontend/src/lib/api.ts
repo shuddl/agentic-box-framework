@@ -1046,10 +1046,11 @@ interface StreamHandlers {
     progress?: string;
   }) => void;
   onIntakePrdReview?: (data: {
-    prd: unknown;
-    summary: string;
+    prd?: unknown;
+    proposal?: unknown;
+    summary?: string;
     priceCents: number;
-    isSmartShortcut: boolean;
+    isSmartShortcut?: boolean;
   }) => void;
   onBuildApprovalRequired?: (data: {
     plan: unknown;
@@ -1184,7 +1185,7 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     version_rollback: { key: 'onVersionRollback', fallback: { previewUrl: '', rolledBackTo: 0, reason: '' }, dedup: true },
     variants_ready: { key: 'onVariantsReady', fallback: { variantGroupId: '', variants: [] }, dedup: true },
     intake_question: { key: 'onIntakeQuestion', fallback: { round: 1, totalRounds: 1, questions: [], progress: '' }, dedup: true },
-    intake_prd_review: { key: 'onIntakePrdReview', fallback: { prd: null, summary: '', priceCents: 0, isSmartShortcut: false }, dedup: true },
+    intake_prd_review: { key: 'onIntakePrdReview', fallback: { prd: null, proposal: undefined, summary: '', priceCents: 0, isSmartShortcut: false }, dedup: true },
     build_approval_required: { key: 'onBuildApprovalRequired', fallback: { plan: null, totalSteps: 0, cycle: 1, maxCycles: 1, message: 'Plan ready — approve to start building.' }, dedup: true },
     phase_checkpoint: { key: 'onPhaseCheckpoint', fallback: { phase: 0, phaseName: '', criteria: [], overallStatus: 'pass' }, dedup: true },
     theme_selected: { key: 'onThemeSelected', fallback: { philosophy: '' } },

@@ -2036,7 +2036,7 @@ Never include a design_philosophy question here.`,
       .filter((q) => !answeredIds.includes(q.id))
       .map((q) => ({
         ...q,
-        type: VALID_TYPES.has(q.type) ? q.type : 'freeform',
+        type: q.type && VALID_TYPES.has(q.type) ? q.type : 'freeform',
         required: q.required !== false,
         options: q.options || [],
       }));
@@ -2962,7 +2962,7 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
 
         const philosophyAnswer = intake.answers.find((a) => a.questionId === 'design_philosophy');
         if (philosophyAnswer) {
-          this.broadcast('theme_selected', { philosophy: philosophyAnswer.selectedOption });
+          this.broadcast('theme_selected', { philosophy: philosophyAnswer?.selectedOption });
         }
 
         pdRound++;
