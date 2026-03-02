@@ -9,6 +9,7 @@ import { PRD_OUTLINE_PROMPT, PRD_DRAFT_PROMPT, COMPETITIVE_ANALYSIS_PROMPT, getP
 import { checkAmbiguityScore } from '../prd-studio/evaluators';
 import { computeIceScore, getGrowthLabIntakeQuestions, FUNNEL_DIAGNOSIS_PROMPT, EXPERIMENT_GENERATOR_PROMPT, AD_CREATIVE_PROMPT } from '../growth-lab/orchestrator';
 import { getOperateIntakeQuestions, RUNBOOK_PROMPT, DEPLOYMENT_CHECKLIST_PROMPT, INCIDENT_PLAYBOOK_PROMPT, SLO_PROMPT } from '../operate/orchestrator';
+import { IntegrationType, INTEGRATION_CATALOG, calculateAddOnTotal } from '../config/integration-pricing';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -138,6 +139,11 @@ interface PitchDeckVariant {
   callToAction: string;
 }
 
+interface IntegrationManifestItem {
+  type: IntegrationType;
+  reason: string;
+}
+
 interface Classification {
   appType: string;
   complexity: 'simple' | 'medium' | 'complex';
@@ -151,6 +157,8 @@ interface Classification {
   priceCents: number;
   suggestedPhilosophy: DesignPhilosophy;
   buildType?: 'general' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate';
+  integrations: IntegrationManifestItem[];
+  addOnMonthlyCents: number;
 }
 
 interface CriterionResult {
@@ -1750,7 +1758,7 @@ PHILOSOPHY SELECTION:
       raw = this.parseJsonObject(response.text, 'classification') as Record<string, unknown>;
     } catch {
       console.log('classification_parse_fallback', { taskId: this.state!.taskId });
-      raw = { appType: 'web_app', complexity: 'medium', hasDataLayer: false, hasAuth: false, hasPayments: false, hasExternalApis: false, ambiguityScore: 5, missingRequirements: [], estimatedTokens: 60000, suggestedPhilosophy: 'void_glass', buildType: 'general' };
+      raw = { appType: 'web_app', complexity: 'medium', hasDataLayer: false, hasAuth: false, hasPayments: false, hasExternalApis: false, ambiguityScore: 5, missingRequirements: [], estimatedTokens: 60000, suggestedPhilosophy: 'void_glass', buildType: 'general', integrations: [], addOnMonthlyCents: 0 };
     }
     const complexityRaw = raw.complexity as string;
     const complexity: 'simple' | 'medium' | 'complex' =
@@ -1776,7 +1784,38 @@ PHILOSOPHY SELECTION:
         PHILOSOPHY_AUTO_SELECT[raw.appType as string] ||
         'void_glass',
       buildType: (raw.buildType as 'general' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate') || 'general',
+      integrations: [],
+      addOnMonthlyCents: 0,
     };
+
+    // ── Derive integration manifest from classification flags ──
+    const integrations: IntegrationManifestItem[] = [];
+
+    if (parsed.hasDataLayer) {
+      integrations.push({ type: 'database', reason: 'App stores and manages data' });
+    }
+    if (parsed.hasAuth) {
+      integrations.push({ type: 'auth_basic', reason: 'App needs login or access control' });
+    }
+    if (parsed.hasPayments) {
+      integrations.push({ type: 'payments', reason: 'App processes payments or transactions' });
+    }
+    if (parsed.hasExternalApis) {
+      integrations.push({ type: 'external_api', reason: 'App connects to third-party services' });
+    }
+
+    // Always include basic email and file storage when data layer is present
+    if (parsed.hasDataLayer) {
+      if (!integrations.find(i => i.type === 'email_basic')) {
+        integrations.push({ type: 'email_basic', reason: 'Notifications for data changes' });
+      }
+      if (!integrations.find(i => i.type === 'file_storage_basic')) {
+        integrations.push({ type: 'file_storage_basic', reason: 'Basic file upload support' });
+      }
+    }
+
+    parsed.integrations = integrations;
+    parsed.addOnMonthlyCents = calculateAddOnTotal(integrations.map(i => i.type));
 
     // M1: All requests go through the consultative general build flow.
     // Pitch deck (removed), PRD studio (removed), growth lab (M3), operate (M4)
