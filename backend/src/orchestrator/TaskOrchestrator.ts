@@ -3987,12 +3987,15 @@ ${runtimeRules}`,
           addEndpoints?: EndpointDef[];
         };
 
+        // Collect all DDL statements for atomic execution
+        const ddlStatements: D1PreparedStatement[] = [];
+
         // Add new tables
         if (changes.addTables?.length) {
           for (const table of changes.addTables) {
             runtimeConfig.tables.push(table);
             const sql = generateCreateStatements({ ...runtimeConfig, tables: [table] })[0];
-            await this.appEnv.DB.prepare(sql).run();
+            ddlStatements.push(this.appEnv.DB.prepare(sql));
           }
         }
 
@@ -4003,16 +4006,23 @@ ${runtimeRules}`,
             if (tableDef) {
               tableDef.columns.push(column);
               const prefixedTable = prefixTable(runtimeConfig.appId, table);
-              await this.appEnv.DB.prepare(
-                `ALTER TABLE "${prefixedTable}" ADD COLUMN "${column.name}" ${column.type.toUpperCase()}${column.notNull ? ' NOT NULL DEFAULT ""' : ''}`
-              ).run();
+              ddlStatements.push(
+                this.appEnv.DB.prepare(
+                  `ALTER TABLE "${prefixedTable}" ADD COLUMN "${column.name}" ${column.type.toUpperCase()}${column.notNull ? ' NOT NULL DEFAULT ""' : ''}`
+                )
+              );
             }
           }
         }
 
-        // Add new endpoints
+        // Add new endpoints (no DDL needed)
         if (changes.addEndpoints?.length) {
           runtimeConfig.endpoints.push(...changes.addEndpoints);
+        }
+
+        // Execute all DDL atomically
+        if (ddlStatements.length > 0) {
+          await this.appEnv.DB.batch(ddlStatements);
         }
 
         // Save updated runtime config
@@ -4109,6 +4119,18 @@ ${runtimeRules}`,
       JSON.stringify(manifest),
       { httpMetadata: { contentType: 'application/json' } }
     );
+
+    // Restore runtime config if checkpoint has one
+    const runtimeCheckpointObj = await this.appEnv.WORKSPACES.get(
+      `${r2Prefix}/_checkpoints/v${version}/_runtime.json`
+    );
+    if (runtimeCheckpointObj) {
+      await this.appEnv.WORKSPACES.put(
+        `${r2Prefix}/_runtime.json`,
+        await runtimeCheckpointObj.text(),
+        { httpMetadata: { contentType: 'application/json' } }
+      );
+    }
 
     this.state!.buildVersion = version;
     await this.persist();
