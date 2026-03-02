@@ -3,6 +3,12 @@ main = "src/index.ts"
 compatibility_date = "2025-01-01"
 compatibility_flags = ["nodejs_compat"]
 
+workers_dev = true
+
+routes = [
+  { pattern = "api.box.j--a.net", custom_domain = true }
+]
+
 # D1 Database (already created)
 [[d1_databases]]
 binding = "DB"
@@ -40,6 +46,7 @@ ALLOWED_ORIGINS = "https://agentbox-app.pages.dev,https://agentbox.prettygood.wo
 REQUIRE_CLOUDFLARE_ACCESS = "false"
 ENABLE_CLERK_AUTH = "true"
 DEV_BYPASS_AUTH = "false"
+REQUIRE_PAYMENT = "false"
 ACCESS_TEAM_DOMAIN = "prettygood.cloudflareaccess.com"
 ACCESS_AUDIENCE = "replace-with-access-aud"
 CLERK_ISSUER = "https://clerk.box.j--a.net"
@@ -87,6 +94,7 @@ ALLOWED_ORIGINS = "http://localhost:3000,https://agentbox-app.pages.dev,https://
 REQUIRE_CLOUDFLARE_ACCESS = "false"
 ENABLE_CLERK_AUTH = "true"
 DEV_BYPASS_AUTH = "false"
+REQUIRE_PAYMENT = "false"
 ACCESS_TEAM_DOMAIN = "prettygood.cloudflareaccess.com"
 ACCESS_AUDIENCE = "replace-with-access-aud"
 CLERK_ISSUER = "https://clerk.box.j--a.net"

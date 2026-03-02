@@ -2,12 +2,15 @@ import type { AppEnv } from './env';
 
 export default {
   async scheduled(event: ScheduledEvent, env: AppEnv, ctx: ExecutionContext) {
-    const tasks = await env.DB.prepare(
-      `SELECT id, preview_url FROM tasks WHERE preview_url IS NOT NULL AND status IN ('completed', 'operating') LIMIT 50`
+    const previews = await env.DB.prepare(
+      `SELECT p.id, p.task_id, p.preview_url FROM previews p
+       INNER JOIN tasks t ON t.id = p.task_id
+       WHERE p.preview_url IS NOT NULL AND p.status = 'live' AND t.status IN ('completed', 'operating')
+       LIMIT 50`
     ).all();
 
-    for (const task of (tasks.results ?? []) as Array<{ id: string; preview_url: string }>) {
-      ctx.waitUntil(checkEndpoint(env, task.id, task.preview_url));
+    for (const row of (previews.results ?? []) as Array<{ id: string; task_id: string; preview_url: string }>) {
+      ctx.waitUntil(checkEndpoint(env, row.task_id, row.preview_url));
     }
   },
 };
