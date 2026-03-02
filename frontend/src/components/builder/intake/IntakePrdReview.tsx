@@ -53,7 +53,16 @@ export default function IntakePrdReview({
           <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)]">
             Your Plan
           </span>
-          <span className="font-mono text-xs font-semibold text-[var(--accent)]">{formatPrice(priceCents)}</span>
+          <div className="text-right">
+            <span className="font-mono text-xs font-semibold text-[var(--accent)]">
+              {formatPrice(priceCents)}
+            </span>
+            {(proposal.addOnMonthlyCents ?? 0) > 0 && (
+              <span className="block font-mono text-[9px] text-[var(--text-tertiary)] mt-0.5">
+                + ${((proposal.addOnMonthlyCents ?? 0) / 100).toFixed(0)}/mo add-ons
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="p-5 space-y-5">
@@ -114,6 +123,53 @@ export default function IntakePrdReview({
                 ))}
               </ol>
             </section>
+          )}
+
+          {/* Integration Add-ons */}
+          {proposal.integrations && proposal.integrations.length > 0 && (
+            <div className="border-t-2 border-[var(--border)] px-4 py-3 -mx-5">
+              <div className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)] mb-2 px-1">
+                Integrations
+              </div>
+              <div className="space-y-2 px-1">
+                {proposal.integrations.map((integration) => (
+                  <div key={integration.type} className="flex items-start justify-between gap-3">
+                    <div className="flex-1 min-w-0">
+                      <div className="font-mono text-[11px] text-[var(--text-primary)]">
+                        {integration.label}
+                        {integration.requiresUserKey && (
+                          <span className="ml-1.5 text-[9px] px-1 py-0.5 bg-[var(--bg-hover)] text-[var(--text-tertiary)] uppercase tracking-wider">
+                            Key needed
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-mono text-[10px] text-[var(--text-tertiary)] mt-0.5 leading-relaxed">
+                        {integration.description}
+                      </div>
+                    </div>
+                    <div className="shrink-0 font-mono text-[11px] font-semibold">
+                      {integration.included ? (
+                        <span className="text-[var(--accent)]">Included</span>
+                      ) : (
+                        <span className="text-[var(--text-primary)]">
+                          +${(integration.monthlyCents / 100).toFixed(0)}/mo
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {(proposal.addOnMonthlyCents ?? 0) > 0 && (
+                <div className="flex items-center justify-between mt-3 pt-2 border-t border-[var(--border)] px-1">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)]">
+                    Monthly add-ons
+                  </span>
+                  <span className="font-mono text-xs font-semibold text-[var(--accent)]">
+                    +${((proposal.addOnMonthlyCents ?? 0) / 100).toFixed(0)}/mo
+                  </span>
+                </div>
+              )}
+            </div>
           )}
 
           {/* What Success Looks Like */}
