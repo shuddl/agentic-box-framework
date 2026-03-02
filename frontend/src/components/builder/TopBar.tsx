@@ -14,6 +14,7 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
   const previewMode = useStore((s) => s.previewMode);
   const setPreviewMode = useStore((s) => s.setPreviewMode);
   const previewUrl = useStore((s) => s.previewUrl);
+  const buildVersion = useStore((s) => s.buildVersion);
   const mobilePane = useStore((s) => s.mobilePane);
   const setMobilePane = useStore((s) => s.setMobilePane);
 
@@ -35,6 +36,11 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
             <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-[var(--text-primary)] truncate max-w-[180px] md:max-w-[300px]">
               {projectTitle || 'Untitled'}
             </span>
+            {buildVersion !== null && (
+              <span className="font-mono text-[9px] uppercase tracking-[0.1em] px-1.5 py-0.5 bg-[var(--accent)] text-[var(--bg-primary)] shrink-0">
+                v{buildVersion}
+              </span>
+            )}
           </>
         ) : (
           <div className="flex items-center gap-3">

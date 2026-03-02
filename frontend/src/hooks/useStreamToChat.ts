@@ -123,6 +123,7 @@ export function useStreamToChat(projectId: string | null) {
         if (!mounted) return;
         setPreviewUrl(data.previewUrl);
         setPreviewLoading(true);
+        useStore.getState().setBuildVersion(1);
         updateProject(projectId, { previewUrl: data.previewUrl });
 
         addMessage(projectId, {
@@ -267,6 +268,8 @@ export function useStreamToChat(projectId: string | null) {
           const cacheBust = `${data.previewUrl}${data.previewUrl.includes('?') ? '&' : '?'}_t=${Date.now()}`;
           setPreviewUrl(cacheBust);
           setPreviewLoading(true);
+          const currentV = useStore.getState().buildVersion ?? 1;
+          useStore.getState().setBuildVersion(currentV + 1);
         }
 
         addMessage(projectId, {
