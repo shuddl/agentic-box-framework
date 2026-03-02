@@ -5255,7 +5255,8 @@ Return:
       }
 
       if (step.action === 'build_frontend') {
-        const previewId = `prev_${crypto.randomUUID().slice(0, 12)}`;
+        // Reuse previewId from build_backend if it already ran, otherwise create new
+        const previewId = this.state!.activePreviewId || `prev_${crypto.randomUUID().slice(0, 12)}`;
         const r2Prefix = `previews/${this.state!.userId}/${previewId}`;
         this.broadcast('status', {
           status: 'building',
@@ -5263,6 +5264,10 @@ Return:
           activePhase: this.state!.activePhase,
           checkpointState: this.state!.checkpointState,
         });
+
+        // Check if build_backend generated a runtime config (means we have a real API)
+        const runtimeObj = await this.appEnv.WORKSPACES.get(`${r2Prefix}/_runtime.json`);
+        const runtimeConfig = runtimeObj ? await runtimeObj.json<RuntimeConfig>() : null;
 
         // Build design token injection from intake state
         const philosophy = this.state!.intakeState?.selectedPhilosophy;
@@ -5336,11 +5341,30 @@ ARCHITECTURE REQUIREMENTS:
 1. Single-page application with hash-based routing (window.location.hash)
 2. Every page listed above MUST be implemented as a navigable view
 3. Navigation bar/sidebar linking all pages — clicking a nav item shows that page
-4. All data stored in localStorage — this app must work with NO backend server
-5. Data persists across page refreshes and browser restarts
+${runtimeConfig
+  ? `4. All data stored on the server via API calls — data persists across browsers and devices
+5. The backend API is already running — just use fetch() to call it`
+  : `4. All data stored in localStorage — this app must work with NO backend server
+5. Data persists across page refreshes and browser restarts`}
 6. Mobile-responsive (works on phones, tablets, and desktops)
 
-DATA LAYER (MANDATORY — every app needs this):
+${runtimeConfig
+  ? `DATA LAYER (MANDATORY):
+- This app has a real backend API. ALL data operations go through fetch() calls.
+- API base URL: "" (same origin — just use "/api/...")
+- Available endpoints:
+${runtimeConfig.endpoints.map(ep => `  ${ep.method} ${ep.path} — ${ep.operation} on "${ep.table}"`).join('\n')}
+
+- For lists: fetch('/api/tablename') returns { data: [...] }
+- For single record: fetch('/api/tablename/id') returns { data: {...} }
+- For create: fetch('/api/tablename', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(record) }) returns { data: {...} }
+- For update: fetch('/api/tablename/id', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(changes) }) returns { data: {...} }
+- For delete: fetch('/api/tablename/id', { method: 'DELETE' }) returns { success: true }
+- For search: fetch('/api/tablename?q=searchterm') returns { data: [...] }
+
+DO NOT use localStorage for data. ALL data MUST go through the API.
+Create a data.js file that wraps these fetch calls for each entity.`
+  : `DATA LAYER (MANDATORY — every app needs this):
 - Create a data.js file that handles ALL data operations via localStorage
 - Use a consistent pattern: const DB_KEY = 'appname_data';
 - Implement these operations for EVERY data entity:
@@ -5350,7 +5374,7 @@ DATA LAYER (MANDATORY — every app needs this):
   * update(id, changes) — modify existing record
   * remove(id) — delete record
 - Seed with 3-5 realistic sample records on first load so the app isn't empty
-- Export functions for each entity: e.g., getClients(), createClient(data), updateClient(id, data), deleteClient(id)
+- Export functions for each entity: e.g., getClients(), createClient(data), updateClient(id, data), deleteClient(id)`}
 
 UI REQUIREMENTS:
 - Forms for creating and editing records — with input validation (required fields, format checks)
@@ -5364,7 +5388,7 @@ UI REQUIREMENTS:
 FILE STRUCTURE — generate AT LEAST these files:
 - index.html — entry point, loads all scripts and styles, contains the app shell (nav + main content area)
 - styles.css — complete CSS with design tokens, responsive breakpoints, component styles
-- data.js — localStorage data layer with all CRUD operations and seed data
+- ${runtimeConfig ? 'data.js — API data layer wrapping fetch() calls for each entity' : 'data.js — localStorage data layer with all CRUD operations and seed data'}
 - app.js — routing, page rendering, event handling, form logic
 - Additional page-specific .js files if the app has 4+ pages
 
@@ -5379,9 +5403,9 @@ CRITICAL RULES:
 5. Use CDN imports only if truly needed (e.g., chart library for dashboards)
 6. Apply design tokens as CSS custom properties in :root
 7. The app MUST work immediately when index.html is opened — no setup required
-8. Forms MUST actually save data to localStorage, not just look pretty
+8. ${runtimeConfig ? 'Forms MUST actually save data via fetch() API calls, not just look pretty' : 'Forms MUST actually save data to localStorage, not just look pretty'}
 9. Navigation MUST actually switch between pages, not just highlight nav items
-10. Data MUST persist across page refreshes — test this mentally before returning code`;
+10. ${runtimeConfig ? 'Data MUST persist via the API — test this mentally before returning code' : 'Data MUST persist across page refreshes — test this mentally before returning code'}`;
         }
 
         const response = await this.claude(frontendPrompt, 16000);
@@ -5409,8 +5433,8 @@ CRITICAL RULES:
 APP: ${prd?.productName || 'Web App'} — ${prd?.oneLiner || step.description}
 Respond with ONLY a valid JSON object — no markdown, no backticks, no explanation before or after the JSON.
 The JSON must have this exact shape:
-{"framework":"vanilla","files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"body{...}"},{"path":"data.js","content":"// localStorage CRUD..."},{"path":"app.js","content":"// routing and UI logic..."}]}
-CRITICAL: Every file content must be complete working code. Data layer uses localStorage. App uses hash routing. Include 3-5 seed records.`,
+{"framework":"vanilla","files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"body{...}"},{"path":"data.js","content":"${runtimeConfig ? '// fetch API CRUD...' : '// localStorage CRUD...'}"},{"path":"app.js","content":"// routing and UI logic..."}]}
+CRITICAL: Every file content must be complete working code. ${runtimeConfig ? 'Data layer uses fetch() API calls to /api/ endpoints.' : 'Data layer uses localStorage.'} App uses hash routing. ${runtimeConfig ? '' : 'Include 3-5 seed records.'}`,
               16000
             );
             parsed = this.parseJsonObject(retryResponse.text, 'frontend build retry') as typeof parsed;
@@ -5541,6 +5565,8 @@ CRITICAL: Every file content must be complete working code. Data layer uses loca
 
         const previewId = existingPreview?.id || `prev_${crypto.randomUUID().slice(0, 12)}`;
         const prefix = existingPreview?.r2_prefix || `previews/${userId}/${previewId}`;
+        // Persist previewId so build_frontend can reuse the same R2 prefix
+        this.state!.activePreviewId = previewId;
 
         const backendPrompt = `You are defining the backend data layer for a web application.
 
