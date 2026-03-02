@@ -1962,7 +1962,15 @@ Never include a design_philosophy question here.`,
     }
 
     if (!Array.isArray(raw)) return [];
-    return (raw as IntakeQuestion[]).filter((q) => !answeredIds.includes(q.id));
+    const VALID_TYPES = new Set(['freeform', 'single_choice', 'multi_choice', 'philosophy']);
+    return (raw as IntakeQuestion[])
+      .filter((q) => !answeredIds.includes(q.id))
+      .map((q) => ({
+        ...q,
+        type: VALID_TYPES.has(q.type) ? q.type : 'freeform',
+        required: q.required !== false,
+        options: q.options || [],
+      }));
   }
 
   /**
@@ -2173,7 +2181,22 @@ RULES:
       3000
     );
 
-    const raw = this.parseJsonObject(response.text, 'canonical PRD') as Record<string, unknown>;
+    let raw: Record<string, unknown>;
+    try {
+      raw = this.parseJsonObject(response.text, 'canonical PRD') as Record<string, unknown>;
+    } catch {
+      console.log('canonical_prd_parse_fallback', { taskId: this.state!.taskId });
+      raw = {
+        productName: 'My App',
+        oneLiner: this.state!.instruction.slice(0, 100),
+        pages: [{ name: 'Home', route: '/', sections: ['hero', 'features', 'cta'] }],
+        hasDataLayer: false,
+        hasAuth: false,
+        phaseGates: [],
+        outOfScope: [],
+        successDefinition: 'User can complete the primary use case end-to-end',
+      };
+    }
     const tokens = classification.estimatedTokens;
     const priceCents = Math.round(tokens * PRICE_PER_TOKEN_CENTS);
 
@@ -2537,7 +2560,13 @@ Return JSON only. No markdown.`;
 
     const response = await this.claude(PITCH_DECK_PRD_PROMPT, 3000);
 
-    const raw = this.parseJsonObject(response.text, 'pitch deck PRD') as Record<string, unknown>;
+    let raw: Record<string, unknown>;
+    try {
+      raw = this.parseJsonObject(response.text, 'pitch deck PRD') as Record<string, unknown>;
+    } catch {
+      console.log('pitch_deck_prd_parse_fallback', { taskId: this.state!.taskId });
+      raw = { productName: 'My Pitch Deck', oneLiner: this.state!.instruction.slice(0, 100), pages: [], phaseGates: [], outOfScope: [], successDefinition: '', variants: [] };
+    }
 
     return {
       version: '1.0',

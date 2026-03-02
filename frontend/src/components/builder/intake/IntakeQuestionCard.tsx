@@ -173,8 +173,8 @@ export default function IntakeQuestionCard({
               </div>
             )}
 
-            {/* Freeform */}
-            {q.type === 'freeform' && (
+            {/* Freeform (also fallback for any unknown type) */}
+            {(q.type === 'freeform' || !['single_choice', 'multi_choice', 'philosophy'].includes(q.type)) && (
               <textarea
                 rows={4}
                 value={answers[q.id] || ''}
