@@ -4707,7 +4707,7 @@ Return JSON only:
           httpMetadata: { contentType: 'text/html' },
         });
 
-        const previewUrl = `/preview/${previewId}/`;
+        const previewUrl = `https://preview.box.j--a.net/${previewId}/`;
         const now = new Date().toISOString();
         await this.appEnv.DB.prepare(
           `INSERT INTO previews (id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, created_at, updated_at)
@@ -5170,7 +5170,7 @@ RULES:
           { httpMetadata: { contentType: 'application/json' } }
         );
 
-        const previewUrl = `/preview/${previewId}/`;
+        const previewUrl = `https://preview.box.j--a.net/${previewId}/`;
         const now = new Date().toISOString();
         await this.appEnv.DB.prepare(
           `INSERT INTO previews (id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, created_at, updated_at) VALUES (?, ?, ?, ?, 'live', ?, 'index.html', ?, ?, '[]', ?, ?, ?)`
@@ -5419,7 +5419,7 @@ RULES:
             httpMetadata: { contentType: 'application/json' },
           });
 
-          const previewUrl = `/preview/${vpId}/`;
+          const previewUrl = `https://preview.box.j--a.net/${vpId}/`;
           const now = new Date().toISOString();
           await this.appEnv.DB.prepare(
             `INSERT INTO previews (id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, variant_group, created_at, updated_at) VALUES (?, ?, ?, ?, 'live', 'static', 'index.html', ?, ?, '[]', ?, ?, ?, ?)`
