@@ -10,7 +10,7 @@ import { checkAmbiguityScore } from '../prd-studio/evaluators';
 import { computeIceScore, getGrowthLabIntakeQuestions, FUNNEL_DIAGNOSIS_PROMPT, EXPERIMENT_GENERATOR_PROMPT, AD_CREATIVE_PROMPT } from '../growth-lab/orchestrator';
 import { getOperateIntakeQuestions, RUNBOOK_PROMPT, DEPLOYMENT_CHECKLIST_PROMPT, INCIDENT_PLAYBOOK_PROMPT, SLO_PROMPT } from '../operate/orchestrator';
 import { IntegrationType, INTEGRATION_CATALOG, calculateAddOnTotal } from '../config/integration-pricing';
-import { RuntimeConfig, generateCreateStatements, prefixTable } from '../config/runtime-schema';
+import { RuntimeConfig, TableDef, ColumnDef, EndpointDef, generateCreateStatements, prefixTable } from '../config/runtime-schema';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -3875,6 +3875,10 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
     const previousManifestJson = JSON.stringify(manifest);
     const previousVersion = this.state.buildVersion;
 
+    // Load runtime config if it exists (means app has a backend API)
+    const runtimeObj = await this.appEnv.WORKSPACES.get(`${preview.r2_prefix}/_runtime.json`);
+    const runtimeConfig = runtimeObj ? await runtimeObj.json<RuntimeConfig>() : null;
+
     // Snapshot current state as checkpoint before making changes
     if (previousVersion > 0) {
       await this.appEnv.WORKSPACES.put(
@@ -3882,6 +3886,13 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
         previousManifestJson,
         { httpMetadata: { contentType: 'application/json' } }
       );
+      if (runtimeConfig) {
+        await this.appEnv.WORKSPACES.put(
+          `${preview.r2_prefix}/_checkpoints/v${previousVersion}/_runtime.json`,
+          JSON.stringify(runtimeConfig, null, 2),
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+      }
     }
 
     this.broadcast('status', { status: 'executing', message: `Applying changes (v${previousVersion} → v${previousVersion + 1})...` });
@@ -3890,12 +3901,33 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       .map(([path, content]) => `--- ${path} ---\n${content}`)
       .join('\n\n');
 
+    const runtimeContext = runtimeConfig
+      ? '\nRuntime config (backend API definition):\n' + JSON.stringify(runtimeConfig, null, 2) + '\n'
+      : '';
+
+    const runtimeRules = runtimeConfig
+      ? [
+          '- The app has a backend API defined by the runtime config above',
+          '- If the user\'s request requires data model changes (new tables, new columns, new endpoints), include a "runtimeChanges" field:',
+          '  {"runtimeChanges": {"addTables": [...], "addColumns": [{"table": "name", "column": {"name": "email", "type": "text"}}], "addEndpoints": [...]}}',
+          '- addTables: full TableDef objects (same shape as tables in runtime config)',
+          '- addColumns: {table, column} pairs where column is a ColumnDef',
+          '- addEndpoints: full EndpointDef objects',
+          '- If no data model changes are needed, omit the runtimeChanges field',
+          '- If the app uses fetch() for data, preserve all API calls and add new ones for new endpoints',
+          '- All forms must remain functional — data must save via fetch() API calls',
+        ].join('\n')
+      : [
+          '- If the app uses localStorage for data, preserve the data layer and all CRUD operations',
+          '- All forms must remain functional — data must save to localStorage on submit',
+        ].join('\n');
+
     const response = await this.claude(
       `You are modifying an existing WORKING web application based on user feedback.
 
 Current files:
 ${fileContext}
-
+${runtimeContext}
 User request: "${comment}"
 
 Return ONLY valid JSON (no markdown, no backticks):
@@ -3907,9 +3939,8 @@ RULES:
 - Preserve all existing functionality that was not mentioned — do NOT break working features
 - Keep the same file structure and naming
 - You may add NEW files if the request requires them
-- If the app uses localStorage for data, preserve the data layer and all CRUD operations
 - If the app uses hash routing, preserve all routes and add new ones if needed
-- All forms must remain functional — data must save to localStorage on submit`,
+${runtimeRules}`,
       12000
     );
 
@@ -3917,6 +3948,11 @@ RULES:
       const result = this.parseJsonObject(response.text, 'iterative update response') as {
         changedFiles?: Array<{ path: string; content: string }>;
         explanation?: string;
+        runtimeChanges?: {
+          addTables?: TableDef[];
+          addColumns?: Array<{ table: string; column: ColumnDef }>;
+          addEndpoints?: EndpointDef[];
+        };
       };
 
       const changedFiles = result.changedFiles || [];
@@ -3943,6 +3979,57 @@ RULES:
         httpMetadata: { contentType: 'application/json' },
       });
 
+      // Apply runtime changes if Claude returned them
+      if (runtimeConfig && result.runtimeChanges) {
+        const changes = result.runtimeChanges as {
+          addTables?: TableDef[];
+          addColumns?: Array<{ table: string; column: ColumnDef }>;
+          addEndpoints?: EndpointDef[];
+        };
+
+        // Add new tables
+        if (changes.addTables?.length) {
+          for (const table of changes.addTables) {
+            runtimeConfig.tables.push(table);
+            const sql = generateCreateStatements({ ...runtimeConfig, tables: [table] })[0];
+            await this.appEnv.DB.prepare(sql).run();
+          }
+        }
+
+        // Add new columns
+        if (changes.addColumns?.length) {
+          for (const { table, column } of changes.addColumns) {
+            const tableDef = runtimeConfig.tables.find(t => t.name === table);
+            if (tableDef) {
+              tableDef.columns.push(column);
+              const prefixedTable = prefixTable(runtimeConfig.appId, table);
+              await this.appEnv.DB.prepare(
+                `ALTER TABLE "${prefixedTable}" ADD COLUMN "${column.name}" ${column.type.toUpperCase()}${column.notNull ? ' NOT NULL DEFAULT ""' : ''}`
+              ).run();
+            }
+          }
+        }
+
+        // Add new endpoints
+        if (changes.addEndpoints?.length) {
+          runtimeConfig.endpoints.push(...changes.addEndpoints);
+        }
+
+        // Save updated runtime config
+        await this.appEnv.WORKSPACES.put(
+          `${preview.r2_prefix}/_runtime.json`,
+          JSON.stringify(runtimeConfig, null, 2),
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+
+        console.log('iterate_runtime_updated', {
+          taskId: this.state.taskId,
+          addedTables: changes.addTables?.length || 0,
+          addedColumns: changes.addColumns?.length || 0,
+          addedEndpoints: changes.addEndpoints?.length || 0,
+        });
+      }
+
       // Increment version and save new checkpoint
       this.state.buildVersion += 1;
       const newVersion = this.state.buildVersion;
@@ -3951,6 +4038,13 @@ RULES:
         newManifestJson,
         { httpMetadata: { contentType: 'application/json' } }
       );
+      if (runtimeConfig) {
+        await this.appEnv.WORKSPACES.put(
+          `${preview.r2_prefix}/_checkpoints/v${newVersion}/_runtime.json`,
+          JSON.stringify(runtimeConfig, null, 2),
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+      }
       await this.persist();
 
       console.log('iterate_checkpoint_saved', { taskId: this.state.taskId, version: newVersion, changedFiles: changedFiles.length });
