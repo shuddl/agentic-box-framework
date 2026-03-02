@@ -1,7 +1,7 @@
 # AgentBox — Product Requirements Document
 
-**Version:** 1.0
-**Date:** 2026-03-01
+**Version:** 2.0
+**Date:** 2026-03-02
 **Owner:** Spencer
 **Status:** ACTIVE — This document governs all development decisions. No feature is built without tracing back to a milestone defined here. No milestone is skipped.
 
@@ -252,90 +252,316 @@ These are explicit removals. If a subagent proposes building these, it is out of
 
 ---
 
-## 10. Milestones
+## 10. Platform Runtime & Primitives
 
-### Milestone 1 — Working Build Loop
+### Context
+
+Every AI app builder stops at code generation. Lovable, Bolt, and v0 output React components. If you need a database, auth, payments, background jobs, or API integrations — you're on your own. You export the code, spin up infrastructure, configure services, and become a developer whether you wanted to or not.
+
+AgentBox doesn't generate code for users to deploy. AgentBox runs the app. The generated frontend, the database, the authentication, the payment processing, the background jobs, the email notifications — all of it runs on AgentBox infrastructure. The user never provisions a server, never manages a database, never configures a webhook. They describe what they need, and it works at a URL.
+
+This is possible because AgentBox doesn't generate arbitrary backend code. It generates a **declarative runtime config** — a structured specification of tables, endpoints, triggers, schedules, and integrations. The AgentBox runtime interprets this config against built-in platform capabilities. Claude decides WHAT the app needs. The runtime handles HOW it executes.
+
+**Why now:** The build loop works (M1). Users can get a working app at a real URL. But every app runs on localStorage — one browser cache clear and all data is gone. No login, no payments, no email, no background tasks. Users hit the ceiling in their first session. The platform runtime is what makes AgentBox apps real business tools instead of disposable demos.
+
+**Why we win:** We own the full stack. Cloudflare Workers, D1, R2, Durable Objects — all of it is infrastructure we control. Adding capabilities is extending our own platform, not integrating third-party services. And because the runtime is declarative (not arbitrary code), we can guarantee security, enforce isolation between apps, and meter usage precisely.
+
+### Usage Scenarios
+
+**Scenario A: "Build me a client project tracker"**
+
+Rosa runs a marketing agency (8 people). She types her request. Claude generates a runtime config:
+- Tables: `clients`, `projects`, `tasks`, `notes`
+- Endpoints: CRUD for each table, filtered queries, search
+- Frontend: 5 pages with navigation, forms, list views
+- Triggers: none (simple CRUD app)
+
+The runtime creates the tables in D1, the preview-worker starts handling `/api/*` requests by interpreting the endpoint config. Rosa's app stores data in a real database from day one. She doesn't know what D1 is. She adds a client, closes her browser, opens it on her phone — the client is there.
+
+**Scenario B: "Build me an AI SDR for my freight brokerage"**
+
+Marcus runs a freight brokerage (15 brokers). He wants automated lead generation and outbound email sequences. Claude generates a runtime config:
+- Tables: `leads`, `companies`, `email_sequences`, `email_sends`, `conversations`
+- Endpoints: CRUD + lead scoring query + sequence status
+- Scheduled jobs: `every 6 hours → scrape DAT board postings via external API → classify with LLM → insert into leads`
+- Scheduled jobs: `every 30 minutes → check email_sequences for next_send_at < now → draft email with LLM → send via email primitive`
+- LLM calls: lead classification prompt, email drafting prompt
+- External API: DAT board API (Marcus provides key)
+- Email: outbound via AgentBox email infra
+
+The runtime sets up DO alarms for the scheduled jobs. Every 6 hours, it fetches lead data, runs it through Claude for classification, and inserts qualified leads. Every 30 minutes, it checks for emails due to send, drafts them with Claude, and sends them. Marcus sees leads appearing in his dashboard. He never configures a cron job, never sets up an email service, never writes a prompt.
+
+**Scenario C: "Build me something like Monday.com for my construction crew"**
+
+Tanya runs a general contractor firm (22 workers). She wants task boards, assignment tracking, real-time status updates. Claude generates:
+- Tables: `boards`, `groups`, `items`, `columns`, `updates`, `users`
+- Endpoints: CRUD + board views + item filters + assignment queries
+- Real-time: WebSocket channels per board — when a foreman updates a task status on site, the office sees it instantly
+- Auth: email/password login, role-based (admin, foreman, worker)
+- File storage: photo uploads on task completion
+
+The runtime handles WebSocket connections via Durable Objects, auth via built-in session management, file uploads via R2. Tanya invites her foremen. They update statuses from their phones on job sites. The office sees changes live. Nobody installs anything. Nobody manages a server.
+
+### The 10 Platform Primitives
+
+These are the built-in capabilities that the runtime provides. Claude composes them based on what the app needs. They are not plugins or add-ons — they are the platform.
+
+| # | Primitive | What the runtime provides | Claude generates |
+|---|-----------|--------------------------|-----------------|
+| 1 | **Multi-file scaffold** | Serves multiple frontend files with proper routing | File manifest with paths and contents |
+| 2 | **Data layer** | D1 tables, CRUD endpoints, query execution | Table schemas + endpoint configs (declarative) |
+| 3 | **Auth** | Login, registration, sessions, roles, invite-by-email | Auth config: which routes are protected, which roles exist |
+| 4 | **Background jobs** | DO alarms execute scheduled tasks | Job configs: schedule + action sequence |
+| 5 | **Real-time** | WebSocket channels via DO, pub/sub per entity | Channel config: which entities broadcast changes |
+| 6 | **LLM integration** | Claude API calls from the runtime, metered per app | Prompt templates + trigger conditions |
+| 7 | **Email** | Transactional email via Resend/Mailgun | Email templates + trigger events |
+| 8 | **File storage** | Upload/download via R2, presigned URLs | Which entities accept file attachments |
+| 9 | **Payments** | Stripe checkout, webhooks, transaction tracking | Products/prices + checkout flow config |
+| 10 | **External APIs** | Server-side fetch with managed keys + caching | API endpoint configs + response mapping |
+
+### Declarative Runtime Architecture
+
+Claude does NOT generate arbitrary backend code. Claude generates a **runtime config** stored in R2 alongside the frontend files:
+
+```
+previews/{userId}/{previewId}/
+  ├── index.html          (frontend)
+  ├── styles.css          (frontend)
+  ├── app.js              (frontend)
+  ├── _manifest.json      (file listing)
+  ├── _runtime.json       (NEW — declarative backend config)
+  └── _checkpoints/       (version history)
+```
+
+The `_runtime.json` file declares everything the app needs:
+
+```json
+{
+  "tables": [...],
+  "endpoints": [...],
+  "auth": { "enabled": true, "type": "email_password", "roles": [...] },
+  "jobs": [...],
+  "realtime": { "channels": [...] },
+  "triggers": [...],
+  "integrations": { "stripe": {...}, "email": {...}, "llm": [...] }
+}
+```
+
+The preview-worker reads this config and handles API requests by interpreting it — not by executing arbitrary code. This guarantees security (no code injection), isolation (apps can only access their own tables), and reliability (the runtime is tested once, not per-app).
+
+### Pricing Model (Updated)
+
+Base build fee (one-time, per build complexity) + monthly platform fee based on which primitives are active:
+
+| Primitive | Monthly | Notes |
+|-----------|---------|-------|
+| Data layer (D1) | $19 | Included in any app with server-side data |
+| Auth (email/password) | Included | Free with any plan |
+| Auth (social login) | $9 | Google/GitHub SSO |
+| Background jobs | $9 | Per-app, up to 100 executions/day |
+| Real-time channels | $9 | WebSocket connections |
+| LLM integration | $19 + usage | Claude API calls metered per 1K tokens |
+| Email (100/day) | Included | Basic notifications |
+| Email (bulk/custom domain) | $19 | User's email service key |
+| File storage (1 GB) | Included | Basic uploads |
+| File storage (10 GB) | $9 | Extended storage |
+| Payments (Stripe) | $29 | User's Stripe key |
+| External API connector | $9/api | User's API key |
+
+---
+
+## 11. Milestones
+
+### Milestone 1 — Working Build Loop (In Progress)
 **Goal:** A non-technical user can submit a business problem, approve a proposal, and receive a working app at a real URL they can share — within one hour.
 
 **Done when:**
-- [ ] Preview-worker deployed to production and serving app files from R2
-- [ ] Preview URL auto-assigned (`[slug].box.j--a.net`) on every completed build
-- [ ] Preview iframe in builder loads and displays the live app
-- [ ] Iterative chat works: user sends message → AI patches file → preview updates
-- [ ] Version indicator in TopBar: "v1 live · building v2..."
-- [ ] Rollback button wired to checkpoint state in TopBar
-- [ ] Build failure resets to last checkpoint — user sees "v2 failed, staying on v1" not an error screen
-- [ ] End-to-end test: submit "build me a client project tracker" → working app at real URL in < 60 minutes
+- [x] Preview-worker deployed to production and serving app files from R2
+- [x] Preview URL auto-assigned on every completed build
+- [x] Preview iframe in builder loads and displays the live app
+- [x] Iterative chat works: user sends message → AI patches file → preview updates
+- [x] Version indicator in TopBar
+- [x] Rollback button wired to checkpoint state in TopBar
+- [x] Build failure resets to last checkpoint
+- [ ] Fix 3 pre-existing TypeScript errors (lines 2039, 2965, useStreamToChat 348)
+- [ ] Fix frontend `next build` failure (stale node_modules)
+- [ ] End-to-end smoke test: submit "build me a client project tracker" → working app at real URL
 
-**What does NOT ship in M1:** Custom domain purchase, Grow phase, Operate phase, payment enforcement.
+**What does NOT ship in M1:** Platform runtime, integrations, custom domains, Grow, Operate, payment enforcement.
 
 ---
 
-### Milestone 2 — Zero-Friction Onboarding
-**Goal:** A non-technical person who has never heard of AgentBox can land, understand the product, and have a working app in one session without asking for help.
+### Milestone 2 — Platform Runtime
+**Goal:** Generated apps run on real server-side infrastructure — database, API endpoints, auth — not just localStorage in the browser. This is what makes AgentBox apps real business tools.
+
+**Why this is M2 (not later):** Every user hits the localStorage ceiling in their first session. Without a real backend, AgentBox is a demo builder. With the runtime, it's a platform. This is the unlock that justifies charging monthly.
 
 **Done when:**
-- [ ] Homepage headline reframed: "What problem does your business need to solve?"
-- [ ] 3 real deployed app examples on homepage (not mockups — actual builds)
-- [ ] Starter prompts on homepage tuned to ICP pain ("Track my client projects without spreadsheets" / "Build an intake form that routes new leads automatically")
-- [ ] Upwork comparison visible on homepage: time, cost, maintenance
-- [ ] Custom domain: user can connect their own domain with guided DNS instructions
-- [ ] Domain purchase: user can buy a domain through AgentBox (Cloudflare Registrar API)
-- [ ] DNS auto-configures to their deployed app — no manual steps
+- [ ] Preview-worker upgraded: handles `/api/*` routes by interpreting `_runtime.json` config
+- [ ] Preview-worker has D1 binding (shared `agentbox-core` database)
+- [ ] `build_backend` rewritten: generates `_runtime.json` (declarative config), not arbitrary Worker code
+- [ ] D1 schema execution: `CREATE TABLE` runs during build for app-specific tables (prefixed by app ID)
+- [ ] Frontend generated with `fetch('/api/...')` calls instead of localStorage
+- [ ] Data persists across browser clears, devices, users
+- [ ] Iterative updates work on both frontend files AND runtime config
+- [ ] Rollback restores both frontend files AND database schema
+- [ ] End-to-end test: "build me a client tracker" → add 3 clients → clear browser → data still there
+
+**What does NOT ship in M2:** Auth, background jobs, real-time, email, payments, LLM, file uploads. Just the data layer.
 
 ---
 
-### Milestone 3 — Grow Phase v1
+### Milestone 3 — Auth + File Storage
+**Goal:** Generated apps can be locked behind login and accept file uploads. No user API keys needed — AgentBox-owned infrastructure.
+
+**Done when:**
+- [ ] Auth primitive in runtime: login, registration, session management, invite-by-email
+- [ ] Route protection: runtime enforces auth on configured endpoints
+- [ ] Team management: app owner adds/removes users via email
+- [ ] Role support: owner vs member, Claude assigns roles based on app purpose
+- [ ] File upload primitive: drag-and-drop upload component, R2 storage, presigned URLs
+- [ ] File metadata in D1 (filename, size, type, associated record)
+- [ ] End-to-end test: "build a dispatch board, lock it to my team" → login works, unauthorized users blocked
+
+---
+
+### Milestone 4 — Background Jobs + Email + LLM
+**Goal:** Generated apps can do things on a schedule, send email, and use AI — the primitives that enable AI SDRs, automated reports, and intelligent workflows.
+
+**Done when:**
+- [ ] Background job primitive: DO alarms execute scheduled tasks per app
+- [ ] Job configs in `_runtime.json`: cron expression + action sequence
+- [ ] Email primitive: send transactional email via Resend/Mailgun (AgentBox-managed)
+- [ ] Email triggered by app events (form submit, status change, schedule)
+- [ ] LLM primitive: Claude API calls from runtime, metered per app
+- [ ] LLM triggered by events or scheduled jobs (classification, drafting, analysis)
+- [ ] API key vault: encrypted storage for user's third-party API keys
+- [ ] External API primitive: server-side fetch with managed keys + response caching
+- [ ] End-to-end test: "build an AI SDR" → leads scraped on schedule → classified by AI → outbound emails sent
+
+---
+
+### Milestone 5 — Payments + Real-Time
+**Goal:** Generated apps can take money and show live updates. The final primitives that enable e-commerce, collaborative tools, and dashboards.
+
+**Done when:**
+- [ ] Payments primitive: Stripe checkout, webhook handling, transaction tracking
+- [ ] API key collection flow: Claude walks user through getting Stripe keys
+- [ ] Real-time primitive: WebSocket channels via DO, pub/sub per entity
+- [ ] Live UI updates when data changes (another user edits, background job completes)
+- [ ] End-to-end test: "build a booking system with payments" → customer books, pays, confirmation appears
+
+---
+
+### Milestone 6 — Zero-Friction Onboarding
+**Goal:** A non-technical person who has never heard of AgentBox can land, understand the product, and have a working app in one session.
+
+**Done when:**
+- [ ] Homepage: "What problem does your business need to solve?"
+- [ ] 3 real deployed app examples (not mockups — actual builds running on the platform)
+- [ ] Starter prompts tuned to ICP pain
+- [ ] Upwork comparison: time, cost, maintenance
+- [ ] Custom domain: connect own domain with guided DNS
+- [ ] Domain purchase via Cloudflare Registrar API
+
+---
+
+### Milestone 7 — Grow Phase
 **Goal:** After a user has a deployed app, AgentBox helps them get their first external users.
 
 **Done when:**
-- [ ] "Grow" section appears in builder after app is live (GROW_ENABLED flag)
-- [ ] AI generates a marketing landing page for the built tool (separate subdomain, SEO copy, email capture form)
-- [ ] Analytics panel: total visits, unique users, top pages for the deployed app
-- [ ] Share link with optional email gate (user shares, visitors must enter email to access)
+- [ ] AI generates marketing landing page for the built tool
+- [ ] Analytics panel: visits, unique users, top pages
+- [ ] Share link with optional email gate
+- [ ] GROW_ENABLED flag
 
 ---
 
-### Milestone 4 — Operate Phase v1
+### Milestone 8 — Operate Phase
 **Goal:** Users stay on AgentBox long-term because it actively maintains their app.
 
 **Done when:**
-- [ ] Health monitoring: AgentBox checks the deployed app every 5 minutes (already partially built in health-check-worker)
-- [ ] Weekly digest email: visits, errors detected, improvements made automatically
-- [ ] Error surfacing in builder UI: when deployed app has 5xx errors, shown in sidebar
-- [ ] Auto-fix attempt: AI diagnoses error, patches file, redeploys — notifies user of fix
-- [ ] Human-in-loop queue: for errors AI can't fix, routes to partner with quoted price and timeline
-- [ ] OPERATE_ENABLED flag enables all of the above
+- [ ] Health monitoring every 5 minutes
+- [ ] Weekly digest email
+- [ ] Error surfacing in builder UI
+- [ ] Auto-fix attempt: AI diagnoses, patches, redeploys
+- [ ] Human-in-loop queue for errors AI can't fix
+- [ ] OPERATE_ENABLED flag
 
 ---
 
-### Milestone 5 — Human-in-Loop Marketplace (Stretch)
-**Goal:** AgentBox handles any Upwork-level request, even ones requiring human expertise.
+### Milestone 9 — Human-in-Loop Marketplace (Stretch)
+**Goal:** AgentBox handles any request, even ones requiring human expertise.
 
 **Done when:**
-- [ ] During intake, AI identifies if request requires proprietary integration or complexity beyond scope
-- [ ] Shows price estimate and timeline in the proposal
-- [ ] User approves → job posted to internal partner queue
-- [ ] Partner delivers through AgentBox platform — user never sees external contractor
+- [ ] AI identifies during intake if request exceeds automated scope
+- [ ] Price estimate and timeline in proposal
+- [ ] User approves → routed to vetted partner
+- [ ] Delivered through AgentBox platform
 - [ ] AgentBox invoices client, pays partner, keeps margin
 
 ---
 
-## 11. Success Metrics
+## 12. End-to-End Dependency Chain
+
+Every connection that must work from user prompt to running app:
+
+```
+User types prompt
+  → classifyRequest() detects which primitives needed
+  → Consultative intake asks clarifying questions
+  → plan() generates build steps using primitive-aware actions
+  → generateUserFacingProposal() shows plan + pricing with primitive line items
+  → User approves
+  → api-key-collector (if Stripe/Twilio/external API needed)
+  → build_backend generates _runtime.json (declarative config)
+  → D1 schema execution: CREATE TABLE for app-specific tables
+  → build_frontend generates multi-file app with fetch('/api/...') calls
+  → Preview-worker serves frontend files from R2
+  → Preview-worker interprets _runtime.json for /api/* requests
+  → Preview-worker queries D1 for data operations
+  → Preview-worker uses DO alarms for background jobs
+  → Preview-worker proxies WebSocket connections for real-time
+  → App is live at URL, fully functional
+```
+
+### Blockers Identified (Must Be Resolved Before Launch)
+
+| Blocker | Milestone | Risk | Resolution |
+|---------|-----------|------|------------|
+| `build_backend` is a stub — generates code but nothing executes it | M2 | Critical | Rewrite to generate `_runtime.json` declarative config |
+| Preview-worker has no D1 binding | M2 | Critical | Add D1 binding to preview-worker wrangler.toml |
+| Preview-worker only serves static files | M2 | Critical | Add `/api/*` route handler that interprets runtime config |
+| No D1 table creation during build | M2 | Critical | Execute `CREATE TABLE` statements during build_backend |
+| 3 pre-existing TypeScript errors | M1 | Medium | Fix before any deployment |
+| Frontend `next build` fails (stale modules) | M1 | Medium | `rm -rf node_modules && npm install` |
+| `classifyRequest()` only detects 4 boolean flags | M2 | Medium | Upgrade to detect all 10 primitives (IM0 done) |
+| No API key vault | M4 | Medium | Encrypted storage in D1 for user's third-party keys |
+| No email service integration | M4 | Medium | Resend/Mailgun account + Worker integration |
+| No DO alarm scheduling for apps | M4 | Medium | New AppRuntime DO class with alarm() handler |
+| No WebSocket proxy in preview-worker | M5 | Low | Add upgrade handler, proxy to AppRuntime DO |
+| Iterative updates don't modify runtime config | M2 | Medium | Extend handleIterativeUpdate to patch `_runtime.json` |
+
+---
+
+## 13. Success Metrics
 
 | Milestone | Primary Metric | Target |
 |-----------|---------------|--------|
 | M1 | Time from prompt to live URL | < 60 minutes |
 | M1 | End-to-end success rate (no crashes, real URL loads) | > 80% |
-| M2 | Onboarding completion rate (homepage → working app in one session) | > 40% |
-| M2 | Activation rate (users who share their app URL with someone) | > 30% |
-| M3 | 30-day retention | > 50% |
-| M4 | 90-day retention | > 40% |
+| M2 | Data persistence (survives browser clear) | 100% |
+| M3 | Auth flow completion (login → access) | > 95% |
+| M4 | Background job execution rate (scheduled → completed) | > 90% |
+| M5 | Payment success rate (checkout → confirmed) | > 95% |
+| M6 | Onboarding completion (homepage → working app) | > 40% |
+| M7 | 30-day retention | > 50% |
+| M8 | 90-day retention | > 40% |
 | All | NPS from non-technical users | > 50 |
 
 ---
 
-## 12. Development Rules (Active)
+## 14. Development Rules (Active)
 
 Every implementation plan and every subagent must follow these rules. They are in `claude.md` and `.claude/claude.md` in the repository.
 
@@ -351,14 +577,19 @@ Every implementation plan and every subagent must follow these rules. They are i
 
 ---
 
-## 13. Open Questions (Decisions Required Before Implementation)
+## 15. Open Questions (Decisions Required Before Implementation)
 
 These are items not yet resolved. They must be decided before the milestone that depends on them.
 
 | Question | Needed By | Options |
 |----------|-----------|---------|
 | Preview subdomain format | M1 | `[slug].box.j--a.net` vs `preview.box.j--a.net/[task-id]` |
-| Pricing model | M2 | Monthly subscription vs per-build credits vs hybrid |
-| Partner network for human-in-loop | M4 | Build internal roster vs Upwork API vs Toptal partnership |
-| Domain purchase margin | M2 | Pass through Cloudflare cost vs markup |
-| Data retention policy for built apps | M2 | How long are inactive apps kept alive? |
+| D1 table prefix format | M2 | `app_{taskId}_tablename` vs separate D1 database per app (50K limit) |
+| Runtime config schema versioning | M2 | Embed version in `_runtime.json` vs separate migration log |
+| Auth implementation | M3 | Custom session management in runtime vs Clerk per-app instances |
+| Email provider | M4 | Resend vs Mailgun vs SES — cost, deliverability, API simplicity |
+| LLM usage metering and billing | M4 | Per-token billing vs bundled monthly quota vs usage tiers |
+| Pricing model | M6 | Monthly subscription vs per-build credits vs hybrid |
+| Partner network for human-in-loop | M9 | Build internal roster vs Upwork API vs Toptal partnership |
+| Domain purchase margin | M6 | Pass through Cloudflare cost vs markup |
+| Data retention policy for built apps | M6 | How long are inactive apps kept alive? |
