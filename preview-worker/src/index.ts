@@ -3,6 +3,43 @@ interface Env {
   DB: D1Database;
 }
 
+// Runtime config types (mirrors backend/src/config/runtime-schema.ts)
+interface RuntimeConfig {
+  version: 1;
+  appId: string;
+  tables: TableDef[];
+  endpoints: EndpointDef[];
+  seed?: SeedData[];
+}
+
+interface TableDef {
+  name: string;
+  columns: ColumnDef[];
+}
+
+interface ColumnDef {
+  name: string;
+  type: 'text' | 'integer' | 'real' | 'blob';
+  primaryKey?: boolean;
+  notNull?: boolean;
+  defaultValue?: string | number | null;
+}
+
+interface EndpointDef {
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  path: string;
+  operation: 'list' | 'get' | 'create' | 'update' | 'delete' | 'query';
+  table: string;
+  filter?: string;
+  orderBy?: string;
+  searchColumns?: string[];
+}
+
+interface SeedData {
+  table: string;
+  rows: Record<string, unknown>[];
+}
+
 const MIME_TYPES: Record<string, string> = {
   html: 'text/html; charset=utf-8',
   css: 'text/css; charset=utf-8',
@@ -47,20 +84,28 @@ function securityHeaders(): Record<string, string> {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const pathParts = url.pathname.split('/').filter(Boolean);
+
+    // Check if this is an API request so we can use the right CORS preflight
+    const isApiRequest = pathParts.length >= 2 && pathParts[1] === 'api';
+
+    // Handle CORS preflight — API routes allow mutations, static routes only GET/HEAD
     if (request.method === 'OPTIONS') {
       return new Response(null, {
         status: 204,
         headers: {
           'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-          'Access-Control-Allow-Headers': '*',
+          'Access-Control-Allow-Methods': isApiRequest
+            ? 'GET, POST, PUT, DELETE, OPTIONS'
+            : 'GET, HEAD, OPTIONS',
+          'Access-Control-Allow-Headers': isApiRequest
+            ? 'Content-Type, Authorization'
+            : '*',
           'Access-Control-Max-Age': '86400',
         },
       });
     }
-
-    const url = new URL(request.url);
-    const pathParts = url.pathname.split('/').filter(Boolean);
 
     if (pathParts.length === 0) {
       return new Response('AgentBox Preview Server', {
@@ -70,6 +115,13 @@ export default {
     }
 
     const previewId = pathParts[0];
+
+    // Handle API requests — route /<previewId>/api/* to the runtime interpreter
+    if (isApiRequest) {
+      const apiPath = '/' + pathParts.slice(1).join('/');
+      return handleApiRequest(request, env, previewId, apiPath);
+    }
+
     const filePath = pathParts.slice(1).join('/') || 'index.html';
 
     // Resolve R2 prefix via index mapping
@@ -109,6 +161,155 @@ export default {
     });
   },
 };
+
+// --- API Runtime Interpreter ---
+
+async function handleApiRequest(
+  request: Request,
+  env: Env,
+  previewId: string,
+  apiPath: string
+): Promise<Response> {
+  // 1. Load runtime config
+  const indexObj = await env.BUCKET.get(`previews/_index/${previewId}.json`);
+  if (!indexObj) return new Response('App not found', { status: 404 });
+  const { prefix } = await indexObj.json<{ prefix: string }>();
+
+  const configObj = await env.BUCKET.get(`${prefix}/_runtime.json`);
+  if (!configObj) {
+    return new Response('No API configured for this app', { status: 404 });
+  }
+  const config = await configObj.json<RuntimeConfig>();
+
+  // 2. Match endpoint
+  const method = request.method;
+  const endpoint = matchEndpoint(config.endpoints, method, apiPath);
+  if (!endpoint) {
+    return new Response(JSON.stringify({ error: 'Endpoint not found' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json' }
+    });
+  }
+
+  // 3. Execute operation
+  try {
+    const result = await executeOperation(env.DB, config.appId, endpoint, request);
+    return new Response(JSON.stringify(result), {
+      status: method === 'POST' ? 201 : 200,
+      headers: {
+        'Content-Type': 'application/json',
+        'Access-Control-Allow-Origin': '*',
+      }
+    });
+  } catch (err) {
+    return new Response(JSON.stringify({ error: String(err) }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json' }
+    });
+  }
+}
+
+function matchEndpoint(
+  endpoints: EndpointDef[],
+  method: string,
+  path: string
+): (EndpointDef & { params: Record<string, string> }) | null {
+  for (const ep of endpoints) {
+    if (ep.method !== method) continue;
+    const params = matchPath(ep.path, path);
+    if (params !== null) return { ...ep, params };
+  }
+  return null;
+}
+
+function matchPath(pattern: string, actual: string): Record<string, string> | null {
+  const patternParts = pattern.split('/').filter(Boolean);
+  const actualParts = actual.split('/').filter(Boolean);
+  if (patternParts.length !== actualParts.length) return null;
+  const params: Record<string, string> = {};
+  for (let i = 0; i < patternParts.length; i++) {
+    if (patternParts[i].startsWith(':')) {
+      params[patternParts[i].slice(1)] = actualParts[i];
+    } else if (patternParts[i] !== actualParts[i]) {
+      return null;
+    }
+  }
+  return params;
+}
+
+async function executeOperation(
+  db: D1Database,
+  appId: string,
+  endpoint: EndpointDef & { params: Record<string, string> },
+  request: Request
+): Promise<unknown> {
+  const table = `${appId}_${endpoint.table}`;
+
+  switch (endpoint.operation) {
+    case 'list': {
+      const url = new URL(request.url);
+      const search = url.searchParams.get('q');
+      let sql = `SELECT * FROM "${table}"`;
+      const bindings: unknown[] = [];
+
+      if (search && endpoint.searchColumns?.length) {
+        const clauses = endpoint.searchColumns.map(col => `"${col}" LIKE ?`);
+        sql += ` WHERE ${clauses.join(' OR ')}`;
+        endpoint.searchColumns.forEach(() => bindings.push(`%${search}%`));
+      }
+      if (endpoint.orderBy) sql += ` ORDER BY ${endpoint.orderBy}`;
+      sql += ' LIMIT 1000';
+
+      const { results } = await db.prepare(sql).bind(...bindings).all();
+      return { data: results };
+    }
+
+    case 'get': {
+      const id = endpoint.params.id;
+      const { results } = await db.prepare(`SELECT * FROM "${table}" WHERE id = ?`).bind(id).all();
+      if (!results.length) throw new Error('Not found');
+      return { data: results[0] };
+    }
+
+    case 'create': {
+      const body = await request.json() as Record<string, unknown>;
+      if (!body.id) body.id = crypto.randomUUID();
+      body.created_at = body.created_at || new Date().toISOString();
+      body.updated_at = new Date().toISOString();
+      const keys = Object.keys(body);
+      const placeholders = keys.map(() => '?').join(', ');
+      const sql = `INSERT INTO "${table}" (${keys.map(k => `"${k}"`).join(', ')}) VALUES (${placeholders})`;
+      await db.prepare(sql).bind(...keys.map(k => body[k])).run();
+      return { data: body };
+    }
+
+    case 'update': {
+      const id = endpoint.params.id;
+      const body = await request.json() as Record<string, unknown>;
+      body.updated_at = new Date().toISOString();
+      const keys = Object.keys(body).filter(k => k !== 'id');
+      const sets = keys.map(k => `"${k}" = ?`).join(', ');
+      const sql = `UPDATE "${table}" SET ${sets} WHERE id = ?`;
+      await db.prepare(sql).bind(...keys.map(k => body[k]), id).run();
+      return { data: { id, ...body } };
+    }
+
+    case 'delete': {
+      const id = endpoint.params.id;
+      await db.prepare(`DELETE FROM "${table}" WHERE id = ?`).bind(id).run();
+      return { success: true };
+    }
+
+    case 'query': {
+      const sql = `SELECT * FROM "${table}" ${endpoint.filter ? 'WHERE ' + endpoint.filter : ''} ${endpoint.orderBy ? 'ORDER BY ' + endpoint.orderBy : ''} LIMIT 1000`;
+      const { results } = await db.prepare(sql).all();
+      return { data: results };
+    }
+
+    default:
+      throw new Error(`Unknown operation: ${(endpoint as EndpointDef).operation}`);
+  }
+}
 
 function notFoundPage(previewId: string): string {
   return `<!DOCTYPE html>
