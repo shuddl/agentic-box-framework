@@ -6,12 +6,22 @@ compatibility_date = "2025-01-01"
 binding = "BUCKET"
 bucket_name = "agentbox-workspaces"
 
+[[d1_databases]]
+binding = "DB"
+database_name = "agentbox-core"
+database_id = "a6996478-36e2-4863-b3d8-93c1617a87a6"
+
 [env.staging]
 name = "agentbox-preview-staging"
 
 [[env.staging.r2_buckets]]
 binding = "BUCKET"
 bucket_name = "agentbox-workspaces-staging"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "agentbox-core-staging"
+database_id = "a6996478-36e2-4863-b3d8-93c1617a87a6"
 
 [env.production]
 name = "agentbox-preview"
@@ -23,3 +33,8 @@ custom_domain = true
 [[env.production.r2_buckets]]
 binding = "BUCKET"
 bucket_name = "agentbox-workspaces"
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "agentbox-core"
+database_id = "a6996478-36e2-4863-b3d8-93c1617a87a6"

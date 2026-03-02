@@ -1,5 +1,6 @@
 interface Env {
   BUCKET: R2Bucket;
+  DB: D1Database;
 }
 
 const MIME_TYPES: Record<string, string> = {
