@@ -10,6 +10,7 @@ import { checkAmbiguityScore } from '../prd-studio/evaluators';
 import { computeIceScore, getGrowthLabIntakeQuestions, FUNNEL_DIAGNOSIS_PROMPT, EXPERIMENT_GENERATOR_PROMPT, AD_CREATIVE_PROMPT } from '../growth-lab/orchestrator';
 import { getOperateIntakeQuestions, RUNBOOK_PROMPT, DEPLOYMENT_CHECKLIST_PROMPT, INCIDENT_PLAYBOOK_PROMPT, SLO_PROMPT } from '../operate/orchestrator';
 import { IntegrationType, INTEGRATION_CATALOG, calculateAddOnTotal } from '../config/integration-pricing';
+import { RuntimeConfig, generateCreateStatements, prefixTable } from '../config/runtime-schema';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -5541,61 +5542,104 @@ CRITICAL: Every file content must be complete working code. Data layer uses loca
         const previewId = existingPreview?.id || `prev_${crypto.randomUUID().slice(0, 12)}`;
         const prefix = existingPreview?.r2_prefix || `previews/${userId}/${previewId}`;
 
-        const backendPrompt = `Generate a Cloudflare Worker backend API and a matching client-side localStorage fallback.
+        const backendPrompt = `You are defining the backend data layer for a web application.
 
-GOAL: ${this.state!.canonicalPrd}
+APP SPECIFICATION:
+${this.state!.canonicalPrd}
+
 CONTEXT: ${JSON.stringify(this.state!.outputData)}
 REQUIREMENT: ${step.description}
 
-Respond ONLY with JSON (no markdown, no backticks):
-{"worker":"export default { async fetch(request, env) { ... } }","schema":"CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, ...);","endpoints":[{"method":"GET","path":"/api/items","description":"List all items"}],"dataFallback":"// Client-side data layer using localStorage\\nconst DB_KEY = 'app_data';\\nexport const api = { ... }"}
+Generate a runtime configuration as JSON. Respond ONLY with JSON (no markdown, no backticks):
+{
+  "version": 1,
+  "appId": "${this.state!.taskId}",
+  "tables": [
+    {
+      "name": "table_name",
+      "columns": [
+        { "name": "id", "type": "text", "primaryKey": true },
+        { "name": "created_at", "type": "text", "notNull": true },
+        { "name": "updated_at", "type": "text", "notNull": true },
+        { "name": "column_name", "type": "text", "notNull": false }
+      ]
+    }
+  ],
+  "endpoints": [
+    { "method": "GET", "path": "/api/table_name", "operation": "list", "table": "table_name", "orderBy": "created_at DESC", "searchColumns": ["name"] },
+    { "method": "GET", "path": "/api/table_name/:id", "operation": "get", "table": "table_name" },
+    { "method": "POST", "path": "/api/table_name", "operation": "create", "table": "table_name" },
+    { "method": "PUT", "path": "/api/table_name/:id", "operation": "update", "table": "table_name" },
+    { "method": "DELETE", "path": "/api/table_name/:id", "operation": "delete", "table": "table_name" }
+  ],
+  "seed": [
+    { "table": "table_name", "rows": [{ "id": "uuid-1", "created_at": "2024-01-01T00:00:00Z", "updated_at": "2024-01-01T00:00:00Z", "column_name": "Sample Value" }] }
+  ]
+}
 
 RULES:
-- Worker handles HTTP requests with URL-based routing
-- Use env.DB for D1 database (prepared statements with ?)
-- Include CORS headers: Access-Control-Allow-Origin: *
-- Return JSON responses with proper status codes
-- Handle errors with try/catch returning 500
-- The dataFallback module mirrors the API shape using localStorage
-- The frontend should import dataFallback as its data layer
-- dataFallback must work without any backend (pure client-side)`;
+- Every table MUST have: id (text, primary key), created_at (text, notNull), updated_at (text, notNull)
+- Every table MUST have full CRUD endpoints (list, get, create, update, delete)
+- Seed with 3-5 realistic sample records per table
+- Use descriptive table and column names (snake_case)
+- Add searchColumns for columns users would search by
+- Use the exact appId provided: "${this.state!.taskId}"
+- Table names should be plural nouns (clients, projects, tasks, etc.)`;
 
         const response = await this.claude(backendPrompt, 8000);
-        let result: { worker?: string; schema?: string; endpoints?: Array<{ method: string; path: string; description: string }>; dataFallback?: string };
+        let runtimeConfig: RuntimeConfig;
         try {
-          result = this.parseJsonObject(response.text, 'backend build response') as typeof result;
+          runtimeConfig = this.parseJsonObject(response.text, 'runtime config') as unknown as RuntimeConfig;
         } catch {
-          return { success: false, tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens), message: 'Failed to parse backend generation response' };
+          return { success: false, tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens), message: 'Failed to parse runtime config response' };
         }
 
-        if (result.worker) {
-          await this.appEnv.WORKSPACES.put(`${prefix}/api/worker.js`, result.worker, {
-            httpMetadata: { contentType: 'application/javascript' },
-          });
-        }
-        if (result.schema) {
-          await this.appEnv.WORKSPACES.put(`${prefix}/api/schema.sql`, result.schema, {
-            httpMetadata: { contentType: 'text/plain' },
-          });
-        }
-        if (result.dataFallback) {
-          await this.appEnv.WORKSPACES.put(`${prefix}/data-fallback.js`, result.dataFallback, {
-            httpMetadata: { contentType: 'application/javascript' },
-          });
-        }
-        if (result.endpoints) {
-          await this.appEnv.WORKSPACES.put(`${prefix}/api/_endpoints.json`, JSON.stringify(result.endpoints), {
-            httpMetadata: { contentType: 'application/json' },
-          });
+        // Validate required fields
+        if (!runtimeConfig.tables?.length || !runtimeConfig.endpoints?.length) {
+          return { success: false, tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens), message: 'Runtime config missing tables or endpoints' };
         }
 
-        const endpointCount = result.endpoints?.length || 0;
-        this.broadcast('output', { content: `Generated backend API with ${endpointCount} endpoints and client-side data layer.` });
+        // Ensure appId matches
+        runtimeConfig.appId = this.state!.taskId;
+        runtimeConfig.version = 1;
+
+        // Store runtime config in R2
+        await this.appEnv.WORKSPACES.put(
+          `${prefix}/_runtime.json`,
+          JSON.stringify(runtimeConfig, null, 2),
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+
+        // Create tables in D1
+        const createStatements = generateCreateStatements(runtimeConfig);
+        for (const sql of createStatements) {
+          await this.appEnv.DB.prepare(sql).run();
+        }
+
+        // Seed data
+        if (runtimeConfig.seed?.length) {
+          for (const seedEntry of runtimeConfig.seed) {
+            const tableName = prefixTable(runtimeConfig.appId, seedEntry.table);
+            for (const row of seedEntry.rows) {
+              if (!row.id) row.id = crypto.randomUUID();
+              if (!row.created_at) row.created_at = new Date().toISOString();
+              if (!row.updated_at) row.updated_at = new Date().toISOString();
+              const keys = Object.keys(row);
+              const placeholders = keys.map(() => '?').join(', ');
+              const sql = `INSERT OR IGNORE INTO "${tableName}" (${keys.map(k => `"${k}"`).join(', ')}) VALUES (${placeholders})`;
+              await this.appEnv.DB.prepare(sql).bind(...keys.map(k => row[k] as string | number | null)).run();
+            }
+          }
+        }
+
+        const tableCount = runtimeConfig.tables.length;
+        const endpointCount = runtimeConfig.endpoints.length;
+        this.broadcast('output', { content: `Created ${tableCount} database table(s) with ${endpointCount} API endpoints and sample data.` });
 
         return {
           success: true,
           tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens),
-          message: `Backend: ${endpointCount} endpoints + localStorage fallback`,
+          message: `Backend: ${tableCount} tables, ${endpointCount} endpoints, data seeded`,
         };
       }
 
