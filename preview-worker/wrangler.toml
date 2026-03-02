@@ -16,6 +16,10 @@ bucket_name = "agentbox-workspaces-staging"
 [env.production]
 name = "agentbox-preview"
 
+[[env.production.routes]]
+pattern = "preview.box.j--a.net"
+custom_domain = true
+
 [[env.production.r2_buckets]]
 binding = "BUCKET"
 bucket_name = "agentbox-workspaces"
