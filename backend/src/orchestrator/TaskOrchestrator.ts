@@ -119,6 +119,15 @@ interface CanonicalPrd {
 }
 
 
+interface IntegrationLineItem {
+  type: string;
+  label: string;
+  description: string;
+  monthlyCents: number;
+  included: boolean;
+  requiresUserKey: boolean;
+}
+
 interface UserFacingProposal {
   productName: string;
   theIdea: string;           // One paragraph: what it is, the problem, who it's for
@@ -129,6 +138,10 @@ interface UserFacingProposal {
   whatSuccessLooksLike: string; // Plain-language success definition
   ourAssumptions: string[];  // Explicit list so user can correct before approving
   priceCents: number;
+  integrations?: IntegrationLineItem[];
+  addOnMonthlyCents?: number;
+  basePriceCents?: number;
+  totalMonthlyCents?: number;
 }
 
 interface PitchDeckVariant {
@@ -2119,7 +2132,7 @@ RULES:
 
     const raw = this.parseJsonObject(response.text, 'user-facing proposal') as Record<string, unknown>;
 
-    return {
+    const proposal: UserFacingProposal = {
       productName: (raw.productName as string) || 'Your Project',
       theIdea: (raw.theIdea as string) || '',
       whoItsFor: (raw.whoItsFor as string) || '',
@@ -2130,6 +2143,27 @@ RULES:
       ourAssumptions: (raw.ourAssumptions as string[]) || [],
       priceCents,
     };
+
+    // Inject integration line items from classification
+    const classification = this.state!.intakeState?.classification;
+    if (classification?.integrations?.length) {
+      proposal.integrations = classification.integrations.map((i: { type: string; reason: string }) => {
+        const def = INTEGRATION_CATALOG[i.type as IntegrationType];
+        return {
+          type: i.type,
+          label: def?.label ?? i.type,
+          description: def?.description ?? i.reason,
+          monthlyCents: def?.monthlyCents ?? 0,
+          included: (def?.monthlyCents ?? 0) === 0,
+          requiresUserKey: def?.requiresUserKey ?? false,
+        };
+      });
+      proposal.addOnMonthlyCents = classification.addOnMonthlyCents;
+    }
+    proposal.basePriceCents = proposal.priceCents;
+    proposal.totalMonthlyCents = proposal.addOnMonthlyCents ?? 0;
+
+    return proposal;
   }
 
   private async generateCanonicalPrd(
