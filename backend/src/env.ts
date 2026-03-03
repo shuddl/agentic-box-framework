@@ -4,7 +4,6 @@ export interface AppEnv {
   DB: D1Database;
   WORKSPACES: R2Bucket;
   TASK_ORCHESTRATOR: DurableObjectNamespace;
-  COLLABORATION_DO?: DurableObjectNamespace;
   ANTHROPIC_API_KEY: string;
   SECRETS_ENCRYPTION_KEY?: string;
   ENVIRONMENT: string;

@@ -19,17 +19,9 @@ bucket_name = "agentbox-workspaces"
 name = "TASK_ORCHESTRATOR"
 class_name = "TaskOrchestrator"
 
-[[durable_objects.bindings]]
-name = "COLLABORATION_DO"
-class_name = "CollaborationDO"
-
 [[migrations]]
 tag = "v1"
 new_classes = ["TaskOrchestrator"]
-
-[[migrations]]
-tag = "v2"
-new_classes = ["CollaborationDO"]
 
 [triggers]
 crons = ["*/5 * * * *"]
@@ -76,10 +68,6 @@ bucket_name = "agentbox-workspaces-staging"
 [[env.staging.durable_objects.bindings]]
 name = "TASK_ORCHESTRATOR"
 class_name = "TaskOrchestrator"
-
-[[env.staging.durable_objects.bindings]]
-name = "COLLABORATION_DO"
-class_name = "CollaborationDO"
 
 [env.staging.vars]
 ENVIRONMENT = "staging"
