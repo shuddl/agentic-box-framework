@@ -21,6 +21,14 @@ function mockBucket(files: Record<string, string>) {
   };
 }
 
+// Mock D1 database — supports fire-and-forget analytics inserts
+function mockDb() {
+  const run = vi.fn(() => Promise.resolve({ success: true, results: [], meta: {} }));
+  const bind = vi.fn(() => ({ run }));
+  const prepare = vi.fn(() => ({ bind }));
+  return { prepare, bind, run };
+}
+
 describe('preview-worker base tag injection', () => {
   it('injects <base href> into index.html for correct relative URL resolution', async () => {
     const indexHtml = '<!DOCTYPE html><html><head><title>Test</title></head><body>Hello</body></html>';
@@ -31,7 +39,7 @@ describe('preview-worker base tag injection', () => {
 
     const { default: worker } = await import('./index');
     const request = new Request('https://preview.box.j--a.net/prev_abc123/');
-    const response = await worker.fetch(request, { BUCKET: bucket, DB: {} } as any);
+    const response = await worker.fetch(request, { BUCKET: bucket, DB: mockDb() } as any);
     const html = await response.text();
 
     expect(html).toContain('<base href="/prev_abc123/">');
@@ -47,7 +55,7 @@ describe('preview-worker base tag injection', () => {
 
     const { default: worker } = await import('./index');
     const request = new Request('https://preview.box.j--a.net/prev_abc123/styles.css');
-    const response = await worker.fetch(request, { BUCKET: bucket, DB: {} } as any);
+    const response = await worker.fetch(request, { BUCKET: bucket, DB: mockDb() } as any);
     const text = await response.text();
 
     expect(text).toBe(css);
