@@ -198,6 +198,18 @@ export default {
           const taskId = path.split('/')[3];
           return handleGetTaskAnalytics(request, taskId, env, requestContext);
         }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/analytics\/pageviews$/) && request.method === 'GET') {
+          const taskId = path.split('/')[3];
+          return handleGetAnalyticsPageviews(request, taskId, env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/analytics\/summary$/) && request.method === 'GET') {
+          const taskId = path.split('/')[3];
+          return handleGetAnalyticsSummary(request, taskId, env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/errors$/) && request.method === 'GET') {
+          const taskId = path.split('/')[3];
+          return handleGetTaskErrors(request, taskId, env, requestContext);
+        }
         if (path.match(/^\/api\/tasks\/[\w-]+\/redeploy$/) && request.method === 'POST') {
           const taskId = path.split('/')[3];
           const doId = env.TASK_ORCHESTRATOR.idFromName(taskId);
@@ -458,8 +470,15 @@ export default {
   },
 
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    const { default: healthCheck } = await import('./health-check-worker');
-    return healthCheck.scheduled(event, env as any, ctx);
+    if (event.cron === '0 9 * * 1') {
+      // Weekly digest — runs every Monday at 09:00 UTC
+      const { sendWeeklyDigests } = await import('./health-check-worker');
+      ctx.waitUntil(sendWeeklyDigests(env as any));
+    } else {
+      // Every-5-minute health checks
+      const { default: healthCheck } = await import('./health-check-worker');
+      return healthCheck.scheduled(event, env as any, ctx);
+    }
   },
 };
 
@@ -1441,6 +1460,122 @@ async function handleGetTaskAnalytics(
     dailyViews: dailyRows.results ?? [],
     topReferrers: referrerRows.results ?? [],
   });
+}
+
+/**
+ * GET /api/tasks/:taskId/analytics/pageviews
+ * Returns page view counts grouped by path and date.
+ * Query params: ?days=7 (default 7, max 90)
+ */
+async function handleGetAnalyticsPageviews(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const taskRow = await env.DB.prepare(
+    'SELECT active_preview_id FROM tasks WHERE id = ? AND user_id = ?'
+  ).bind(taskId, requestContext.userId).first<{ active_preview_id: string | null }>();
+  const previewId = taskRow?.active_preview_id ?? taskId;
+
+  const url = new URL(request.url);
+  const days = Math.min(Math.max(parseInt(url.searchParams.get('days') || '7', 10), 1), 90);
+
+  const rows = await env.DB.prepare(
+    `SELECT COALESCE(path, '/') AS path, strftime('%Y-%m-%d', created_at) AS day, COUNT(*) AS views
+     FROM analytics_events WHERE preview_id = ?
+       AND created_at >= datetime('now', '-' || ? || ' days')
+     GROUP BY path, day ORDER BY day ASC, views DESC`
+  ).bind(previewId, days).all<{ path: string; day: string; views: number }>();
+
+  console.log(`analytics_pageviews taskId=${taskId} previewId=${previewId} days=${days} rows=${rows.results?.length ?? 0}`);
+  return json(request, env, { previewId, days, pageviews: rows.results ?? [] });
+}
+
+/**
+ * GET /api/tasks/:taskId/analytics/summary
+ * Returns total views, unique visitors (by ip_hash), top pages, top referrers.
+ * Query params: ?days=7 (default 7, max 90)
+ */
+async function handleGetAnalyticsSummary(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const taskRow = await env.DB.prepare(
+    'SELECT active_preview_id FROM tasks WHERE id = ? AND user_id = ?'
+  ).bind(taskId, requestContext.userId).first<{ active_preview_id: string | null }>();
+  const previewId = taskRow?.active_preview_id ?? taskId;
+
+  const url = new URL(request.url);
+  const days = Math.min(Math.max(parseInt(url.searchParams.get('days') || '7', 10), 1), 90);
+
+  const [totalRow, uniqueRow, topPages, topReferrers] = await Promise.all([
+    env.DB.prepare(
+      `SELECT COUNT(*) AS total FROM analytics_events
+       WHERE preview_id = ? AND created_at >= datetime('now', '-' || ? || ' days')`
+    ).bind(previewId, days).first<{ total: number }>(),
+    env.DB.prepare(
+      `SELECT COUNT(DISTINCT ip_hash) AS unique_visitors FROM analytics_events
+       WHERE preview_id = ? AND ip_hash != ''
+         AND created_at >= datetime('now', '-' || ? || ' days')`
+    ).bind(previewId, days).first<{ unique_visitors: number }>(),
+    env.DB.prepare(
+      `SELECT COALESCE(path, '/') AS path, COUNT(*) AS views FROM analytics_events
+       WHERE preview_id = ? AND created_at >= datetime('now', '-' || ? || ' days')
+       GROUP BY path ORDER BY views DESC LIMIT 10`
+    ).bind(previewId, days).all<{ path: string; views: number }>(),
+    env.DB.prepare(
+      `SELECT COALESCE(NULLIF(referrer,''),'direct') AS referrer, COUNT(*) AS views
+       FROM analytics_events WHERE preview_id = ?
+         AND created_at >= datetime('now', '-' || ? || ' days')
+       GROUP BY referrer ORDER BY views DESC LIMIT 10`
+    ).bind(previewId, days).all<{ referrer: string; views: number }>(),
+  ]);
+
+  console.log(`analytics_summary taskId=${taskId} previewId=${previewId} days=${days} total=${totalRow?.total ?? 0}`);
+  return json(request, env, {
+    previewId,
+    days,
+    totalViews: totalRow?.total ?? 0,
+    uniqueVisitors: uniqueRow?.unique_visitors ?? 0,
+    topPages: topPages.results ?? [],
+    topReferrers: topReferrers.results ?? [],
+  });
+}
+
+async function handleGetTaskErrors(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  // Use active_preview_id as the appId (it's the prefix used by preview-worker for per-app tables)
+  const taskRow = await env.DB.prepare(
+    'SELECT active_preview_id FROM tasks WHERE id = ? AND user_id = ?'
+  ).bind(taskId, requestContext.userId).first<{ active_preview_id: string | null }>();
+
+  const appId = taskRow?.active_preview_id ?? taskId;
+  if (!appId) return json(request, env, { errors: [] });
+  let errors: unknown[] = [];
+  try {
+    const rows = await env.DB.prepare(
+      `SELECT id, path, method, message, created_at FROM "${appId}_errors" ORDER BY created_at DESC LIMIT 50`
+    ).all();
+    errors = rows.results ?? [];
+  } catch { /* table may not exist yet if no errors logged */ }
+
+  return json(request, env, { errors });
 }
 
 async function handleMeetingDebrief(

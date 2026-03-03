@@ -1511,6 +1511,18 @@ export async function getTaskAnalytics(taskId: string) {
   return request<TaskAnalytics>(`/api/tasks/${encodeURIComponent(taskId)}/analytics`);
 }
 
+export interface AppError {
+  id: string;
+  path: string;
+  method: string;
+  message: string;
+  created_at: string;
+}
+
+export async function getTaskErrors(taskId: string) {
+  return request<{ errors: AppError[] }>(`/api/tasks/${encodeURIComponent(taskId)}/errors`);
+}
+
 // ── Logo / Image generation (Design Director Middleware) ──
 export interface LogoGenerateResponse {
   image: string; // base64

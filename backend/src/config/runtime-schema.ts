@@ -237,6 +237,25 @@ export function generateCreateStatements(config: RuntimeConfig): string[] {
     )`);
   }
 
+  // Always create analytics table for page view logging (Growth workspace)
+  stmts.push(`CREATE TABLE IF NOT EXISTS "${config.appId}_analytics" (
+    id TEXT PRIMARY KEY,
+    path TEXT NOT NULL,
+    referrer TEXT DEFAULT '',
+    ip_hash TEXT DEFAULT '',
+    user_agent TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`);
+
+  // Always create errors table for API error logging (Operate workspace)
+  stmts.push(`CREATE TABLE IF NOT EXISTS "${config.appId}_errors" (
+    id TEXT PRIMARY KEY,
+    path TEXT NOT NULL,
+    method TEXT NOT NULL,
+    message TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`);
+
   return stmts;
 }
 

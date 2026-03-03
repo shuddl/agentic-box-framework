@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { getHealthChecks, triggerRedeploy } from '@/lib/api';
+import { getHealthChecks, triggerRedeploy, getTaskErrors, type AppError } from '@/lib/api';
 
 interface SLO { metric: string; target: number; unit: string }
 interface ChecklistItem { phase: string; description: string; command?: string }
@@ -23,14 +23,17 @@ export default function OperateWorkspace({
     checks: Array<{ endpoint: string; status_code: number; latency_ms: number; checked_at: string }>;
     uptimePct: number;
   } | null>(null);
+  const [errors, setErrors] = useState<AppError[]>([]);
   const [redeploying, setRedeploying] = useState(false);
-  const [activeTab, setActiveTab] = useState<'status' | 'runbook' | 'checklist' | 'playbooks'>('status');
+  const [activeTab, setActiveTab] = useState<'status' | 'errors' | 'runbook' | 'checklist' | 'playbooks'>('status');
 
   useEffect(() => {
-    if (isEmpty) return;
+    if (!taskId) return;
     getHealthChecks(taskId).then(setHealth).catch(() => {});
+    getTaskErrors(taskId).then(r => setErrors(r.errors)).catch(() => {});
     const interval = setInterval(() => {
       getHealthChecks(taskId).then(setHealth).catch(() => {});
+      getTaskErrors(taskId).then(r => setErrors(r.errors)).catch(() => {});
     }, 30000);
     return () => clearInterval(interval);
   }, [taskId]);
@@ -44,7 +47,7 @@ export default function OperateWorkspace({
     }
   };
 
-  if (isEmpty) {
+  if (isEmpty && !health && !errors.length) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4">
         <div className="h-12 w-12 border-2 border-[var(--border)] flex items-center justify-center">
@@ -54,7 +57,7 @@ export default function OperateWorkspace({
           </svg>
         </div>
         <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">
-          Operational tools will appear here
+          Operational tools will appear once your app is deployed
         </p>
       </div>
     );
@@ -73,12 +76,17 @@ export default function OperateWorkspace({
 
       {/* Tabs */}
       <div className="flex border-b-2 border-[var(--border)]">
-        {(['status', 'runbook', 'checklist', 'playbooks'] as const).map(tab => (
+        {(['status', 'errors', 'runbook', 'checklist', 'playbooks'] as const).map(tab => (
           <button key={tab} onClick={() => setActiveTab(tab)}
-            className={`px-4 py-2 font-mono text-[10px] uppercase tracking-[0.15em] ${
+            className={`relative px-4 py-2 font-mono text-[10px] uppercase tracking-[0.15em] ${
               activeTab === tab ? 'border-b-2 border-[var(--accent)] text-[var(--accent)]' : 'text-[var(--text-tertiary)]'
             }`}>
             {tab}
+            {tab === 'errors' && errors.length > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[var(--error)] font-mono text-[8px] text-white">
+                {errors.length > 9 ? '9+' : errors.length}
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -87,17 +95,19 @@ export default function OperateWorkspace({
         {activeTab === 'status' && (
           <div className="flex flex-col gap-4">
             {/* SLOs */}
-            <div className="border-2 border-[var(--border)] bg-[var(--bg-secondary)] p-4">
-              <h4 className="mb-3 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">SLOs</h4>
-              {slos.map((slo, i) => (
-                <div key={i} className="flex items-center justify-between py-1.5">
-                  <span className="font-mono text-xs text-[var(--text-secondary)]">{slo.metric}</span>
-                  <span className="font-mono text-xs font-medium text-[var(--text-primary)]">
-                    {slo.target}{slo.unit}
-                  </span>
-                </div>
-              ))}
-            </div>
+            {slos.length > 0 && (
+              <div className="border-2 border-[var(--border)] bg-[var(--bg-secondary)] p-4">
+                <h4 className="mb-3 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">SLOs</h4>
+                {slos.map((slo, i) => (
+                  <div key={i} className="flex items-center justify-between py-1.5">
+                    <span className="font-mono text-xs text-[var(--text-secondary)]">{slo.metric}</span>
+                    <span className="font-mono text-xs font-medium text-[var(--text-primary)]">
+                      {slo.target}{slo.unit}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* Health status */}
             {health && (
@@ -108,15 +118,44 @@ export default function OperateWorkspace({
                     {health.uptimePct}% uptime
                   </span>
                 </div>
-                {health.checks.slice(0, 5).map((c, i) => (
-                  <div key={i} className="flex items-center justify-between py-1 font-mono text-[10px]">
-                    <span className="text-[var(--text-tertiary)]">{new Date(c.checked_at).toLocaleTimeString()}</span>
-                    <span className={c.status_code >= 200 && c.status_code < 400 ? 'text-[var(--success)]' : 'text-[var(--error)]'}>
-                      {c.status_code || 'timeout'} / {c.latency_ms}ms
+                {health.checks.length === 0 ? (
+                  <p className="font-mono text-[10px] text-[var(--text-tertiary)]">No checks recorded yet — runs every 5 min</p>
+                ) : (
+                  health.checks.slice(0, 5).map((c, i) => (
+                    <div key={i} className="flex items-center justify-between py-1 font-mono text-[10px]">
+                      <span className="text-[var(--text-tertiary)]">{new Date(c.checked_at).toLocaleTimeString()}</span>
+                      <span className={c.status_code >= 200 && c.status_code < 400 ? 'text-[var(--success)]' : 'text-[var(--error)]'}>
+                        {c.status_code || 'timeout'} / {c.latency_ms}ms
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'errors' && (
+          <div className="flex flex-col gap-2">
+            {errors.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-8 gap-2">
+                <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--success)]">No errors</span>
+                <span className="font-mono text-[9px] text-[var(--text-tertiary)]">API errors will appear here in real-time</span>
+              </div>
+            ) : (
+              errors.map((err) => (
+                <div key={err.id} className="border-2 border-[var(--error)] bg-[var(--bg-secondary)] p-3">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="font-mono text-[10px] font-medium text-[var(--error)]">
+                      {err.method} {err.path}
+                    </span>
+                    <span className="font-mono text-[9px] text-[var(--text-tertiary)]">
+                      {new Date(err.created_at).toLocaleTimeString()}
                     </span>
                   </div>
-                ))}
-              </div>
+                  <p className="font-mono text-[10px] text-[var(--text-secondary)] break-all">{err.message}</p>
+                </div>
+              ))
             )}
           </div>
         )}

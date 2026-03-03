@@ -283,11 +283,22 @@ export default {
     if (contentType.startsWith('text/html')) {
       let html = await obj.text();
 
-      // Extract page title/description for OG tags
+      // Try loading RuntimeConfig for richer OG metadata (app name from _runtime.json)
+      let runtimeTitle = '';
+      let runtimeDesc = '';
+      try {
+        const configObj = await env.BUCKET.get(`${prefix}/_runtime.json`);
+        if (configObj) {
+          const rc = await configObj.json<{ appId?: string }>();
+          if (rc.appId) runtimeTitle = rc.appId.replace(/[-_]/g, ' ');
+        }
+      } catch { /* non-critical — fall back to HTML parsing */ }
+
+      // Extract page title/description for OG tags (HTML overrides RuntimeConfig)
       const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
       const metaDescMatch = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i);
-      const ogTitle = titleMatch?.[1]?.trim() || 'App Preview';
-      const ogDesc = metaDescMatch?.[1]?.trim() || 'Built with AgentBox';
+      const ogTitle = titleMatch?.[1]?.trim() || runtimeTitle || 'Built with AgentBox';
+      const ogDesc = metaDescMatch?.[1]?.trim() || runtimeDesc || 'Built with AgentBox';
 
       // Inject social meta tags (only if not already present)
       const socialMeta = html.includes('og:title') ? '' :
@@ -404,8 +415,57 @@ async function servePreviewApp(
   const contentType = getMimeType(filePath);
 
   // For custom domains we do NOT inject <base href> because the app runs at root "/"
+  // But we DO inject social OG meta tags and log page views.
   if (contentType.startsWith('text/html')) {
-    const html = await obj.text();
+    let html = await obj.text();
+
+    // Load runtime config for OG tag enrichment (app name / description)
+    let runtimeTitle = '';
+    let runtimeDesc = '';
+    try {
+      const configObj = await env.BUCKET.get(`${prefix}/_runtime.json`);
+      if (configObj) {
+        const rc = await configObj.json<{ appId?: string }>();
+        // Assumption: RuntimeConfig may have appId we can use as fallback title
+        if (rc.appId) runtimeTitle = rc.appId.replace(/[-_]/g, ' ');
+      }
+    } catch { /* non-critical */ }
+
+    // Extract page title/description for OG tags
+    const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
+    const metaDescMatch = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i);
+    const ogTitle = titleMatch?.[1]?.trim() || runtimeTitle || 'Built with AgentBox';
+    const ogDesc = metaDescMatch?.[1]?.trim() || runtimeDesc || 'Built with AgentBox';
+
+    // Inject social meta tags (only if not already present)
+    if (!html.includes('og:title')) {
+      const socialMeta =
+        `<meta property="og:title" content="${escapeHtml(ogTitle)}">`
+        + `<meta property="og:description" content="${escapeHtml(ogDesc)}">`
+        + `<meta property="og:type" content="website">`
+        + `<meta name="twitter:card" content="summary_large_image">`
+        + `<meta name="twitter:title" content="${escapeHtml(ogTitle)}">`
+        + `<meta name="twitter:description" content="${escapeHtml(ogDesc)}">`;
+      html = html.replace(/<head([^>]*)>/i, `<head$1>${socialMeta}`);
+    }
+
+    // Log page view for analytics — fire-and-forget, privacy-respecting
+    if (filePath === 'index.html') {
+      const ipRaw = request.headers.get('CF-Connecting-IP') || '';
+      const ipHash = ipRaw
+        ? await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ipRaw))
+            .then(buf => Array.from(new Uint8Array(buf)).slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join(''))
+            .catch(() => '')
+        : '';
+      env.DB.prepare(
+        `INSERT INTO analytics_events (id, preview_id, path, referrer, ip_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)`
+      ).bind(
+        crypto.randomUUID(), previewId, url.pathname,
+        (request.headers.get('Referer') || '').slice(0, 500),
+        ipHash, new Date().toISOString()
+      ).run().catch(() => {});
+    }
+
     return new Response(html, {
       status: 200,
       headers: {
@@ -576,7 +636,14 @@ async function handleApiRequest(
       }
     });
   } catch (err) {
-    return new Response(JSON.stringify({ error: String(err) }), {
+    // Log error to per-app errors table for Operate workspace visibility
+    const errMsg = String(err);
+    env.DB.prepare(
+      `INSERT INTO "${config.appId}_errors" (id, path, method, message, created_at) VALUES (?, ?, ?, ?, ?)`
+    ).bind(crypto.randomUUID(), apiPath, method, errMsg.slice(0, 1000), new Date().toISOString())
+      .run().catch(() => {});
+    console.error(`api_error appId=${config.appId} path=${apiPath} err=${errMsg}`);
+    return new Response(JSON.stringify({ error: 'Internal server error' }), {
       status: 500,
       headers: { 'Content-Type': 'application/json' }
     });
