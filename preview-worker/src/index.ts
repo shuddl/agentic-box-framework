@@ -1082,12 +1082,19 @@ async function handlePaymentsRequest(
   // GET /api/_payments/transactions — list payment records
   if (apiPath === '/api/_payments/transactions' && request.method === 'GET') {
     try {
+      const url = new URL(request.url);
+      const limit = Math.min(parseInt(url.searchParams.get('limit') || '100', 10), 1000);
+      const offset = parseInt(url.searchParams.get('offset') || '0', 10);
       const { results } = await env.DB.prepare(
-        `SELECT * FROM "${paymentsTable}" ORDER BY created_at DESC LIMIT 100`
-      ).all();
-      return jsonResponse({ data: results });
+        `SELECT * FROM "${paymentsTable}" ORDER BY created_at DESC LIMIT ? OFFSET ?`
+      ).bind(limit, offset).all();
+      const countResult = await env.DB.prepare(
+        `SELECT COUNT(*) as total FROM "${paymentsTable}"`
+      ).first<{ total: number }>();
+      console.log(`stripe_transactions appId=${appId} limit=${limit} offset=${offset} count=${countResult?.total ?? 0}`);
+      return jsonResponse({ data: results, total: countResult?.total ?? 0 });
     } catch {
-      return jsonResponse({ data: [] });
+      return jsonResponse({ data: [], total: 0 });
     }
   }
 

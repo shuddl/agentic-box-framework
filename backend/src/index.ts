@@ -172,6 +172,18 @@ export default {
           const taskId = path.split('/')[3];
           return handleBrandKitUpload(request, taskId, env, requestContext);
         }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/custom-domain$/) && request.method === 'POST') {
+          const taskId = path.split('/')[3];
+          return handleSetCustomDomain(request, taskId, env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/custom-domain$/) && request.method === 'GET') {
+          const taskId = path.split('/')[3];
+          return handleGetCustomDomain(request, taskId, env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/custom-domain$/) && request.method === 'DELETE') {
+          const taskId = path.split('/')[3];
+          return handleDeleteCustomDomain(request, taskId, env, requestContext);
+        }
         if (path.match(/^\/api\/tasks\/[\w-]+\/health-checks$/) && request.method === 'GET') {
           const taskId = path.split('/')[3];
           const checks = await env.DB.prepare(
@@ -1277,6 +1289,95 @@ async function handleBrandKitUpload(
   };
 
   return json(request, env, { brandKit });
+}
+
+// --- Custom Domain Handlers ---
+
+async function handleSetCustomDomain(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const { domain } = (await request.json()) as { domain: string };
+  if (!domain?.match(/^[a-z0-9.-]+\.[a-z]{2,}$/i)) {
+    return json(request, env, { error: 'Invalid domain name' }, 400);
+  }
+
+  // Idempotent upsert into custom_domains table
+  await env.DB.prepare(`
+    CREATE TABLE IF NOT EXISTS custom_domains (
+      domain TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      verified INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `).run();
+
+  await env.DB.prepare(`
+    INSERT INTO custom_domains (domain, task_id, user_id, verified)
+    VALUES (?, ?, ?, 0)
+    ON CONFLICT(domain) DO UPDATE SET task_id = excluded.task_id, user_id = excluded.user_id, verified = 0
+  `).bind(domain, taskId, requestContext.userId).run();
+
+  const dnsInstructions = {
+    domain,
+    status: 'pending_verification',
+    dnsRecords: [
+      {
+        type: 'CNAME',
+        name: domain.startsWith('www.') ? 'www' : '@',
+        value: 'preview.box.j--a.net',
+        note: 'Point your domain to AgentBox preview servers',
+      },
+    ],
+    verifyAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+  };
+
+  console.log(`custom_domain_set taskId=${taskId} domain=${domain}`);
+  return json(request, env, dnsInstructions, 201);
+}
+
+async function handleGetCustomDomain(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  try {
+    const row = await env.DB.prepare(
+      'SELECT domain, verified, created_at FROM custom_domains WHERE task_id = ?'
+    ).bind(taskId).first<{ domain: string; verified: number; created_at: string }>();
+    if (!row) return json(request, env, { domain: null });
+    return json(request, env, { domain: row.domain, verified: !!row.verified, createdAt: row.created_at });
+  } catch {
+    return json(request, env, { domain: null });
+  }
+}
+
+async function handleDeleteCustomDomain(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  try {
+    await env.DB.prepare('DELETE FROM custom_domains WHERE task_id = ? AND user_id = ?')
+      .bind(taskId, requestContext.userId).run();
+  } catch { /* table may not exist */ }
+
+  console.log(`custom_domain_delete taskId=${taskId}`);
+  return json(request, env, { ok: true });
 }
 
 async function handleMeetingDebrief(
