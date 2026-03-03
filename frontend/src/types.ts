@@ -209,6 +209,14 @@ export interface UserFacingProposal {
   addOnMonthlyCents?: number;
   basePriceCents?: number;
   totalMonthlyCents?: number;
+  // Build plan fields — structured artifact from Round 2 discovery
+  workflowBefore?: string;
+  workflowAfter?: string;
+  dataSources?: string[];
+  coreFeatures?: string[];
+  risks?: Array<{ risk: string; mitigation: string }>;
+  mvpScope?: string;
+  nextSteps?: string[];
 }
 
 // === Builder UI types (new) ===

@@ -26,6 +26,7 @@ export function useStreamToChat(projectId: string | null) {
   const setConnected = useStore((s) => s.setConnected);
   const upsertHumanTask = useStore((s) => s.upsertHumanTask);
   const setActiveTheme = useStore((s) => s.setActiveTheme);
+  const projectExists = useStore((s) => s.projects.some((p) => p.id === projectId));
 
   // Track the current progress message so steps can update it
   const progressMsgIdRef = useRef<string | null>(null);
@@ -33,6 +34,11 @@ export function useStreamToChat(projectId: string | null) {
 
   useEffect(() => {
     if (!projectId) return;
+
+    // Guard: don't connect SSE until the project exists in the store.
+    // This prevents the race condition where SSE fires events before
+    // the projects array is hydrated from the API.
+    if (!projectExists) return;
 
     let mounted = true;
     setConnected(true);
@@ -647,5 +653,5 @@ export function useStreamToChat(projectId: string | null) {
       progressMsgIdRef.current = null;
       stepsRef.current = [];
     };
-  }, [projectId, addMessage, updateMessage, updateProject, setPreviewUrl, setPreviewLoading, setConnected, upsertHumanTask, setActiveTheme]);
+  }, [projectId, projectExists, addMessage, updateMessage, updateProject, setPreviewUrl, setPreviewLoading, setConnected, upsertHumanTask, setActiveTheme]);
 }

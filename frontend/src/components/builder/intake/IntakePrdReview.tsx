@@ -97,6 +97,53 @@ export default function IntakePrdReview({
             </section>
           )}
 
+          {/* Workflow Before / After */}
+          {(proposal.workflowBefore || proposal.workflowAfter) && (
+            <section className="space-y-2">
+              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">Workflow</div>
+              {proposal.workflowBefore && (
+                <div className="flex gap-2 text-sm">
+                  <span className="font-mono text-[10px] text-[var(--error)] mt-0.5 shrink-0 w-12">Before</span>
+                  <span className="text-[var(--text-secondary)]">{proposal.workflowBefore}</span>
+                </div>
+              )}
+              {proposal.workflowAfter && (
+                <div className="flex gap-2 text-sm">
+                  <span className="font-mono text-[10px] text-[var(--success)] mt-0.5 shrink-0 w-12">After</span>
+                  <span className="text-[var(--text-primary)]">{proposal.workflowAfter}</span>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Core Features */}
+          {proposal.coreFeatures && proposal.coreFeatures.length > 0 && (
+            <section className="space-y-1.5">
+              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">Core Features</div>
+              <div className="flex flex-wrap gap-1.5">
+                {proposal.coreFeatures.map((f, i) => (
+                  <span key={i} className="border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                    {f}
+                  </span>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Data Sources */}
+          {proposal.dataSources && proposal.dataSources.length > 0 && (
+            <section className="space-y-1.5">
+              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">Data Sources</div>
+              <div className="flex flex-wrap gap-1.5">
+                {proposal.dataSources.map((d, i) => (
+                  <span key={i} className="border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                    {d}
+                  </span>
+                ))}
+              </div>
+            </section>
+          )}
+
           {/* What's Not Included */}
           {proposal.notIncluded.length > 0 && (
             <section className="space-y-1.5">
@@ -181,6 +228,30 @@ export default function IntakePrdReview({
             </section>
           )}
 
+          {/* Risks */}
+          {proposal.risks && proposal.risks.length > 0 && (
+            <section className="space-y-1.5">
+              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">Risks & Mitigations</div>
+              <ul className="space-y-1.5">
+                {proposal.risks.map((r, i) => (
+                  <li key={i} className="text-sm text-[var(--text-secondary)]">
+                    <span className="font-medium text-[var(--text-primary)]">{r.risk}</span>
+                    <span className="mx-1">&rarr;</span>
+                    <span>{r.mitigation}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {/* MVP Scope */}
+          {proposal.mvpScope && (
+            <section className="space-y-1.5">
+              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">MVP Scope</div>
+              <p className="text-sm leading-relaxed text-[var(--text-primary)] font-medium">{proposal.mvpScope}</p>
+            </section>
+          )}
+
           {/* Our Assumptions */}
           {proposal.ourAssumptions.length > 0 && (
             <section className="space-y-1.5">
@@ -190,6 +261,21 @@ export default function IntakePrdReview({
                   <li key={i} className="text-sm italic text-[var(--text-secondary)]">{a}</li>
                 ))}
               </ul>
+            </section>
+          )}
+
+          {/* Next Steps */}
+          {proposal.nextSteps && proposal.nextSteps.length > 0 && (
+            <section className="space-y-1.5">
+              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">Next Steps</div>
+              <ol className="space-y-1">
+                {proposal.nextSteps.map((s, i) => (
+                  <li key={i} className="flex gap-2 text-sm">
+                    <span className="font-mono text-[10px] text-[var(--text-tertiary)] mt-0.5 w-4 shrink-0">{i + 1}</span>
+                    <span className="text-[var(--text-primary)]">{s}</span>
+                  </li>
+                ))}
+              </ol>
             </section>
           )}
 
@@ -317,8 +403,14 @@ function LegacyPrdReview({
             <span className="text-sm font-medium text-[var(--text-primary)]">Estimated build cost</span>
             <span className="font-mono text-lg font-bold text-[var(--accent)]">{formatPrice(priceCents)}</span>
           </div>
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} className="h-3.5 w-3.5 accent-[var(--accent)] cursor-pointer" />
+          <label className="flex items-center gap-2 cursor-pointer" onClick={() => setAgreed(!agreed)}>
+            <span className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center border-2 transition-colors ${agreed ? 'border-[var(--accent)] bg-[var(--accent)]' : 'border-[var(--border-strong)] bg-transparent'}`}>
+              {agreed && (
+                <svg width="8" height="8" viewBox="0 0 10 10" fill="none">
+                  <path d="M2 5.5L4 7.5L8 3" stroke="white" strokeWidth="1.5" strokeLinecap="square" />
+                </svg>
+              )}
+            </span>
             <span className="font-mono text-[10px] text-[var(--text-secondary)]">I agree to pay {formatPrice(priceCents)} for this build</span>
           </label>
         </div>

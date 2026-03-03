@@ -74,103 +74,121 @@ export default function IntakeQuestionCard({
             </label>
 
             {/* Philosophy picker */}
-            {q.type === 'philosophy' && q.options && (
-              <div className="grid grid-cols-1 gap-2">
-                {q.options.map((opt) => {
-                  const philosophy = opt.id as DesignPhilosophy;
-                  const meta = PHILOSOPHY_META[philosophy];
-                  const selected = answers[q.id] === opt.id;
-                  const hovered = hoveredPhilosophy === philosophy;
-                  return (
-                    <button
-                      key={opt.id}
-                      onClick={() => setAnswer(q.id, opt.id)}
-                      onMouseEnter={() => setHoveredPhilosophy(philosophy)}
-                      onMouseLeave={() => setHoveredPhilosophy(null)}
-                      className={`relative flex items-start gap-3 border-2 p-3 text-left transition-all ${
-                        selected
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                          : hovered
-                          ? 'border-[var(--border-hover)] bg-[var(--surface-hover)]'
-                          : 'border-[var(--border)] bg-[var(--surface)]'
-                      }`}
-                    >
-                      {/* Mini preview iframe */}
-                      <div className="relative h-[52px] w-[80px] shrink-0 overflow-hidden border border-[var(--border)]">
-                        <iframe
-                          srcDoc={PHILOSOPHY_PREVIEWS[philosophy]}
-                          sandbox="allow-scripts"
-                          className="absolute inset-0 h-[240px] w-[360px] origin-top-left"
-                          style={{ transform: 'scale(0.222)', pointerEvents: 'none' }}
-                          title={`${meta?.label} preview`}
-                        />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="text-sm font-medium text-[var(--text-primary)]">
-                          {meta?.label ?? opt.label}
+            {q.type === 'philosophy' && (
+              (!q.options || q.options.length === 0) ? (
+                <p className="font-mono text-[10px] text-[var(--text-tertiary)] py-2">
+                  Design options are being generated...
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 gap-2">
+                  {q.options.map((opt) => {
+                    const philosophy = opt.id as DesignPhilosophy;
+                    const meta = PHILOSOPHY_META[philosophy];
+                    const selected = answers[q.id] === opt.id;
+                    const hovered = hoveredPhilosophy === philosophy;
+                    return (
+                      <button
+                        key={opt.id}
+                        onClick={() => setAnswer(q.id, opt.id)}
+                        onMouseEnter={() => setHoveredPhilosophy(philosophy)}
+                        onMouseLeave={() => setHoveredPhilosophy(null)}
+                        className={`relative flex items-start gap-3 border-2 p-3 text-left transition-all ${
+                          selected
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                            : hovered
+                            ? 'border-[var(--border-hover)] bg-[var(--surface-hover)]'
+                            : 'border-[var(--border)] bg-[var(--surface)]'
+                        }`}
+                      >
+                        {/* Mini preview iframe */}
+                        <div className="relative h-[52px] w-[80px] shrink-0 overflow-hidden border border-[var(--border)]">
+                          <iframe
+                            srcDoc={PHILOSOPHY_PREVIEWS[philosophy]}
+                            sandbox="allow-scripts"
+                            className="absolute inset-0 h-[240px] w-[360px] origin-top-left"
+                            style={{ transform: 'scale(0.222)', pointerEvents: 'none' }}
+                            title={`${meta?.label} preview`}
+                          />
                         </div>
-                        <div className="mt-0.5 font-mono text-[10px] text-[var(--text-secondary)] leading-relaxed">
-                          {meta?.tagline ?? opt.description}
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-medium text-[var(--text-primary)]">
+                            {meta?.label ?? opt.label}
+                          </div>
+                          <div className="mt-0.5 font-mono text-[10px] text-[var(--text-secondary)] leading-relaxed">
+                            {meta?.tagline ?? opt.description}
+                          </div>
                         </div>
-                      </div>
-                      {selected && (
-                        <div className="shrink-0 h-4 w-4 bg-[var(--accent)] flex items-center justify-center mt-0.5">
-                          <svg width="8" height="8" viewBox="0 0 10 10" fill="none">
-                            <path d="M2 5.5L4 7.5L8 3" stroke="white" strokeWidth="1.8" strokeLinecap="square" />
-                          </svg>
-                        </div>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+                        {selected && (
+                          <div className="shrink-0 h-4 w-4 bg-[var(--accent)] flex items-center justify-center mt-0.5">
+                            <svg width="8" height="8" viewBox="0 0 10 10" fill="none">
+                              <path d="M2 5.5L4 7.5L8 3" stroke="white" strokeWidth="1.8" strokeLinecap="square" />
+                            </svg>
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )
             )}
 
             {/* Single choice */}
-            {q.type === 'single_choice' && q.options && (
-              <div className="flex flex-wrap gap-2">
-                {q.options.map((opt) => (
-                  <button
-                    key={opt.id}
-                    onClick={() => setAnswer(q.id, opt.id)}
-                    className={`border-2 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.1em] transition-all ${
-                      answers[q.id] === opt.id
-                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                        : 'border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {/* Multi choice */}
-            {q.type === 'multi_choice' && q.options && (
-              <div className="flex flex-wrap gap-2">
-                {q.options.map((opt) => {
-                  const current = (answers[q.id] || '').split(',').filter(Boolean);
-                  const selected = current.includes(opt.id);
-                  return (
+            {q.type === 'single_choice' && (
+              (!q.options || q.options.length === 0) ? (
+                <p className="font-mono text-[10px] text-[var(--text-tertiary)] py-2">
+                  No options available
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {q.options.map((opt) => (
                     <button
                       key={opt.id}
-                      onClick={() => {
-                        const next = selected
-                          ? current.filter((x) => x !== opt.id)
-                          : [...current, opt.id];
-                        setAnswer(q.id, next.join(','));
-                      }}
+                      onClick={() => setAnswer(q.id, opt.id)}
                       className={`border-2 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.1em] transition-all ${
-                        selected
+                        answers[q.id] === opt.id
                           ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                           : 'border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
                       }`}
                     >
                       {opt.label}
                     </button>
-                  );
-                })}
-              </div>
+                  ))}
+                </div>
+              )
+            )}
+
+            {/* Multi choice */}
+            {q.type === 'multi_choice' && (
+              (!q.options || q.options.length === 0) ? (
+                <p className="font-mono text-[10px] text-[var(--text-tertiary)] py-2">
+                  No options available
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {q.options.map((opt) => {
+                    const current = (answers[q.id] || '').split(',').filter(Boolean);
+                    const selected = current.includes(opt.id);
+                    return (
+                      <button
+                        key={opt.id}
+                        onClick={() => {
+                          const next = selected
+                            ? current.filter((x) => x !== opt.id)
+                            : [...current, opt.id];
+                          setAnswer(q.id, next.join(','));
+                        }}
+                        className={`border-2 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.1em] transition-all ${
+                          selected
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )
             )}
 
             {/* Freeform (also fallback for any unknown type) */}

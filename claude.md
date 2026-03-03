@@ -118,3 +118,12 @@ For every new feature, include:
 - Every new endpoint should have at minimum one happy-path test.
 - Every new UI component should have basic rendering verification.
 - Test files live alongside the code they test (co-located).
+
+## 15. Message Discipline
+
+Every single message you send must begin with:
+
+1. **Goal:** One sentence stating what you are doing right now.
+2. **Files:** The exact file paths you are reading or modifying.
+
+No exceptions. State your goal and files before any other output.

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useCallback } from 'react';
+import { getGhostText, getTemplates } from '@/lib/suggestions';
 import type { GoalType } from '@/types';
 
 interface ChatInputProps {
@@ -9,6 +10,12 @@ interface ChatInputProps {
   placeholder?: string;
   mode?: 'centered' | 'inline';
   showGoalTypes?: boolean;
+  /** Controlled value (optional — uses internal state if not provided) */
+  value?: string;
+  /** Called when value changes (for controlled mode) */
+  onValueChange?: (value: string) => void;
+  /** Show ghost-text completion suggestions */
+  showGhostText?: boolean;
 }
 
 const GOAL_TYPES: { key: GoalType; label: string }[] = [
@@ -23,12 +30,23 @@ export default function ChatInput({
   placeholder = 'Describe your idea...',
   mode = 'inline',
   showGoalTypes = false,
+  value: controlledValue,
+  onValueChange,
+  showGhostText = false,
 }: ChatInputProps) {
-  const [input, setInput] = useState('');
+  const [internalInput, setInternalInput] = useState('');
+  const isControlled = controlledValue !== undefined;
+  const input = isControlled ? controlledValue : internalInput;
+  const setInput = isControlled
+    ? (v: string) => onValueChange?.(v)
+    : setInternalInput;
+
   const [goalType, setGoalType] = useState<GoalType>('build');
   const [planMode, setPlanMode] = useState(false);
   const [showActions, setShowActions] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const ghostText = showGhostText ? getGhostText(input) : '';
 
   const handleSend = useCallback(() => {
     const trimmed = input.trim();
@@ -38,9 +56,15 @@ export default function ChatInput({
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
-  }, [input, disabled, onSend, goalType, showGoalTypes]);
+  }, [input, disabled, onSend, goalType, showGoalTypes, setInput]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // Tab accepts ghost text
+    if (e.key === 'Tab' && ghostText) {
+      e.preventDefault();
+      setInput(input + ghostText);
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSend();
@@ -70,21 +94,36 @@ export default function ChatInput({
           ${isCentered ? 'p-0' : 'p-0'}
         `}
       >
-        {/* Textarea */}
-        <textarea
-          ref={textareaRef}
-          value={input}
-          onChange={handleInput}
-          onKeyDown={handleKeyDown}
-          placeholder={placeholder}
-          disabled={disabled}
-          rows={isCentered ? 3 : 1}
-          className={`
-            w-full resize-none bg-transparent text-[var(--text-primary)] placeholder-[var(--text-tertiary)]
-            outline-none px-4
-            ${isCentered ? 'text-base py-4' : 'text-sm py-3'}
-          `}
-        />
+        {/* Textarea with ghost text overlay */}
+        <div className="relative">
+          <textarea
+            ref={textareaRef}
+            value={input}
+            onChange={handleInput}
+            onKeyDown={handleKeyDown}
+            placeholder={placeholder}
+            disabled={disabled}
+            rows={isCentered ? 3 : 1}
+            className={`
+              w-full resize-none bg-transparent text-[var(--text-primary)] placeholder-[var(--text-tertiary)]
+              outline-none px-4 relative z-10
+              ${isCentered ? 'text-base py-4' : 'text-sm py-3'}
+            `}
+          />
+          {/* Ghost text suggestion — shown after the user's input */}
+          {ghostText && (
+            <div
+              className={`absolute inset-0 pointer-events-none px-4 whitespace-pre-wrap ${
+                isCentered ? 'text-base py-4' : 'text-sm py-3'
+              }`}
+              aria-hidden="true"
+            >
+              <span className="invisible">{input}</span>
+              <span className="text-[var(--text-tertiary)] opacity-50">{ghostText}</span>
+              <span className="ml-2 font-mono text-[9px] text-[var(--text-tertiary)] opacity-40 uppercase tracking-wider">Tab</span>
+            </div>
+          )}
+        </div>
 
         {/* Bottom toolbar */}
         <div className="flex items-center justify-between border-t border-[var(--border)] px-2 py-1.5">
@@ -101,37 +140,29 @@ export default function ChatInput({
                 </svg>
               </button>
 
-              {/* Actions dropdown */}
+              {/* Template picker dropdown */}
               {showActions && (
-                <div className="absolute bottom-full left-0 mb-1 w-44 border-2 border-[var(--border-strong)] bg-[var(--bg-primary)] py-1 z-50 animate-message-enter">
-                  <button
-                    onClick={() => setShowActions(false)}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-                      <path d="M6 1v6M3 4l3-3 3 3M1 8v2h10V8" stroke="currentColor" strokeWidth="1" strokeLinecap="square" />
-                    </svg>
-                    Attach file
-                  </button>
-                  <button
-                    onClick={() => setShowActions(false)}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-                      <path d="M1 6h10M8 3l3 3-3 3" stroke="currentColor" strokeWidth="1" strokeLinecap="square" />
-                    </svg>
-                    Import URL
-                  </button>
-                  <button
-                    onClick={() => setShowActions(false)}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-                      <rect x="1" y="1" width="10" height="10" stroke="currentColor" strokeWidth="1" fill="none" />
-                      <path d="M4 4h4M4 6h4M4 8h2" stroke="currentColor" strokeWidth="1" />
-                    </svg>
+                <div
+                  className="absolute bottom-full left-0 mb-1 w-72 max-h-80 overflow-y-auto border-2 border-[var(--border-strong)] bg-[var(--bg-primary)] py-1 z-50 animate-message-enter"
+                  data-testid="template-picker"
+                >
+                  <div className="px-3 py-2 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)] border-b border-[var(--border)]">
                     Templates
-                  </button>
+                  </div>
+                  {getTemplates().map((t) => (
+                    <button
+                      key={t.id}
+                      onClick={() => {
+                        setInput(t.prompt);
+                        setShowActions(false);
+                        textareaRef.current?.focus();
+                      }}
+                      className="flex w-full flex-col gap-0.5 px-3 py-2 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                    >
+                      <span className="text-xs font-medium text-[var(--text-primary)]">{t.label}</span>
+                      <span className="text-[10px] text-[var(--text-tertiary)] leading-tight">{t.description}</span>
+                    </button>
+                  ))}
                 </div>
               )}
             </div>

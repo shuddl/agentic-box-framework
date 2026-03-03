@@ -37,20 +37,23 @@ export default function ShareModal({ taskId, module, onClose, onPublished }: Sha
         <h2 className="mb-4 text-lg font-semibold text-[var(--text-primary)]">Publish Share Link</h2>
 
         <div className="flex flex-col gap-3">
-          <label className="flex items-center justify-between text-sm text-[var(--text-secondary)]">
+          <label className="flex items-center justify-between text-sm text-[var(--text-secondary)] cursor-pointer" onClick={() => setRequireEmail(!requireEmail)}>
             Require email to view
-            <input type="checkbox" checked={requireEmail} onChange={e => setRequireEmail(e.target.checked)}
-              className="h-4 w-4 accent-[var(--accent)]" />
+            <span className={`flex h-4 w-4 shrink-0 items-center justify-center border-2 transition-colors ${requireEmail ? 'border-[var(--accent)] bg-[var(--accent)]' : 'border-[var(--border-strong)] bg-transparent'}`}>
+              {requireEmail && <svg width="8" height="8" viewBox="0 0 10 10" fill="none"><path d="M2 5.5L4 7.5L8 3" stroke="white" strokeWidth="1.5" strokeLinecap="square" /></svg>}
+            </span>
           </label>
-          <label className="flex items-center justify-between text-sm text-[var(--text-secondary)]">
+          <label className="flex items-center justify-between text-sm text-[var(--text-secondary)] cursor-pointer" onClick={() => setWatermark(!watermark)}>
             Watermark with viewer email
-            <input type="checkbox" checked={watermark} onChange={e => setWatermark(e.target.checked)}
-              className="h-4 w-4 accent-[var(--accent)]" />
+            <span className={`flex h-4 w-4 shrink-0 items-center justify-center border-2 transition-colors ${watermark ? 'border-[var(--accent)] bg-[var(--accent)]' : 'border-[var(--border-strong)] bg-transparent'}`}>
+              {watermark && <svg width="8" height="8" viewBox="0 0 10 10" fill="none"><path d="M2 5.5L4 7.5L8 3" stroke="white" strokeWidth="1.5" strokeLinecap="square" /></svg>}
+            </span>
           </label>
-          <label className="flex items-center justify-between text-sm text-[var(--text-secondary)]">
+          <label className="flex items-center justify-between text-sm text-[var(--text-secondary)] cursor-pointer" onClick={() => setDownloadable(!downloadable)}>
             Allow download
-            <input type="checkbox" checked={downloadable} onChange={e => setDownloadable(e.target.checked)}
-              className="h-4 w-4 accent-[var(--accent)]" />
+            <span className={`flex h-4 w-4 shrink-0 items-center justify-center border-2 transition-colors ${downloadable ? 'border-[var(--accent)] bg-[var(--accent)]' : 'border-[var(--border-strong)] bg-transparent'}`}>
+              {downloadable && <svg width="8" height="8" viewBox="0 0 10 10" fill="none"><path d="M2 5.5L4 7.5L8 3" stroke="white" strokeWidth="1.5" strokeLinecap="square" /></svg>}
+            </span>
           </label>
           <label className="flex flex-col gap-1 text-sm text-[var(--text-secondary)]">
             Expires

@@ -33,7 +33,7 @@ export function ClerkTokenBridge() {
             tokenTemplateDisabled = true;
             if (!tokenTemplateWarningLogged) {
               tokenTemplateWarningLogged = true;
-              console.warn('clerk_template_token_unavailable_falling_back_to_session', {
+              console.debug('clerk_template_token_unavailable_falling_back_to_session', {
                 template: templateName,
                 message: error instanceof Error ? error.message : String(error),
               });

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useStore } from '@/store';
+import type { ActiveModule } from '@/store';
 import { rollbackVersion } from '@/lib/api';
 import { SignInButton, SignedIn, SignedOut, UserButton } from '@clerk/nextjs';
 
@@ -16,6 +17,8 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
   const previewMode = useStore((s) => s.previewMode);
   const setPreviewMode = useStore((s) => s.setPreviewMode);
   const previewUrl = useStore((s) => s.previewUrl);
+  const activeModule = useStore((s) => s.activeModule);
+  const setActiveModule = useStore((s) => s.setActiveModule);
   const buildVersion = useStore((s) => s.buildVersion);
   const mobilePane = useStore((s) => s.mobilePane);
   const setMobilePane = useStore((s) => s.setMobilePane);
@@ -121,10 +124,13 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
               {(['preview', 'code'] as const).map((v) => (
                 <button
                   key={v}
-                  onClick={() => setPreviewMode(v)}
+                  onClick={() => {
+                    setPreviewMode(v);
+                    if (activeModule !== 'default') setActiveModule('default');
+                  }}
                   className={`
                     flex items-center gap-1.5 px-3 py-1 font-mono text-[10px] uppercase tracking-[0.15em] border-y border-r first:border-l transition-all
-                    ${previewMode === v
+                    ${previewMode === v && activeModule === 'default'
                       ? 'border-[var(--border-strong)] bg-[var(--text-primary)] text-[var(--bg-primary)]'
                       : 'border-[var(--border)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                     }
@@ -144,6 +150,25 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
                   {v}
                 </button>
               ))}
+
+              {/* Image generator toggle */}
+              <button
+                onClick={() => setActiveModule(activeModule === 'image_generator' ? 'default' : 'image_generator')}
+                className={`
+                  flex items-center gap-1.5 px-3 py-1 font-mono text-[10px] uppercase tracking-[0.15em] border-y border-r transition-all
+                  ${activeModule === 'image_generator'
+                    ? 'border-[var(--border-strong)] bg-[var(--accent)] text-white'
+                    : 'border-[var(--border)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }
+                `}
+              >
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                  <rect x="1" y="1.5" width="8" height="7" rx="0.5" stroke="currentColor" strokeWidth="1" />
+                  <circle cx="3.5" cy="4" r="1" fill="currentColor" />
+                  <path d="M1 7.5l2.5-2.5 1.5 1.5 1.5-2L9 7.5" stroke="currentColor" strokeWidth="0.8" strokeLinejoin="round" />
+                </svg>
+                Image
+              </button>
             </div>
           </>
         )}

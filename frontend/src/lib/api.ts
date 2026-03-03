@@ -1499,5 +1499,34 @@ export async function triggerRedeploy(taskId: string) {
   });
 }
 
+// ── Logo / Image generation (Design Director Middleware) ──
+export interface LogoGenerateResponse {
+  image: string; // base64
+  mimeType: string;
+  text: string;
+  philosophy: { id: string; name: string };
+  enhancedPrompt: string;
+  r2Key?: string;
+}
+
+export async function generateLogo(
+  prompt: string,
+  opts?: {
+    brandName?: string;
+    philosophyId?: string;
+    referenceImageBase64?: string;
+  }
+): Promise<LogoGenerateResponse> {
+  return request<LogoGenerateResponse>('/api/image/generate', {
+    method: 'POST',
+    body: JSON.stringify({
+      prompt,
+      ...(opts?.brandName ? { brandName: opts.brandName } : {}),
+      ...(opts?.philosophyId ? { philosophyId: opts.philosophyId } : {}),
+      ...(opts?.referenceImageBase64 ? { referenceImageBase64: opts.referenceImageBase64 } : {}),
+    }),
+  });
+}
+
 export { API_BASE };
 export { USER_ID };

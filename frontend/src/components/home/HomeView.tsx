@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '@/store';
 import { listGoals, createGoal } from '@/lib/api';
+import { getSuggestions } from '@/lib/suggestions';
 import ChatInput from '@/components/builder/ChatInput';
 import ProjectCard from './ProjectCard';
 import TopBar from '@/components/builder/TopBar';
@@ -38,6 +39,8 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [inputValue, setInputValue] = useState('');
+  const suggestions = getSuggestions();
 
   useEffect(() => {
     let cancelled = false;
@@ -150,11 +153,35 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
             <ChatInput
               onSend={handleCreate}
               disabled={isCreating}
-              placeholder="A restaurant booking app with auth and payments..."
+              placeholder="Describe what you want to automate or build..."
               mode="centered"
               showGoalTypes
+              value={inputValue}
+              onValueChange={setInputValue}
+              showGhostText
             />
           </div>
+
+          {/* Suggestion chips — shown when input is empty */}
+          {!inputValue.trim() && (
+            <div
+              className="flex flex-wrap gap-2 w-full animate-stagger-up"
+              style={{ animationDelay: '360ms' }}
+            >
+              {suggestions.map((s) => (
+                <button
+                  key={s.id}
+                  onClick={() => {
+                    setInputValue(s.prompt);
+                  }}
+                  disabled={isCreating}
+                  className="border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] active:scale-[0.97] disabled:opacity-40"
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Error toast */}
           {createError && (

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Cloudflare Task Stall Debug"
+  short_description: "Diagnose stalled Cloudflare Worker task runs"
+  default_prompt: "Diagnose a stalled Cloudflare task by capturing tail logs, probing runtime state, and classifying signatures."

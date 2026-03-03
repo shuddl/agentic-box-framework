@@ -20,6 +20,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
   const [approving, setApproving] = useState(false);
   const [intakeSubmitting, setIntakeSubmitting] = useState(false);
   const [stripeClientSecret, setStripeClientSecret] = useState<string | null>(null);
+  const [paymentLoading, setPaymentLoading] = useState(false);
 
   const priceCents = message.intakePriceCents ?? message.intakePrd?.priceCents;
   useEffect(() => {
@@ -27,11 +28,18 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     if (stripeClientSecret || !priceCents) return;
 
     let cancelled = false;
+    setPaymentLoading(true);
     createPaymentIntent(message.projectId, priceCents)
       .then((res) => {
         if (!cancelled) setStripeClientSecret(res.clientSecret);
       })
-      .catch(() => {});
+      .catch((err) => {
+        // Payment intent may fail if Stripe is not configured — user can still approve without payment
+        console.log('payment_intent_skipped', { projectId: message.projectId, error: String(err) });
+      })
+      .finally(() => {
+        if (!cancelled) setPaymentLoading(false);
+      });
     return () => { cancelled = true; };
   }, [message.type, message.intakePrd, message.approvalStatus, message.projectId, priceCents, stripeClientSecret]);
 
@@ -251,7 +259,15 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     if (!hasProposal && !hasPrd) return null;
     const priceCents = message.intakePriceCents ?? message.intakeProposal?.priceCents ?? message.intakePrd?.priceCents ?? 0;
     return (
-      <div className="animate-message-enter flex justify-start">
+      <div className="animate-message-enter flex justify-start relative">
+        {paymentLoading && priceCents > 0 && (
+          <div className="absolute top-3 right-3 flex items-center gap-1.5 z-10">
+            <div className="h-1.5 w-1.5 bg-[var(--accent)] animate-pulse-dot" />
+            <span className="font-mono text-[8px] uppercase tracking-[0.15em] text-[var(--text-tertiary)]">
+              Loading payment...
+            </span>
+          </div>
+        )}
         <StripeWrapper clientSecret={stripeClientSecret ?? ''}>
           {hasProposal ? (
             <IntakePrdReview

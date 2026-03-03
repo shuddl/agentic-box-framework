@@ -380,6 +380,11 @@ export default {
         return handleShareLinkAnalytics(request, path.split('/')[3], env, requestContext);
       }
 
+      // Image generation via Gemini
+      if (path === '/api/image/generate' && request.method === 'POST') {
+        return handleImageGenerate(request, env, requestContext);
+      }
+
       const stage2Response = await handleStage2Route(request, env, requestContext);
       if (stage2Response) {
         return withCors(request, env, stage2Response);
@@ -4100,6 +4105,207 @@ async function handleShareLinkEvents(
   }
 
   return json(request, env, { error: `Unknown event type: ${body.type}` }, 400);
+}
+
+// ── Image / Logo generation via Gemini (Design Director Middleware) ──
+const GEMINI_MODEL = 'gemini-3-pro-image-preview';
+const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const IMAGE_PROMPT_MAX_LEN = 2000;
+const IMAGE_RATE_LIMIT = new Map<string, number>();
+const IMAGE_RATE_LIMIT_MS = 3000;
+
+interface DesignPhilosophy {
+  id: string;
+  name: string;
+  rules: string;
+}
+
+const DESIGN_PHILOSOPHIES: DesignPhilosophy[] = [
+  {
+    id: 'bauhaus',
+    name: 'Bauhaus Minimalism',
+    rules: 'Focus on primary colors, stark geometric primitives (circles, triangles, rectangles), and functional minimalism. No gradients.',
+  },
+  {
+    id: 'swiss',
+    name: 'Swiss / International Typographic Style',
+    rules: 'Strictly grid-based, highly asymmetrical, utilizing mathematical precision, striking use of negative space, and bold solid shapes.',
+  },
+  {
+    id: 'wabi_sabi',
+    name: 'Wabi-Sabi Organic Abstract',
+    rules: 'Embrace asymmetry, fluid organic lines, imperfect natural forms, muted earth tones, and minimalist Zen philosophy.',
+  },
+  {
+    id: 'brutalist',
+    name: 'Brutalist / Anti-Design',
+    rules: 'Raw, structural, unapologetic. High contrast, heavy monolithic shapes, utilitarian feel, ignoring traditional whitespace rules.',
+  },
+  {
+    id: 'sacred_geometry',
+    name: 'Sacred Geometry & Golden Ratio',
+    rules: 'Constructed entirely using the Fibonacci sequence, overlapping perfectly proportional circles, esoteric, hypnotic, and perfectly balanced.',
+  },
+  {
+    id: 'paul_rand',
+    name: 'Paul Rand Corporate Modernism',
+    rules: 'Clever visual puns, extreme distillation of the subject matter into the simplest possible 2D flat shape, witty use of negative space to reveal a secondary image.',
+  },
+];
+
+function buildEnhancedPrompt(userPrompt: string, philosophy: DesignPhilosophy, brandName?: string): string {
+  let prompt = `Create a professional vector-graphic logo for the concept: "${userPrompt}". `;
+  prompt += `Design Philosophy to strictly follow: ${philosophy.rules} `;
+  prompt += `Execution Rules: Flat colors only, no 3D rendering, no drop shadows. Background must be solid pure white. `;
+  prompt += `The design should be abstract, prioritizing negative space, optical illusions, or geometric distillation. `;
+  prompt += `It must look like a multi-million dollar tech or boutique agency rebrand.`;
+  if (brandName) {
+    prompt += ` Integrate the text '${brandName}' seamlessly into the layout using clean, modern typography that matches the design philosophy.`;
+  }
+  return prompt;
+}
+
+async function handleImageGenerate(
+  request: Request,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  console.log('handleImageGenerate_entry', { userId: requestContext.userId });
+
+  if (!env.GEMINI_API_KEY) {
+    return json(request, env, { error: 'Image generation is not configured' }, 503);
+  }
+
+  const body = await readJsonBody<{
+    prompt: string;
+    brandName?: string;
+    philosophyId?: string;
+    referenceImageBase64?: string;
+  }>(request);
+
+  if (!body.prompt || typeof body.prompt !== 'string') {
+    return json(request, env, { error: 'prompt is required' }, 400);
+  }
+  if (body.prompt.length > IMAGE_PROMPT_MAX_LEN) {
+    return json(request, env, { error: `Prompt must be under ${IMAGE_PROMPT_MAX_LEN} characters` }, 400);
+  }
+
+  // Rate limiting
+  const lastRequest = IMAGE_RATE_LIMIT.get(requestContext.userId);
+  const now = Date.now();
+  if (lastRequest && now - lastRequest < IMAGE_RATE_LIMIT_MS) {
+    return json(request, env, { error: 'Please wait a few seconds between image requests' }, 429);
+  }
+  IMAGE_RATE_LIMIT.set(requestContext.userId, now);
+
+  // Select design philosophy — user-chosen or random
+  const philosophy = body.philosophyId
+    ? DESIGN_PHILOSOPHIES.find((p) => p.id === body.philosophyId) ?? DESIGN_PHILOSOPHIES[Math.floor(Math.random() * DESIGN_PHILOSOPHIES.length)]
+    : DESIGN_PHILOSOPHIES[Math.floor(Math.random() * DESIGN_PHILOSOPHIES.length)];
+
+  // Build augmented prompt via Design Director Middleware
+  const enhancedPrompt = buildEnhancedPrompt(body.prompt, philosophy, body.brandName);
+
+  // Build Gemini request parts
+  const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+  parts.push({ text: enhancedPrompt });
+  if (body.referenceImageBase64) {
+    parts.push({ inlineData: { mimeType: 'image/png', data: body.referenceImageBase64 } });
+  }
+
+  try {
+    const geminiUrl = `${GEMINI_API_BASE}/models/${GEMINI_MODEL}:generateContent`;
+    const geminiResp = await fetch(geminiUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': env.GEMINI_API_KEY,
+      },
+      body: JSON.stringify({
+        contents: [{ parts }],
+        generationConfig: {
+          responseModalities: ['TEXT', 'IMAGE'],
+          imageConfig: { aspectRatio: '1:1', imageSize: '1K' },
+        },
+      }),
+    });
+
+    if (!geminiResp.ok) {
+      const errText = await geminiResp.text().catch(() => 'Unknown Gemini error');
+      console.error('gemini_api_error', { status: geminiResp.status, body: errText.slice(0, 500) });
+      // Safety filter or moderation block
+      if (geminiResp.status === 400) {
+        return json(request, env, { error: 'Prompt was blocked by content filters. Try rephrasing.' }, 400);
+      }
+      return json(request, env, { error: 'Image generation failed' }, 502);
+    }
+
+    const geminiData = (await geminiResp.json()) as {
+      candidates?: Array<{
+        content?: {
+          parts?: Array<{
+            text?: string;
+            inlineData?: { mimeType: string; data: string };
+          }>;
+        };
+      }>;
+    };
+
+    const candidate = geminiData.candidates?.[0];
+    if (!candidate?.content?.parts?.length) {
+      return json(request, env, { error: 'No image was generated' }, 502);
+    }
+
+    let textResponse = '';
+    let imageBase64 = '';
+    let imageMimeType = 'image/png';
+
+    for (const part of candidate.content.parts) {
+      if (part.text) textResponse += part.text;
+      if (part.inlineData) {
+        imageBase64 = part.inlineData.data;
+        imageMimeType = part.inlineData.mimeType;
+      }
+    }
+
+    if (!imageBase64) {
+      return json(request, env, { error: 'Model returned text but no image', text: textResponse }, 422);
+    }
+
+    // Persist generated logo to R2 for history and re-use
+    const ext = imageMimeType === 'image/jpeg' ? 'jpg' : 'png';
+    const r2Key = `generated-logos/${requestContext.userId}/${Date.now()}.${ext}`;
+    try {
+      const imageBytes = Uint8Array.from(atob(imageBase64), c => c.charCodeAt(0));
+      await env.WORKSPACES.put(r2Key, imageBytes, {
+        httpMetadata: { contentType: imageMimeType },
+      });
+    } catch (r2Err) {
+      console.error('logo_r2_persist_failed', { error: r2Err instanceof Error ? r2Err.message : String(r2Err) });
+      // Non-critical — still return the image to the user
+    }
+
+    console.log('handleImageGenerate_success', {
+      userId: requestContext.userId,
+      philosophy: philosophy.id,
+      imageSizeKb: Math.round(imageBase64.length * 0.75 / 1024),
+      r2Key,
+    });
+
+    return json(request, env, {
+      image: imageBase64,
+      mimeType: imageMimeType,
+      text: `Concept: ${body.prompt}. Executed in the style of ${philosophy.name}.`,
+      philosophy: { id: philosophy.id, name: philosophy.name },
+      enhancedPrompt,
+      r2Key,
+    });
+  } catch (err) {
+    console.error('handleImageGenerate_crash', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return json(request, env, { error: 'Image generation failed unexpectedly' }, 500);
+  }
 }
 
 function withCors(request: Request, env: Env, response: Response): Response {

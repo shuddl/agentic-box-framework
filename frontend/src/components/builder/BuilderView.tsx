@@ -12,6 +12,7 @@ import DeckWorkspace from './workspaces/DeckWorkspace';
 import PrdWorkspace from './workspaces/PrdWorkspace';
 import GrowthWorkspace from './workspaces/GrowthWorkspace';
 import OperateWorkspace from './workspaces/OperateWorkspace';
+import ImageGenerator from './workspaces/ImageGenerator';
 import type { ChatMessage } from '@/types';
 
 interface BuilderViewProps {
@@ -75,6 +76,9 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
     }
     if (activeModule === 'deploy_operate' && selectedProjectId) {
       return <OperateWorkspace taskId={selectedProjectId} slos={[]} checklist={[]} playbooks={[]} />;
+    }
+    if (activeModule === 'image_generator') {
+      return <ImageGenerator />;
     }
     return <PreviewPane />;
   };

@@ -130,7 +130,7 @@ export default function OperateWorkspace({
                 </h4>
                 {checklist.filter(c => c.phase === phase).map((item, i) => (
                   <div key={i} className="flex items-start gap-2 py-1.5">
-                    <input type="checkbox" className="mt-0.5 h-3.5 w-3.5 accent-[var(--accent)]" />
+                    <span className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center border-2 border-[var(--border-strong)] bg-transparent cursor-pointer" />
                     <span className="font-mono text-xs text-[var(--text-secondary)]">{item.description}</span>
                   </div>
                 ))}
