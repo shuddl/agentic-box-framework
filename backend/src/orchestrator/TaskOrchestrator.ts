@@ -5830,6 +5830,32 @@ RULES:
         runtimeConfig.appId = this.state!.taskId;
         runtimeConfig.version = 1;
 
+        // Inject auth config based on classification integrations or PRD flags
+        const detectedIntegrations = (this.state?.intakeState?.classification?.integrations ?? []) as { type: string }[];
+        const hasAuth = detectedIntegrations.some(i => i.type === 'auth_basic' || i.type === 'auth_social')
+          || !!(this.state?.intakeState?.canonicalPrd as { hasAuth?: boolean } | undefined)?.hasAuth;
+        if (hasAuth && !runtimeConfig.auth) {
+          runtimeConfig.auth = {
+            enabled: true,
+            type: 'email_password',
+            roles: ['owner', 'member'],
+            protectedRoutes: ['/api/*'],
+            publicRoutes: ['/api/_auth/*'],
+          };
+        }
+
+        // Inject file storage config based on classification
+        const hasFileStorage = detectedIntegrations.some(i => i.type === 'file_storage_basic' || i.type === 'file_storage_extended');
+        if (hasFileStorage && !runtimeConfig.fileStorage) {
+          const extended = detectedIntegrations.some(i => i.type === 'file_storage_extended');
+          runtimeConfig.fileStorage = {
+            enabled: true,
+            maxFileSizeMB: extended ? 25 : 10,
+            maxTotalMB: extended ? 10240 : 1024,
+            allowedTypes: ['image/*', 'application/pdf', 'text/*', 'application/zip'],
+          };
+        }
+
         // Store runtime config in R2
         await this.appEnv.WORKSPACES.put(
           `${prefix}/_runtime.json`,

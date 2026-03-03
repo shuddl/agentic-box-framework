@@ -4,12 +4,29 @@ interface Env {
 }
 
 // Runtime config types (mirrors backend/src/config/runtime-schema.ts)
+interface AuthConfig {
+  enabled: boolean;
+  type: 'email_password';
+  roles: string[];
+  protectedRoutes: string[];
+  publicRoutes: string[];
+}
+
+interface FileStorageConfig {
+  enabled: boolean;
+  maxFileSizeMB: number;
+  maxTotalMB: number;
+  allowedTypes: string[];
+}
+
 interface RuntimeConfig {
   version: 1;
   appId: string;
   tables: TableDef[];
   endpoints: EndpointDef[];
   seed?: SeedData[];
+  auth?: AuthConfig;
+  fileStorage?: FileStorageConfig;
 }
 
 interface TableDef {
@@ -180,6 +197,55 @@ export default {
   },
 };
 
+// --- Helpers ---
+
+function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json',
+      'Access-Control-Allow-Origin': '*',
+      ...extraHeaders,
+    },
+  });
+}
+
+function getSessionToken(request: Request): string | null {
+  const cookie = request.headers.get('Cookie') || '';
+  const match = cookie.match(/(?:^|;\s*)session=([^;]+)/);
+  if (match) return match[1];
+  const auth = request.headers.get('Authorization') || '';
+  if (auth.startsWith('Bearer ')) return auth.slice(7);
+  return null;
+}
+
+async function hashPassword(password: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']
+  );
+  const hash = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, key, 256
+  );
+  const saltHex = Array.from(salt).map(b => b.toString(16).padStart(2, '0')).join('');
+  const hashHex = Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
+  return `${saltHex}:${hashHex}`;
+}
+
+async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  const [saltHex, hashHex] = stored.split(':');
+  if (!saltHex || !hashHex) return false;
+  const salt = new Uint8Array(saltHex.match(/.{2}/g)!.map(b => parseInt(b, 16)));
+  const key = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']
+  );
+  const hash = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, key, 256
+  );
+  const computedHex = Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
+  return computedHex === hashHex;
+}
+
 // --- API Runtime Interpreter ---
 
 async function handleApiRequest(
@@ -199,7 +265,19 @@ async function handleApiRequest(
   }
   const config = await configObj.json<RuntimeConfig>();
 
-  // 2. Match endpoint
+  // 2a. Route auth requests to auth handler
+  if (apiPath.startsWith('/api/_auth/') && config.auth?.enabled) {
+    const authPath = apiPath.slice('/api/_auth'.length);
+    return handleAuthRequest(request, env, config.appId, config.auth, authPath);
+  }
+
+  // 2b. Route file requests to file handler
+  if (apiPath.startsWith('/api/_files') && config.fileStorage?.enabled) {
+    const filePath = apiPath.slice('/api/_files'.length) || '/';
+    return handleFileRequest(request, env, config.appId, config.fileStorage, filePath);
+  }
+
+  // 2c. Match endpoint
   const method = request.method;
   const endpoint = matchEndpoint(config.endpoints, method, apiPath);
   if (!endpoint) {
@@ -391,4 +469,220 @@ function notFoundPage(previewId: string): string {
 <style>body{font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#0a0a0a;color:#999}
 .c{text-align:center}h1{color:#fff;font-size:1.5rem;margin-bottom:0.5rem}p{font-size:0.875rem}</style>
 </head><body><div class="c"><h1>Preview not found</h1><p>${escapeHtml(previewId)}</p></div></body></html>`;
+}
+
+// --- Auth Handler (email/password sessions via D1) ---
+
+async function handleAuthRequest(
+  request: Request,
+  env: Env,
+  appId: string,
+  _authConfig: AuthConfig,
+  authPath: string
+): Promise<Response> {
+  const usersTable = `${appId}_users`;
+  const sessionsTable = `${appId}_sessions`;
+  const invitesTable = `${appId}_invites`;
+
+  if (authPath === '/register' && request.method === 'POST') {
+    const body = await request.json() as Record<string, unknown>;
+    const { email, password, displayName, inviteToken } = body as Record<string, string>;
+    if (!email || !password) return jsonResponse({ error: 'Email and password required' }, 400);
+
+    const existingCount = await env.DB.prepare(
+      `SELECT COUNT(*) as count FROM "${usersTable}"`
+    ).first<{ count: number }>();
+    const isFirstUser = (existingCount?.count ?? 0) === 0;
+    let role = isFirstUser ? 'owner' : 'member';
+
+    if (!isFirstUser && inviteToken) {
+      const invite = await env.DB.prepare(
+        `SELECT * FROM "${invitesTable}" WHERE token = ? AND used = 0 AND expires_at > datetime('now')`
+      ).bind(inviteToken).first<Record<string, unknown>>();
+      if (invite) {
+        role = (invite.role as string) || 'member';
+        await env.DB.prepare(`UPDATE "${invitesTable}" SET used = 1 WHERE token = ?`).bind(inviteToken).run();
+      }
+    }
+
+    const passwordHash = await hashPassword(password);
+    const userId = crypto.randomUUID();
+    try {
+      await env.DB.prepare(
+        `INSERT INTO "${usersTable}" (id, email, password_hash, role, display_name) VALUES (?, ?, ?, ?, ?)`
+      ).bind(userId, email, passwordHash, role, displayName || null).run();
+    } catch (e: unknown) {
+      if (e instanceof Error && e.message?.includes('UNIQUE')) {
+        return jsonResponse({ error: 'Email already registered' }, 409);
+      }
+      throw e;
+    }
+
+    const token = crypto.randomUUID();
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    await env.DB.prepare(
+      `INSERT INTO "${sessionsTable}" (id, user_id, token, expires_at) VALUES (?, ?, ?, ?)`
+    ).bind(crypto.randomUUID(), userId, token, expiresAt).run();
+
+    return jsonResponse(
+      { user: { id: userId, email, role, displayName: displayName || null } },
+      201,
+      { 'Set-Cookie': `session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 24 * 3600}` }
+    );
+  }
+
+  if (authPath === '/login' && request.method === 'POST') {
+    const { email, password } = await request.json() as Record<string, string>;
+    if (!email || !password) return jsonResponse({ error: 'Email and password required' }, 400);
+
+    const user = await env.DB.prepare(
+      `SELECT * FROM "${usersTable}" WHERE email = ?`
+    ).bind(email).first<Record<string, unknown>>();
+    if (!user || !(await verifyPassword(password, user.password_hash as string))) {
+      return jsonResponse({ error: 'Invalid email or password' }, 401);
+    }
+
+    const token = crypto.randomUUID();
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    await env.DB.prepare(
+      `INSERT INTO "${sessionsTable}" (id, user_id, token, expires_at) VALUES (?, ?, ?, ?)`
+    ).bind(crypto.randomUUID(), user.id, token, expiresAt).run();
+
+    return jsonResponse(
+      { user: { id: user.id, email: user.email, role: user.role, displayName: user.display_name } },
+      200,
+      { 'Set-Cookie': `session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 24 * 3600}` }
+    );
+  }
+
+  if (authPath === '/logout' && request.method === 'POST') {
+    const token = getSessionToken(request);
+    if (token) {
+      await env.DB.prepare(`DELETE FROM "${sessionsTable}" WHERE token = ?`).bind(token).run();
+    }
+    return jsonResponse(
+      { ok: true },
+      200,
+      { 'Set-Cookie': 'session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' }
+    );
+  }
+
+  if (authPath === '/me' && request.method === 'GET') {
+    const token = getSessionToken(request);
+    if (!token) return jsonResponse({ error: 'Not authenticated' }, 401);
+
+    const session = await env.DB.prepare(
+      `SELECT s.user_id FROM "${sessionsTable}" s WHERE s.token = ? AND s.expires_at > datetime('now')`
+    ).bind(token).first<{ user_id: string }>();
+    if (!session) return jsonResponse({ error: 'Session expired' }, 401);
+
+    const user = await env.DB.prepare(
+      `SELECT id, email, role, display_name, created_at FROM "${usersTable}" WHERE id = ?`
+    ).bind(session.user_id).first<Record<string, unknown>>();
+    if (!user) return jsonResponse({ error: 'User not found' }, 404);
+
+    return jsonResponse({ user: { id: user.id, email: user.email, role: user.role, displayName: user.display_name } });
+  }
+
+  if (authPath === '/invite' && request.method === 'POST') {
+    const token = getSessionToken(request);
+    if (!token) return jsonResponse({ error: 'Not authenticated' }, 401);
+
+    const session = await env.DB.prepare(
+      `SELECT s.user_id FROM "${sessionsTable}" s WHERE s.token = ? AND s.expires_at > datetime('now')`
+    ).bind(token).first<{ user_id: string }>();
+    if (!session) return jsonResponse({ error: 'Session expired' }, 401);
+
+    const caller = await env.DB.prepare(
+      `SELECT role FROM "${usersTable}" WHERE id = ?`
+    ).bind(session.user_id).first<{ role: string }>();
+    if (caller?.role !== 'owner') return jsonResponse({ error: 'Only owners can invite users' }, 403);
+
+    const { email, role = 'member' } = await request.json() as Record<string, string>;
+    const inviteToken = crypto.randomUUID();
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(); // 7 days
+    await env.DB.prepare(
+      `INSERT INTO "${invitesTable}" (id, email, token, role, expires_at) VALUES (?, ?, ?, ?, ?)`
+    ).bind(crypto.randomUUID(), email || null, inviteToken, role, expiresAt).run();
+
+    return jsonResponse({ inviteToken, expiresAt }, 201);
+  }
+
+  return jsonResponse({ error: 'Auth endpoint not found' }, 404);
+}
+
+// --- File Upload Handler (multipart/form-data → R2) ---
+
+async function handleFileRequest(
+  request: Request,
+  env: Env,
+  appId: string,
+  fileConfig: FileStorageConfig,
+  filePath: string
+): Promise<Response> {
+  const filesTable = `${appId}_files`;
+
+  // List files
+  if (filePath === '/' && request.method === 'GET') {
+    const { results } = await env.DB.prepare(
+      `SELECT id, filename, size_bytes, mime_type, r2_key, record_type, record_id, uploaded_by, created_at FROM "${filesTable}" ORDER BY created_at DESC LIMIT 100`
+    ).all();
+    return jsonResponse({ data: results });
+  }
+
+  // Upload file
+  if (filePath === '/upload' && request.method === 'POST') {
+    const formData = await request.formData();
+    const file = formData.get('file') as File | null;
+    if (!file) return jsonResponse({ error: 'No file provided' }, 400);
+
+    const maxBytes = (fileConfig.maxFileSizeMB || 10) * 1024 * 1024;
+    if (file.size > maxBytes) {
+      return jsonResponse({ error: `File too large (max ${fileConfig.maxFileSizeMB}MB)` }, 413);
+    }
+
+    if (fileConfig.allowedTypes?.length) {
+      const allowed = fileConfig.allowedTypes.some(pattern => {
+        if (pattern.endsWith('/*')) {
+          return file.type.startsWith(pattern.slice(0, -1));
+        }
+        return file.type === pattern;
+      });
+      if (!allowed) return jsonResponse({ error: 'File type not allowed' }, 415);
+    }
+
+    const fileId = crypto.randomUUID();
+    const ext = file.name.split('.').pop() || 'bin';
+    const r2Key = `files/${appId}/${fileId}.${ext}`;
+
+    await env.BUCKET.put(r2Key, file.stream(), {
+      httpMetadata: { contentType: file.type },
+      customMetadata: { originalName: file.name },
+    });
+
+    const recordType = formData.get('recordType') as string | null;
+    const recordId = formData.get('recordId') as string | null;
+
+    await env.DB.prepare(
+      `INSERT INTO "${filesTable}" (id, filename, size_bytes, mime_type, r2_key, record_type, record_id) VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).bind(fileId, file.name, file.size, file.type, r2Key, recordType, recordId).run();
+
+    return jsonResponse({ data: { id: fileId, filename: file.name, r2Key } }, 201);
+  }
+
+  // Delete file
+  const deleteMatch = filePath.match(/^\/([a-zA-Z0-9_-]+)$/);
+  if (deleteMatch && request.method === 'DELETE') {
+    const fileId = deleteMatch[1];
+    const row = await env.DB.prepare(
+      `SELECT r2_key FROM "${filesTable}" WHERE id = ?`
+    ).bind(fileId).first<{ r2_key: string }>();
+    if (!row) return jsonResponse({ error: 'File not found' }, 404);
+
+    await env.BUCKET.delete(row.r2_key);
+    await env.DB.prepare(`DELETE FROM "${filesTable}" WHERE id = ?`).bind(fileId).run();
+    return jsonResponse({ success: true });
+  }
+
+  return jsonResponse({ error: 'File endpoint not found' }, 404);
 }
