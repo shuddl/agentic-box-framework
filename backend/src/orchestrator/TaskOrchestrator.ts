@@ -5598,6 +5598,29 @@ ${runtimeConfig?.fileStorage?.enabled
 - Delete files with: DELETE /api/_files/{id}
 `
   : ''}
+${runtimeConfig?.llm?.prompts?.length
+  ? `AI FEATURES:
+- This app has AI-powered features via POST /api/_llm/run
+- Send: { promptId: "configured_prompt_id", input: { key: "value" } }
+- Response: { result: "AI generated text", usage: { input_tokens, output_tokens } }
+- Show a loading spinner while waiting for AI response
+- Display AI results in a well-formatted area
+`
+  : ''}
+${runtimeConfig?.email?.templates?.length
+  ? `EMAIL NOTIFICATIONS:
+- This app sends email notifications automatically on certain actions
+- Users do not need to configure email — it happens behind the scenes
+- Show a small toast/badge when an action triggers an email (e.g., "Notification sent")
+`
+  : ''}
+${runtimeConfig?.externalApis?.length
+  ? `EXTERNAL INTEGRATIONS:
+- This app connects to external services via /api/_proxy/{apiId}/{endpointId}
+- Fetch external data with: fetch('/api/_proxy/api_id/endpoint_id', { method: 'GET' })
+- Display external data alongside app data where relevant
+`
+  : ''}
 UI REQUIREMENTS:
 - Forms for creating and editing records — with input validation (required fields, format checks)
 - List/table views for browsing records with search/filter
@@ -5850,7 +5873,15 @@ RULES:
   The frontend calls POST /api/_llm/run with { promptId, input } and gets { output } back.
 - If the app integrates with external services (weather, CRM, payment data, social APIs):
   Add "externalApis": [{ "id": "weather", "baseUrl": "https://api.openweathermap.org", "authType": "api_key", "authHeader": "X-API-Key", "secretRef": "weather_api_key", "endpoints": [{ "id": "current", "method": "GET", "url": "/data/2.5/weather?q={{city}}" }] }]
-  The frontend calls POST /api/_proxy/{apiId}/{endpointId} and the runtime proxies the request using the stored secret.`;
+  The frontend calls POST /api/_proxy/{apiId}/{endpointId} and the runtime proxies the request using the stored secret.
+- If the app needs to accept payments (sell products, subscriptions, donations):
+  Add "payments": { "enabled": true, "secretRef": "stripe_secret_key", "products": [{ "id": "basic", "name": "Basic Plan", "priceCents": 2900, "mode": "subscription" }] }
+  Frontend calls POST /api/_payments/create-checkout with { productId, successUrl, cancelUrl } to get a Stripe Checkout URL.
+  Add POST /api/_payments/webhook as a Stripe webhook endpoint. User's Stripe key is stored securely — never exposed to frontend.
+- If the app has data that should update in real-time (dashboards, chat, collaborative tools):
+  Add "realtime": { "channels": [{ "id": "live-feed", "table": "items", "events": ["create", "update"] }] }
+  Frontend connects: const ws = new WebSocket(\`wss://{host}/{previewId}/ws?channel=live-feed\`);
+  Changes to the table are automatically broadcast to all connected WebSocket clients.`;
 
         const response = await this.claude(backendPrompt, 8000);
         let runtimeConfig: RuntimeConfig;

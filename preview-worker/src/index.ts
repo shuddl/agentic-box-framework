@@ -208,6 +208,17 @@ export default {
 
     const previewId = pathParts[0];
 
+    // Forward WebSocket upgrades to the AppRuntime DO for real-time channels
+    if (request.headers.get('Upgrade') === 'websocket') {
+      const channel = new URL(request.url).searchParams.get('channel') || 'default';
+      const doId = env.APP_RUNTIME.idFromName(previewId);
+      const doStub = env.APP_RUNTIME.get(doId);
+      const wsUrl = new URL(request.url);
+      wsUrl.pathname = '/ws';
+      wsUrl.searchParams.set('channel', channel);
+      return doStub.fetch(new Request(wsUrl.toString(), request));
+    }
+
     // Handle API requests — route /<previewId>/api/* to the runtime interpreter
     if (isApiRequest) {
       const apiPath = '/' + pathParts.slice(1).join('/');
@@ -369,7 +380,12 @@ async function handleApiRequest(
     return handleExternalApiProxy(request, env, config.appId, config.externalApis, apiId, endpointId);
   }
 
-  // 2f. Match endpoint
+  // 2f. Route payment requests
+  if (apiPath.startsWith('/api/_payments') && config.payments?.enabled) {
+    return handlePaymentsRequest(request, env, config.appId, config.payments, apiPath);
+  }
+
+  // 2g. Match endpoint
   const method = request.method;
   const endpoint = matchEndpoint(config.endpoints, method, apiPath);
   if (!endpoint) {
@@ -382,6 +398,35 @@ async function handleApiRequest(
   // 3. Execute operation
   try {
     const result = await executeOperation(env.DB, config.appId, endpoint, request, config);
+
+    // Trigger email templates after successful CRUD operations
+    if (config.email?.templates?.length && env.RESEND_API_KEY) {
+      const opMap: Record<string, 'create' | 'update' | 'delete'> = {
+        create: 'create', update: 'update', delete: 'delete',
+      };
+      const operation = opMap[endpoint.operation];
+      if (operation && (result as { data?: unknown })?.data) {
+        triggerEmailTemplates(config, env, endpoint.table, operation, (result as { data: Record<string, unknown> }).data)
+          .catch(() => {});
+      }
+    }
+
+    // Notify AppRuntime DO of data changes for real-time WebSocket broadcast
+    if (['POST', 'PUT', 'DELETE'].includes(method) && config.realtime?.channels?.length) {
+      const matchingChannel = config.realtime.channels.find(ch => ch.table === endpoint.table);
+      const eventType = method === 'POST' ? 'create' : method === 'PUT' ? 'update' : 'delete';
+      if (matchingChannel?.events.includes(eventType)) {
+        try {
+          const doId = env.APP_RUNTIME.idFromName(previewId);
+          env.APP_RUNTIME.get(doId).fetch(new Request('https://do-internal/notify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ channel: matchingChannel.id, event: eventType, data: result }),
+          })).catch(() => {});
+        } catch { /* non-critical */ }
+      }
+    }
+
     return new Response(JSON.stringify(result), {
       status: method === 'POST' ? 201 : 200,
       headers: {
@@ -779,6 +824,63 @@ async function handleFileRequest(
   return jsonResponse({ error: 'File endpoint not found' }, 404);
 }
 
+// --- Email Sending (via Resend API) ---
+
+async function sendEmail(
+  apiKey: string,
+  to: string,
+  subject: string,
+  htmlBody: string,
+  fromAddress: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: fromAddress, to: [to], subject, html: htmlBody }),
+    });
+    if (!res.ok) {
+      const err = await res.text();
+      return { success: false, error: err };
+    }
+    return { success: true };
+  } catch (e: any) {
+    return { success: false, error: e.message };
+  }
+}
+
+function interpolateTemplate(template: string, record: Record<string, unknown>): string {
+  return template.replace(/\{\{(\w+(?:\.\w+)*)\}\}/g, (_, path) => {
+    const parts = path.split('.');
+    let val: any = record;
+    for (const p of parts) {
+      val = val?.[p];
+    }
+    return val != null ? String(val) : '';
+  });
+}
+
+async function triggerEmailTemplates(
+  config: RuntimeConfig,
+  env: Env,
+  table: string,
+  operation: 'create' | 'update' | 'delete',
+  record: Record<string, unknown>
+): Promise<void> {
+  if (!config.email?.templates?.length || !env.RESEND_API_KEY) return;
+  const fromAddress = config.email.fromAddress || 'noreply@agentbox.app';
+
+  for (const tmpl of config.email.templates) {
+    if (tmpl.trigger?.table === table && tmpl.trigger?.operation === operation) {
+      const to = record.email as string;
+      if (!to) continue;
+      const subject = interpolateTemplate(tmpl.subject, record);
+      const body = interpolateTemplate(tmpl.body, record);
+      await sendEmail(env.RESEND_API_KEY, to, subject, body, fromAddress);
+    }
+  }
+}
+
 // --- Email Send Handler (Resend) ---
 
 async function handleEmailSend(
@@ -953,4 +1055,107 @@ async function handleExternalApiProxy(
   const data = await resp.json();
   console.log(`external_api_proxy appId=${appId} api=${apiId} ep=${endpointId} ok=${resp.ok}`);
   return jsonResponse(data, resp.ok ? 200 : 502);
+}
+
+// --- Stripe Payments Handler ---
+
+async function handlePaymentsRequest(
+  request: Request,
+  env: Env,
+  appId: string,
+  payments: PaymentsConfig,
+  apiPath: string
+): Promise<Response> {
+  // Resolve Stripe secret key from D1 secrets table
+  let stripeKey = '';
+  try {
+    const secret = await env.DB.prepare(
+      `SELECT value FROM "${appId}_user_secrets" WHERE key = ?`
+    ).bind(payments.secretRef).first<{ value: string }>();
+    stripeKey = secret?.value || '';
+  } catch { /* table may not exist */ }
+
+  if (!stripeKey) return jsonResponse({ error: 'Stripe key not configured. Add it in app settings.' }, 503);
+
+  const paymentsTable = `${appId}_payments`;
+
+  // GET /api/_payments/transactions — list payment records
+  if (apiPath === '/api/_payments/transactions' && request.method === 'GET') {
+    try {
+      const { results } = await env.DB.prepare(
+        `SELECT * FROM "${paymentsTable}" ORDER BY created_at DESC LIMIT 100`
+      ).all();
+      return jsonResponse({ data: results });
+    } catch {
+      return jsonResponse({ data: [] });
+    }
+  }
+
+  // POST /api/_payments/create-checkout — create Stripe Checkout Session
+  if (apiPath === '/api/_payments/create-checkout' && request.method === 'POST') {
+    const body = await request.json() as { productId: string; successUrl: string; cancelUrl: string; metadata?: Record<string, string> };
+    if (!body.productId) return jsonResponse({ error: 'Missing productId' }, 400);
+
+    const product = payments.products.find(p => p.id === body.productId);
+    if (!product) return jsonResponse({ error: 'Product not found' }, 404);
+
+    const params = new URLSearchParams({
+      'payment_method_types[]': 'card',
+      'line_items[0][price_data][currency]': 'usd',
+      'line_items[0][price_data][unit_amount]': String(product.priceCents),
+      'line_items[0][price_data][product_data][name]': product.name,
+      'line_items[0][quantity]': '1',
+      'mode': product.mode === 'subscription' ? 'subscription' : 'payment',
+      'success_url': body.successUrl,
+      'cancel_url': body.cancelUrl,
+    });
+    if (body.metadata) {
+      for (const [k, v] of Object.entries(body.metadata)) {
+        params.set(`metadata[${k}]`, v);
+      }
+    }
+
+    const resp = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${stripeKey}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: params.toString(),
+    });
+    const session = await resp.json() as { url?: string; id?: string; error?: { message: string } };
+    console.log(`stripe_checkout appId=${appId} product=${body.productId} ok=${resp.ok}`);
+    return jsonResponse(resp.ok ? { url: session.url, sessionId: session.id } : { error: session.error?.message }, resp.ok ? 200 : 502);
+  }
+
+  // POST /api/_payments/webhook — handle Stripe events
+  if (apiPath === '/api/_payments/webhook' && request.method === 'POST') {
+    const rawBody = await request.text();
+    // Minimal webhook: parse event type and record to D1 (no signature verification — use webhookSecret in production)
+    let event: { type?: string; data?: { object?: Record<string, unknown> } };
+    try { event = JSON.parse(rawBody); } catch { return jsonResponse({ error: 'Invalid JSON' }, 400); }
+
+    const eventType = event.type || 'unknown';
+    const obj = event.data?.object || {};
+
+    try {
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO "${paymentsTable}" (id, event_type, amount, currency, status, stripe_id, customer_email, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        crypto.randomUUID(),
+        eventType,
+        (obj.amount_total as number) || (obj.amount as number) || 0,
+        (obj.currency as string) || 'usd',
+        (obj.payment_status as string) || (obj.status as string) || 'unknown',
+        (obj.id as string) || '',
+        (obj.customer_email as string) || '',
+        new Date().toISOString()
+      ).run();
+    } catch { /* table may not exist yet */ }
+
+    console.log(`stripe_webhook appId=${appId} event=${eventType}`);
+    return jsonResponse({ received: true });
+  }
+
+  return jsonResponse({ error: 'Payment endpoint not found' }, 404);
 }

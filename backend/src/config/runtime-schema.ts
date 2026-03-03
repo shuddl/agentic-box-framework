@@ -223,6 +223,20 @@ export function generateCreateStatements(config: RuntimeConfig): string[] {
     )`);
   }
 
+  // Auto-create payments table when Stripe payments are enabled
+  if (config.payments?.enabled) {
+    stmts.push(`CREATE TABLE IF NOT EXISTS "${config.appId}_payments" (
+      id TEXT PRIMARY KEY,
+      event_type TEXT NOT NULL,
+      amount INTEGER NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'usd',
+      status TEXT NOT NULL,
+      stripe_id TEXT,
+      customer_email TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`);
+  }
+
   return stmts;
 }
 
