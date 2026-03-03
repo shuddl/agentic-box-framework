@@ -1641,6 +1641,9 @@ async function handleListTemplates(request: Request, env: Env): Promise<Response
     slug: r.slug,
     category: r.category,
     description: r.description,
+    // Include promptTemplate in list response so the home view chips can
+    // populate the input directly without a second GET /api/templates/:slug call.
+    promptTemplate: r.prompt_template,
     inputSchema: parseJson(r.input_schema as string, {}),
     estimatedSteps: r.estimated_steps,
     estimatedSeconds: r.estimated_seconds,
