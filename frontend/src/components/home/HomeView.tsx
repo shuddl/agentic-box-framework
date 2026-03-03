@@ -14,70 +14,48 @@ interface HomeViewProps {
 }
 
 /**
- * ICP-focused starter prompts for solo founders and operational professionals.
- * Each card maps to a concrete, high-value use case that resonates with the target audience.
+ * ICP-tuned starter prompts for non-technical business owners drowning in spreadsheets.
+ * Each prompt maps to a specific, relatable pain point that lowers the barrier to entry.
  *
  * Assumptions:
- * - These three prompts cover the highest-demand categories from ICP research
- * - Prompt text is specific enough to kickstart the intake flow with useful context
- * - Card design uses the same border/surface patterns as ProjectCard for consistency
+ * - "Track client projects", "Automate follow-ups", "Team dashboard" cover the three
+ *   most common spreadsheet-replacement use cases for SMB owners
+ * - Prompt copy is intentionally verbose to give the intake flow enough signal
+ *   to generate highly relevant discovery questions
  */
 const STARTER_PROMPTS = [
   {
-    id: 'client_tracker',
-    title: 'Client Project Tracker',
-    prompt: 'I need a client project tracker with time logging',
-    description: 'Track client work, log billable hours, and generate reports',
-    icon: (
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-        <rect x="2" y="3" width="16" height="14" rx="1" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M2 7h16M7 7v10M13 7v10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
-      </svg>
-    ),
+    label: 'Track client projects',
+    prompt:
+      "Build me a client project tracker — my team tracks everything in spreadsheets and things fall through the cracks. I need a simple tool to see all clients, their project status, and what's due.",
   },
   {
-    id: 'dispatch_board',
-    title: 'Field Team Dispatch Board',
-    prompt: 'Build me a dispatch board for my field team',
-    description: 'Assign jobs, track field crews, and manage schedules in real time',
-    icon: (
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-        <circle cx="10" cy="8" r="3" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M4 17c0-3.3 2.7-6 6-6s6 2.7 6 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
-        <path d="M14 5l2-2M15 3l1 1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
-      </svg>
-    ),
+    label: 'Automate follow-ups',
+    prompt:
+      "I need a CRM that reminds me to follow up with leads. Right now I track prospects in a spreadsheet but I forget to reach out. Build something that shows me who I haven't contacted in 7+ days.",
   },
   {
-    id: 'invoice_generator',
-    title: 'Invoice Generator',
-    prompt: 'I want an invoice generator with payment tracking',
-    description: 'Create invoices, track payments, and send reminders automatically',
-    icon: (
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-        <path d="M5 2h10v16l-2.5-2L10 18l-2.5-2L5 18V2z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-        <path d="M8 7h4M8 10h4M8 13h2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
-      </svg>
-    ),
+    label: 'Team dashboard',
+    prompt:
+      'Build an internal dashboard where my team (8 people) can see open tasks, update their status, and see what everyone else is working on. We currently use a shared Google Sheet.',
   },
-] as const;
+];
 
 /**
  * Comparison data: AgentBox vs hiring a freelancer on Upwork.
- * Values are conservative estimates based on market research.
  *
  * Assumptions:
  * - Upwork costs reflect typical US-based developer rates for small/medium apps
- * - AgentBox pricing reflects current/planned tier structure ($49-$299 entry)
- * - Maintenance costs assume ongoing bug fixes and small feature additions
+ * - AgentBox pricing reflects current/planned tier structure ($49–$299 one-time)
+ * - "Under 1 hour" is aspirational; actual time depends on app complexity
+ * - "Rollback to last working version" refers to the checkpoint/rollback feature
  */
 const COMPARISON_ROWS = [
-  { capability: 'First working build', upwork: '2-4 weeks', agentbox: '< 10 minutes' },
-  { capability: 'Cost to start', upwork: '$2,000 - $8,000', agentbox: '$49 - $299' },
-  { capability: 'Monthly maintenance', upwork: '$500+/month', agentbox: '$23/month flat' },
-  { capability: 'Revisions', upwork: 'Quoted separately', agentbox: 'Just ask' },
-  { capability: 'Scales with your business', upwork: 'Rehire + extend', agentbox: 'Automatic' },
-  { capability: 'Database + auth + email', upwork: 'Separate contracts', agentbox: 'Included' },
+  { capability: 'Time to working app', upwork: '2–4 weeks', agentbox: 'Under 1 hour' },
+  { capability: 'Cost', upwork: '$2,000–$10,000', agentbox: '$49–$299 one-time' },
+  { capability: 'Ongoing maintenance', upwork: 'None', agentbox: 'Included' },
+  { capability: 'Quality guarantee', upwork: 'None', agentbox: 'Rollback to last working version' },
+  { capability: 'Iteration after delivery', upwork: 'Hire again', agentbox: 'Chat to change it' },
 ] as const;
 
 function mapTaskStatusToGoalStatus(status: string): GoalStatus {
@@ -108,21 +86,11 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [inputValue, setInputValue] = useState('');
   const [showAuthGate, setShowAuthGate] = useState(false);
-  const suggestions = getSuggestions();
 
-  // Clerk auth state -- used for auth gating starter prompts
-  // When Clerk is disabled, treat user as authenticated
-  let isSignedIn = true;
-  try {
-    if (clerkEnabled) {
-      // eslint-disable-next-line react-hooks/rules-of-hooks
-      const auth = useAuth();
-      isSignedIn = auth.isSignedIn ?? false;
-    }
-  } catch {
-    // useAuth throws outside ClerkProvider -- treat as not signed in
-    isSignedIn = false;
-  }
+  // Always call useAuth unconditionally (Rules of Hooks).
+  // When clerkEnabled=false the result is ignored and isSignedIn defaults to true.
+  const { isSignedIn: clerkIsSignedIn } = useAuth();
+  const isSignedIn = clerkEnabled ? (clerkIsSignedIn ?? false) : true;
 
   useEffect(() => {
     let cancelled = false;
@@ -261,18 +229,19 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
             />
           </div>
 
-          {/* Suggestion chips -- shown when input is empty */}
+          {/* ICP-tuned starter prompt chips — shown when input is empty */}
           {!inputValue.trim() && (
             <div
-              className="flex flex-wrap gap-2 w-full animate-stagger-up"
+              className="flex flex-wrap items-center gap-2 w-full animate-stagger-up"
               style={{ animationDelay: '360ms' }}
             >
-              {suggestions.map((s) => (
+              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-tertiary)] mr-1">
+                Try:
+              </span>
+              {STARTER_PROMPTS.map((s) => (
                 <button
-                  key={s.id}
-                  onClick={() => {
-                    setInputValue(s.prompt);
-                  }}
+                  key={s.label}
+                  onClick={() => handleStarterPromptClick(s.prompt)}
                   disabled={isCreating}
                   className="border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] active:scale-[0.97] disabled:opacity-40"
                 >
@@ -329,63 +298,9 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
           )}
         </section>
 
-        {/* === Starter Prompt Cards === */}
-        <section
-          className="relative z-10 mt-16 w-full max-w-3xl animate-stagger-up sm:mt-20"
-          style={{ animationDelay: '440ms' }}
-        >
-          <div className="mb-6 flex items-center gap-4">
-            <span className="type-mono-label">Start with a template</span>
-            <div className="flex-1 h-px bg-[var(--border)]" />
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {STARTER_PROMPTS.map((sp, i) => (
-              <button
-                key={sp.id}
-                onClick={() => handleStarterPromptClick(sp.prompt)}
-                disabled={isCreating}
-                className="group relative flex flex-col gap-3 border-2 border-[var(--border)] bg-[var(--bg-secondary)] p-4 text-left transition-all duration-150 hover:border-[var(--border-strong)] hover:-translate-x-0.5 hover:-translate-y-0.5 active:translate-x-0 active:translate-y-0 active:scale-[0.98] disabled:opacity-40 animate-stagger-up"
-                style={{ animationDelay: `${480 + i * 60}ms` }}
-                aria-label={`Use template: ${sp.title}`}
-              >
-                {/* Icon */}
-                <div className="text-[var(--accent)] transition-colors group-hover:text-[var(--accent-hover)]">
-                  {sp.icon}
-                </div>
-
-                {/* Title */}
-                <h3 className="text-sm font-medium text-[var(--text-primary)] leading-snug tracking-tight">
-                  {sp.title}
-                </h3>
-
-                {/* Description */}
-                <p className="font-mono text-[10px] leading-relaxed text-[var(--text-tertiary)]">
-                  {sp.description}
-                </p>
-
-                {/* Prompt preview */}
-                <span className="mt-auto font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-secondary)] opacity-0 transition-opacity group-hover:opacity-100">
-                  &ldquo;{sp.prompt}&rdquo;
-                </span>
-
-                {/* Hover arrow */}
-                <div className="absolute right-3 top-3">
-                  <svg
-                    width="14" height="14" viewBox="0 0 14 14" fill="none"
-                    className="text-[var(--text-tertiary)] transition-all group-hover:text-[var(--accent)] group-hover:translate-x-0.5"
-                    aria-hidden="true"
-                  >
-                    <path d="M3 7h8M8 4l3 3-3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
-                  </svg>
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
-
-        {/* === Comparison Table: AgentBox vs Upwork === */}
-        {/* Shown when user has no projects yet, or is not signed in */}
+        {/* === Comparison Table: AgentBox vs Upwork ===
+            Shown when user has no projects yet (new / logged-out users).
+            Purpose: convert fence-sitters by addressing the "why not Upwork?" objection. */}
         {(!isLoading && projects.length === 0) || !isSignedIn ? (
           <section
             className="relative z-10 mt-16 w-full max-w-3xl animate-stagger-up sm:mt-20"
@@ -461,7 +376,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
         {isSignedIn && (
           <section className="relative z-10 mt-16 w-full max-w-3xl pb-12 sm:mt-20">
             <div className="mb-6 flex items-center gap-4">
-              <span className="type-mono-label">Your projects</span>
+              <span className="type-mono-label">Recent projects</span>
               <div className="flex-1 h-px bg-[var(--border)] animate-line-draw" style={{ animationDelay: '600ms' }} />
             </div>
 

@@ -199,6 +199,27 @@ export default {
       });
     }
 
+    // Custom domain routing: check Host header against custom_domains table.
+    // When a verified custom domain points here, we resolve the preview_id from D1
+    // so the request is served as if it hit /<previewId>/...
+    const host = (request.headers.get('Host') || '').toLowerCase();
+    if (host && !host.includes('preview.box.j--a.net') && !host.includes('localhost') && !host.includes('workers.dev')) {
+      try {
+        const domainRecord = await env.DB.prepare(
+          'SELECT preview_id FROM custom_domains WHERE domain = ? AND status = ?'
+        ).bind(host, 'verified').first<{ preview_id: string }>();
+
+        if (domainRecord) {
+          console.log('custom_domain_hit', { host, previewId: domainRecord.preview_id });
+          // Serve the app from R2 using the resolved preview_id
+          return servePreviewApp(request, env, domainRecord.preview_id, pathParts);
+        }
+      } catch (err) {
+        console.error('custom_domain_lookup_error', { host, error: String(err) });
+        // Fall through to normal routing on lookup failure
+      }
+    }
+
     if (pathParts.length === 0) {
       return new Response('AgentBox Preview Server', {
         status: 200,
@@ -256,12 +277,46 @@ export default {
 
     const contentType = getMimeType(filePath);
 
-    // Inject <base href> into HTML files so relative URLs (fetch('/api/...'), <link href="/styles.css">)
-    // resolve correctly within the /{previewId}/ path prefix
+    // Inject <base href> and social OG meta tags into HTML files.
+    // Base tag ensures relative URLs resolve within /{previewId}/ prefix.
+    // OG tags enable rich link previews on social media.
     if (contentType.startsWith('text/html')) {
       let html = await obj.text();
-      // Insert <base> tag right after <head> (or <head ...attributes>)
-      html = html.replace(/<head([^>]*)>/i, `<head$1><base href="/${previewId}/">`);
+
+      // Extract page title/description for OG tags
+      const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
+      const metaDescMatch = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i);
+      const ogTitle = titleMatch?.[1]?.trim() || 'App Preview';
+      const ogDesc = metaDescMatch?.[1]?.trim() || 'Built with AgentBox';
+
+      // Inject social meta tags (only if not already present)
+      const socialMeta = html.includes('og:title') ? '' :
+        `<meta property="og:title" content="${escapeHtml(ogTitle)}">`
+        + `<meta property="og:description" content="${escapeHtml(ogDesc)}">`
+        + `<meta property="og:type" content="website">`
+        + `<meta name="twitter:card" content="summary_large_image">`
+        + `<meta name="twitter:title" content="${escapeHtml(ogTitle)}">`
+        + `<meta name="twitter:description" content="${escapeHtml(ogDesc)}">`;
+
+      html = html.replace(/<head([^>]*)>/i, `<head$1><base href="/${previewId}/">${socialMeta}`);
+
+      // Log page view for analytics — fire-and-forget, privacy-respecting (no cookies, IP hashed)
+      if (filePath === 'index.html') {
+        const ipRaw = request.headers.get('CF-Connecting-IP') || '';
+        const ipHash = ipRaw
+          ? await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ipRaw))
+              .then(buf => Array.from(new Uint8Array(buf)).slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join(''))
+              .catch(() => '')
+          : '';
+        env.DB.prepare(
+          `INSERT INTO analytics_events (id, preview_id, path, referrer, ip_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)`
+        ).bind(
+          crypto.randomUUID(), previewId, url.pathname,
+          (request.headers.get('Referer') || '').slice(0, 500),
+          ipHash, new Date().toISOString()
+        ).run().catch(() => {});
+      }
+
       return new Response(html, {
         status: 200,
         headers: {
@@ -284,6 +339,92 @@ export default {
 };
 
 // --- Helpers ---
+
+/**
+ * Serve a preview app for a custom domain request.
+ * Custom domains don't have a /<previewId> path prefix, so we resolve files
+ * directly from R2 using the mapped preview_id. No <base href> injection is
+ * needed because the app runs at the domain root.
+ */
+async function servePreviewApp(
+  request: Request,
+  env: Env,
+  previewId: string,
+  pathParts: string[]
+): Promise<Response> {
+  const url = new URL(request.url);
+  const isApiReq = pathParts.length >= 1 && pathParts[0] === 'api';
+
+  // Handle API requests — route /api/* to the runtime interpreter
+  if (isApiReq) {
+    const apiPath = '/' + pathParts.join('/');
+    return handleApiRequest(request, env, previewId, apiPath);
+  }
+
+  // Forward WebSocket upgrades to the AppRuntime DO
+  if (request.headers.get('Upgrade') === 'websocket') {
+    const channel = url.searchParams.get('channel') || 'default';
+    const doId = env.APP_RUNTIME.idFromName(previewId);
+    const doStub = env.APP_RUNTIME.get(doId);
+    const wsUrl = new URL(request.url);
+    wsUrl.pathname = '/ws';
+    wsUrl.searchParams.set('channel', channel);
+    return doStub.fetch(new Request(wsUrl.toString(), request));
+  }
+
+  let filePath = pathParts.join('/') || 'index.html';
+
+  // Resolve R2 prefix via index mapping
+  const indexObj = await env.BUCKET.get(`previews/_index/${previewId}.json`);
+  if (!indexObj) {
+    return new Response(notFoundPage(previewId), {
+      status: 404,
+      headers: { 'Content-Type': 'text/html; charset=utf-8', ...securityHeaders() },
+    });
+  }
+
+  const { prefix } = await indexObj.json<{ prefix: string }>();
+
+  // Try exact file path
+  let obj = await env.BUCKET.get(`${prefix}/${filePath}`);
+
+  // SPA fallback: if path has no extension and file not found, serve index.html
+  if (!obj && !filePath.includes('.')) {
+    obj = await env.BUCKET.get(`${prefix}/index.html`);
+    if (obj) filePath = 'index.html';
+  }
+
+  if (!obj) {
+    return new Response(notFoundPage(previewId), {
+      status: 404,
+      headers: { 'Content-Type': 'text/html; charset=utf-8', ...securityHeaders() },
+    });
+  }
+
+  const contentType = getMimeType(filePath);
+
+  // For custom domains we do NOT inject <base href> because the app runs at root "/"
+  if (contentType.startsWith('text/html')) {
+    const html = await obj.text();
+    return new Response(html, {
+      status: 200,
+      headers: {
+        'Content-Type': contentType,
+        'Cache-Control': 'public, max-age=10, s-maxage=60, stale-while-revalidate=3600',
+        ...securityHeaders(),
+      },
+    });
+  }
+
+  return new Response(obj.body, {
+    status: 200,
+    headers: {
+      'Content-Type': contentType,
+      'Cache-Control': 'public, max-age=10, s-maxage=60, stale-while-revalidate=3600',
+      ...securityHeaders(),
+    },
+  });
+}
 
 function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {

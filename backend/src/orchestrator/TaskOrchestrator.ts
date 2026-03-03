@@ -14,7 +14,7 @@ import { RuntimeConfig, TableDef, ColumnDef, EndpointDef, generateCreateStatemen
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
-type Phase = 'define' | 'execute' | 'decide' | 'deliver';
+type Phase = 'define' | 'execute' | 'decide' | 'deliver' | 'operate';
 type CommentIntent = 'note' | 'change_request';
 type DeployTarget = 'cloudflare_managed';
 
@@ -1108,7 +1108,7 @@ export class TaskOrchestrator extends DurableObject {
       );
 
       // Set DO alarm as backstop — fires if wave exceeds max step timeout + buffer
-      const buildActions = new Set(['build_frontend', 'build_backend', 'build_presentation', 'generate_variants']);
+      const buildActions = new Set(['build_frontend', 'build_backend', 'build_presentation', 'generate_variants', 'generate_landing_page']);
       const maxStepTimeoutMs = ready.some(s => buildActions.has(s.action)) ? 360_000 : 180_000;
       const ALARM_BUFFER_MS = 15_000;
       await this.ctx.storage.setAlarm(Date.now() + maxStepTimeoutMs + ALARM_BUFFER_MS);
@@ -1702,7 +1702,7 @@ Return JSON only:
 
 Rules:
 - Produce 1-6 concrete future steps.
-- Keep action choices within: search, deep_research, web_scrape, analyze, generate, backend_implementation, growth_experiment, build_presentation, generate_pdf, generate_deck_native, generate_brand_assets, mobile_release, write_file, build_backend, build_frontend, validate_parity, generate_variants, generate_runbook, human_task.
+- Keep action choices within: search, deep_research, web_scrape, analyze, generate, backend_implementation, growth_experiment, build_presentation, generate_pdf, generate_deck_native, generate_brand_assets, mobile_release, write_file, build_backend, build_frontend, validate_parity, generate_variants, generate_landing_page, generate_runbook, auto_fix, human_task.
 - Step numbers must start at ${nextStepNumber} and be sequential.`;
 
     const response = await this.claude(prompt, 2600);
@@ -4505,6 +4505,7 @@ Create a plan with 5-12 concrete steps using these actions:
 - build_frontend: Generate a complete multi-file frontend application (HTML/CSS/JS) with a live preview
 - validate_parity: Validate that all frontend API calls match backend endpoints (FE/BE parity check)
 - generate_variants: Generate 3 landing page variants with different strategies (growth engine)
+- generate_landing_page: Generate a single-file marketing landing page for a built app to drive user acquisition (grow phase)
 - generate_runbook: Generate comprehensive operational runbook for an application (operate engine)
 - human_task: Create a human task when manual input or approval is needed
 
@@ -4524,6 +4525,7 @@ FE/BE PARITY RULES (MANDATORY for build goals with data persistence):
 
 GROWTH GOALS (goal type = "grow"):
 - Include generate_variants to create 3 landing page variants
+- Include generate_landing_page to create a marketing landing page for the app (drives user acquisition)
 - Include content generation for SEO, email templates, and social copy
 
 OPERATE GOALS (goal type = "operate"):
@@ -6166,6 +6168,168 @@ RULES:
         };
       }
 
+      if (step.action === 'generate_landing_page') {
+        // Assumption: GROW_ENABLED flag controls access to the grow phase.
+        // The landing page is a separate preview entry — it does NOT overwrite the app preview.
+        // Light theme is intentional: this is a public marketing page, not the dark builder UI.
+        const growEnabled = this.appEnv.GROW_ENABLED !== 'false';
+        if (!growEnabled) {
+          return {
+            success: false,
+            tokensUsed: 0,
+            message: 'generate_landing_page is disabled (GROW_ENABLED=false)',
+            error: 'Feature flag GROW_ENABLED is not enabled',
+          };
+        }
+
+        const userId = this.state!.userId;
+        const lpId = `prev_${crypto.randomUUID().slice(0, 12)}`;
+        const lpPrefix = `previews/${userId}/${lpId}`;
+
+        this.broadcast('status', {
+          status: 'building',
+          message: 'Generating marketing landing page...',
+          activePhase: this.state!.activePhase,
+          checkpointState: this.state!.checkpointState,
+        });
+
+        // Pull the most recent live app preview URL and runtime config for feature extraction
+        const latestPreview = await this.appEnv.DB.prepare(
+          'SELECT id, preview_url, r2_prefix FROM previews WHERE task_id = ? AND status = ? ORDER BY created_at DESC LIMIT 1'
+        ).bind(this.state!.taskId, 'live').first<{ id: string; preview_url: string; r2_prefix: string }>();
+        const appPreviewUrl = latestPreview?.preview_url || '';
+
+        // Extract feature list from runtime config (tables/endpoints give us the app's capabilities)
+        let featuresBlock = '';
+        if (latestPreview?.r2_prefix) {
+          try {
+            const runtimeObj = await this.appEnv.WORKSPACES.get(`${latestPreview.r2_prefix}/_runtime.json`);
+            if (runtimeObj) {
+              const runtime = await runtimeObj.json<RuntimeConfig>();
+              const tableNames = (runtime.tables || []).map(t => t.name);
+              if (tableNames.length > 0) {
+                featuresBlock = `\nApp manages these data entities: ${tableNames.join(', ')}`;
+              }
+            }
+          } catch {
+            // Runtime config lookup is non-critical — continue without it
+          }
+        }
+
+        const prd = this.state!.intakeState?.canonicalPrd;
+        const appName = prd?.productName || this.state!.instruction.slice(0, 60);
+        const appDescription = prd?.oneLiner || step.description;
+
+        const lpPrompt = `Generate a marketing landing page (single HTML file with inline CSS and JS) for the following web app:
+
+App name: ${appName}
+App description: ${appDescription}
+App URL: ${appPreviewUrl || 'https://example.com/app'}${featuresBlock}
+
+Requirements:
+- Professional, modern design (light theme — white background, clean typography, NOT dark)
+- SEO meta tags: <title>, <meta name="description">, og:title, og:description, og:image (use a placeholder image URL)
+- Hero section with compelling headline and a prominent CTA button linking to ${appPreviewUrl || 'https://example.com/app'}
+- 3-4 feature cards explaining what the app does (derive from the app name and description)
+- Social proof section — placeholder testimonials (3 cards with generic names and quotes)
+- Email capture section: <form method="POST" action="https://formspree.io/f/placeholder"> with a single email input and submit button. Add a comment: <!-- Replace formspree action URL with your own -->
+- Footer with app name, "Built with AgentBox", and current year copyright
+- Fully responsive (works on mobile, tablet, and desktop)
+- No external CSS/JS framework dependencies (system font stack or single Google Fonts import is fine)
+- The entire page must be a SINGLE self-contained HTML file with all CSS inlined in <style> and any JS inlined in <script>
+- Clean, fast, and visually polished — suitable for sharing as a public marketing URL
+
+Respond ONLY with JSON (no markdown, no backticks, no explanation):
+{"files":[{"path":"index.html","content":"<!DOCTYPE html>...complete page..."}],"headline":"The main hero headline used","seoDescription":"Short SEO meta description (max 155 chars)"}
+
+CRITICAL: The index.html content field must contain the complete, working HTML file — no placeholders, no "..." gaps.`;
+
+        const response = await this.claude(lpPrompt, 8000);
+
+        let result: { files?: Array<{ path: string; content: string }>; headline?: string; seoDescription?: string };
+        try {
+          result = this.parseJsonObject(response.text, 'landing page build response') as typeof result;
+        } catch {
+          return {
+            success: false,
+            tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens),
+            message: 'Failed to parse landing page response',
+            error: 'JSON parse error on landing page Claude response',
+          };
+        }
+
+        if (!Array.isArray(result.files) || result.files.length === 0) {
+          return {
+            success: false,
+            tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens),
+            message: 'Landing page build returned no files',
+            error: 'No files in landing page response',
+          };
+        }
+
+        const lpFileManifest: string[] = [];
+        for (const file of result.files) {
+          const safePath = file.path.split('/').filter((s) => s !== '.' && s !== '..' && s !== '').join('/');
+          if (!safePath) continue;
+          await this.appEnv.WORKSPACES.put(`${lpPrefix}/${safePath}`, file.content, {
+            httpMetadata: { contentType: this.mimeType(safePath) },
+          });
+          lpFileManifest.push(safePath);
+          this.broadcast('output', { content: `Created landing page file: ${safePath}\n` });
+        }
+
+        // Register the landing page index so the preview-serving Worker can resolve it
+        await this.appEnv.WORKSPACES.put(
+          `previews/_index/${lpId}.json`,
+          JSON.stringify({ prefix: lpPrefix }),
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+
+        const landingUrl = `https://preview.box.j--a.net/${lpId}/`;
+        const now = new Date().toISOString();
+
+        // Insert as a separate preview row — does not overwrite the app preview
+        await this.appEnv.DB.prepare(
+          `INSERT INTO previews (id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'live', 'static', 'index.html', ?, ?, '[]', ?, ?, ?)`
+        ).bind(
+          lpId,
+          this.state!.taskId,
+          userId,
+          `Landing Page — ${appName}`.slice(0, 100),
+          lpPrefix,
+          landingUrl,
+          JSON.stringify(lpFileManifest),
+          now,
+          now
+        ).run();
+
+        console.log('generate_landing_page_complete', { taskId: this.state!.taskId, lpId, appPreviewUrl, landingUrl });
+
+        this.broadcast('landing_page_ready', {
+          previewId: lpId,
+          url: landingUrl,
+          appUrl: appPreviewUrl,
+          headline: result.headline || appName,
+          seoDescription: result.seoDescription || appDescription,
+        });
+
+        const artifact: Artifact = {
+          id: lpId,
+          filename: 'index.html',
+          mimeType: 'text/html',
+          size: new TextEncoder().encode((result.files[0]?.content) || '').length,
+          r2Key: `${lpPrefix}/index.html`,
+          createdAt: now,
+        };
+        return {
+          success: true,
+          tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens),
+          message: `Marketing landing page live at ${landingUrl}`,
+          artifact,
+        };
+      }
+
       if (step.action === 'generate_runbook') {
         const taskId = this.state!.taskId;
         const userId = this.state!.userId;
@@ -6953,11 +7117,12 @@ Make it SPECIFIC to this application.`,
   private phaseForAction(action: string): Phase {
     if (action === 'human_task') return 'decide';
     if (
-      ['build_frontend', 'write_file', 'build_presentation', 'generate_pdf', 'generate_deck_native', 'generate_brand_assets', 'mobile_release'].includes(
+      ['build_frontend', 'write_file', 'build_presentation', 'generate_pdf', 'generate_deck_native', 'generate_brand_assets', 'mobile_release', 'generate_landing_page', 'generate_variants'].includes(
         action
       )
     )
       return 'deliver';
+    if (['auto_fix', 'generate_runbook'].includes(action)) return 'operate';
     return 'execute';
   }
 

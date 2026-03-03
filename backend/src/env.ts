@@ -13,6 +13,7 @@ export interface AppEnv {
   DEV_BYPASS_AUTH?: string;
   REQUIRE_PAYMENT?: string;
   INTEGRATIONS_ENABLED?: string;
+  GROW_ENABLED?: string;
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUDIENCE?: string;
   ACCESS_ISSUER?: string;

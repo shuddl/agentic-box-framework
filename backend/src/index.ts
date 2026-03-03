@@ -194,6 +194,10 @@ export default {
           const uptimePct = total > 0 ? Math.round((healthy / total) * 1000) / 10 : 100;
           return json(request, env, { checks: checks.results ?? [], uptimePct });
         }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/analytics$/) && request.method === 'GET') {
+          const taskId = path.split('/')[3];
+          return handleGetTaskAnalytics(request, taskId, env, requestContext);
+        }
         if (path.match(/^\/api\/tasks\/[\w-]+\/redeploy$/) && request.method === 'POST') {
           const taskId = path.split('/')[3];
           const doId = env.TASK_ORCHESTRATOR.idFromName(taskId);
@@ -377,6 +381,23 @@ export default {
       }
       if (path.match(/^\/api\/share-links\/[\w]+\/analytics$/) && request.method === 'GET') {
         return handleShareLinkAnalytics(request, path.split('/')[3], env, requestContext);
+      }
+
+      // Custom domain management
+      if (path.match(/^\/api\/tasks\/[\w-]+\/custom-domain$/) && request.method === 'POST') {
+        const taskId = path.split('/')[3];
+        const result = await handleSetCustomDomain(request, taskId, env, requestContext);
+        return withCors(request, env, result);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/custom-domain$/) && request.method === 'GET') {
+        const taskId = path.split('/')[3];
+        const result = await handleGetCustomDomain(request, taskId, env, requestContext);
+        return withCors(request, env, result);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/custom-domain$/) && request.method === 'DELETE') {
+        const taskId = path.split('/')[3];
+        const result = await handleDeleteCustomDomain(request, taskId, env, requestContext);
+        return withCors(request, env, result);
       }
 
       // Image generation via Gemini
@@ -1378,6 +1399,48 @@ async function handleDeleteCustomDomain(
 
   console.log(`custom_domain_delete taskId=${taskId}`);
   return json(request, env, { ok: true });
+}
+
+async function handleGetTaskAnalytics(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  // Get the active preview ID for this task — preview-worker uses it as analytics_events.preview_id
+  const taskRow = await env.DB.prepare(
+    'SELECT active_preview_id FROM tasks WHERE id = ? AND user_id = ?'
+  ).bind(taskId, requestContext.userId).first<{ active_preview_id: string | null }>();
+
+  const previewId = taskRow?.active_preview_id ?? taskId;
+
+  const [dailyRows, referrerRows, totalRow] = await Promise.all([
+    env.DB.prepare(
+      `SELECT strftime('%Y-%m-%d', created_at) AS day, COUNT(*) AS views
+       FROM analytics_events WHERE preview_id = ?
+         AND created_at >= datetime('now', '-14 days')
+       GROUP BY day ORDER BY day ASC`
+    ).bind(previewId).all<{ day: string; views: number }>(),
+    env.DB.prepare(
+      `SELECT COALESCE(NULLIF(referrer,''),'direct') AS referrer, COUNT(*) AS views
+       FROM analytics_events WHERE preview_id = ?
+         AND created_at >= datetime('now', '-14 days')
+       GROUP BY referrer ORDER BY views DESC LIMIT 10`
+    ).bind(previewId).all<{ referrer: string; views: number }>(),
+    env.DB.prepare('SELECT COUNT(*) AS total FROM analytics_events WHERE preview_id = ?')
+      .bind(previewId).first<{ total: number }>(),
+  ]);
+
+  console.log(`analytics_get taskId=${taskId} previewId=${previewId} total=${totalRow?.total ?? 0}`);
+  return json(request, env, {
+    previewId,
+    totalViews: totalRow?.total ?? 0,
+    dailyViews: dailyRows.results ?? [],
+    topReferrers: referrerRows.results ?? [],
+  });
 }
 
 async function handleMeetingDebrief(

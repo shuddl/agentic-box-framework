@@ -1,5 +1,6 @@
 import { API_BASE } from '@/lib/api-base';
 import { STAGE2_ROUTE_MAP } from '@/lib/stage2-contracts';
+import type { CustomDomainConfig } from '@/types';
 import type {
   CreatePublishRequest,
   CreatePublishResponse,
@@ -1499,6 +1500,17 @@ export async function triggerRedeploy(taskId: string) {
   });
 }
 
+export interface TaskAnalytics {
+  previewId: string;
+  totalViews: number;
+  dailyViews: Array<{ day: string; views: number }>;
+  topReferrers: Array<{ referrer: string; views: number }>;
+}
+
+export async function getTaskAnalytics(taskId: string) {
+  return request<TaskAnalytics>(`/api/tasks/${encodeURIComponent(taskId)}/analytics`);
+}
+
 // ── Logo / Image generation (Design Director Middleware) ──
 export interface LogoGenerateResponse {
   image: string; // base64
@@ -1525,6 +1537,30 @@ export async function generateLogo(
       ...(opts?.philosophyId ? { philosophyId: opts.philosophyId } : {}),
       ...(opts?.referenceImageBase64 ? { referenceImageBase64: opts.referenceImageBase64 } : {}),
     }),
+  });
+}
+
+// --- Custom Domain API ---
+
+export async function getCustomDomain(taskId: string): Promise<CustomDomainConfig> {
+  return request<CustomDomainConfig>(`/api/tasks/${taskId}/custom-domain`);
+}
+
+export async function setCustomDomain(
+  taskId: string,
+  domain: string
+): Promise<CustomDomainConfig> {
+  return request<CustomDomainConfig>(`/api/tasks/${taskId}/custom-domain`, {
+    method: 'POST',
+    body: JSON.stringify({ domain }),
+  });
+}
+
+export async function removeCustomDomain(
+  taskId: string
+): Promise<{ ok: boolean; message: string }> {
+  return request<{ ok: boolean; message: string }>(`/api/tasks/${taskId}/custom-domain`, {
+    method: 'DELETE',
   });
 }
 

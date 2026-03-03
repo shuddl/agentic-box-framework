@@ -279,3 +279,23 @@ export interface ChatMessage {
   taskIdForPdf?: string;
   timestamp: string;
 }
+
+// === Custom Domain types ===
+
+export type CustomDomainStatus = 'pending_verification' | 'verified' | 'failed';
+
+export interface DnsInstruction {
+  type: string;
+  name: string;
+  value: string;
+  ttl: number;
+}
+
+export interface CustomDomainConfig {
+  domain: string | null;
+  status: CustomDomainStatus | null;
+  previewId?: string;
+  dnsInstructions: DnsInstruction[];
+  verifiedAt: string | null;
+  createdAt: string | null;
+}
