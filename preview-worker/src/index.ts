@@ -1,6 +1,9 @@
 interface Env {
   BUCKET: R2Bucket;
   DB: D1Database;
+  APP_RUNTIME: DurableObjectNamespace;
+  RESEND_API_KEY?: string;
+  ANTHROPIC_API_KEY?: string;
 }
 
 // Runtime config types (mirrors backend/src/config/runtime-schema.ts)
@@ -19,6 +22,72 @@ interface FileStorageConfig {
   allowedTypes: string[];
 }
 
+interface JobStep {
+  type: 'db_query' | 'db_insert' | 'external_api' | 'llm' | 'email' | 'transform';
+  table?: string;
+  data?: unknown;
+  input?: string;
+  apiId?: string;
+  endpointId?: string;
+  promptId?: string;
+  templateId?: string;
+  to?: string;
+  mapping?: Record<string, string>;
+}
+
+interface JobConfig {
+  id: string;
+  name: string;
+  schedule: string;
+  steps: JobStep[];
+}
+
+interface LlmPrompt {
+  id: string;
+  systemPrompt: string;
+  inputMapping: Record<string, string>;
+  outputMapping?: Record<string, string>;
+  model?: string;
+}
+
+interface EmailTemplate {
+  id: string;
+  subject: string;
+  body: string;
+  trigger?: { table: string; operation: 'create' | 'update' | 'delete' };
+}
+
+interface ExternalApiEndpoint {
+  id: string;
+  method: string;
+  url: string;
+  headers?: Record<string, string>;
+  cacheTtlSeconds?: number;
+}
+
+interface ExternalApi {
+  id: string;
+  baseUrl: string;
+  authType: 'api_key' | 'bearer' | 'basic' | 'none';
+  authHeader?: string;
+  secretRef?: string;
+  endpoints: ExternalApiEndpoint[];
+}
+
+interface PaymentProduct {
+  id: string;
+  name: string;
+  priceCents: number;
+  mode: 'payment' | 'subscription';
+}
+
+interface PaymentsConfig {
+  enabled: boolean;
+  secretRef: string;
+  webhookSecret?: string;
+  products: PaymentProduct[];
+}
+
 interface RuntimeConfig {
   version: 1;
   appId: string;
@@ -27,6 +96,12 @@ interface RuntimeConfig {
   seed?: SeedData[];
   auth?: AuthConfig;
   fileStorage?: FileStorageConfig;
+  jobs?: JobConfig[];
+  llm?: { prompts: LlmPrompt[] };
+  email?: { templates: EmailTemplate[]; fromAddress?: string };
+  externalApis?: ExternalApi[];
+  realtime?: { channels: { id: string; table: string; events: ('create' | 'update' | 'delete')[] }[] };
+  payments?: PaymentsConfig;
 }
 
 interface TableDef {
@@ -277,7 +352,24 @@ async function handleApiRequest(
     return handleFileRequest(request, env, config.appId, config.fileStorage, filePath);
   }
 
-  // 2c. Match endpoint
+  // 2c. Route email send requests
+  if (apiPath === '/api/_email/send' && request.method === 'POST' && config.email) {
+    return handleEmailSend(request, env, config.appId, config.email);
+  }
+
+  // 2d. Route LLM proxy requests
+  if (apiPath === '/api/_llm/run' && request.method === 'POST' && config.llm) {
+    return handleLlmRun(request, env, config.appId, config.llm);
+  }
+
+  // 2e. Route external API proxy requests
+  if (apiPath.startsWith('/api/_proxy/') && config.externalApis?.length) {
+    const proxyPath = apiPath.slice('/api/_proxy/'.length);
+    const [apiId, endpointId] = proxyPath.split('/');
+    return handleExternalApiProxy(request, env, config.appId, config.externalApis, apiId, endpointId);
+  }
+
+  // 2f. Match endpoint
   const method = request.method;
   const endpoint = matchEndpoint(config.endpoints, method, apiPath);
   if (!endpoint) {
@@ -685,4 +777,180 @@ async function handleFileRequest(
   }
 
   return jsonResponse({ error: 'File endpoint not found' }, 404);
+}
+
+// --- Email Send Handler (Resend) ---
+
+async function handleEmailSend(
+  request: Request,
+  env: Env,
+  appId: string,
+  emailConfig: { templates: EmailTemplate[]; fromAddress?: string }
+): Promise<Response> {
+  if (!env.RESEND_API_KEY) return jsonResponse({ error: 'Email not configured' }, 503);
+
+  const body = await request.json() as {
+    templateId?: string;
+    to: string;
+    data?: Record<string, string>;
+    subject?: string;
+    html?: string;
+  };
+
+  if (!body.to) return jsonResponse({ error: 'Missing "to" field' }, 400);
+
+  let subject: string;
+  let html: string;
+
+  if (body.templateId) {
+    const template = emailConfig.templates.find(t => t.id === body.templateId);
+    if (!template) return jsonResponse({ error: 'Template not found' }, 404);
+    const data = body.data || {};
+    subject = template.subject.replace(/\{\{(\w+)\}\}/g, (_, k) => data[k] ?? '');
+    html = template.body.replace(/\{\{(\w+)\}\}/g, (_, k) => data[k] ?? '');
+  } else if (body.subject && body.html) {
+    subject = body.subject;
+    html = body.html;
+  } else {
+    return jsonResponse({ error: 'Provide templateId or (subject + html)' }, 400);
+  }
+
+  const resp = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+    },
+    body: JSON.stringify({
+      from: emailConfig.fromAddress || `noreply@${appId}.agentbox.app`,
+      to: body.to,
+      subject,
+      html,
+    }),
+  });
+
+  const result = await resp.json();
+  console.log(`email_send appId=${appId} to=${body.to} ok=${resp.ok}`);
+  return jsonResponse(result, resp.ok ? 200 : 502);
+}
+
+// --- LLM Proxy Handler (Claude via Anthropic API) ---
+
+async function handleLlmRun(
+  request: Request,
+  env: Env,
+  appId: string,
+  llmConfig: { prompts: LlmPrompt[] }
+): Promise<Response> {
+  if (!env.ANTHROPIC_API_KEY) return jsonResponse({ error: 'LLM not configured' }, 503);
+
+  const body = await request.json() as {
+    promptId: string;
+    input?: Record<string, unknown>;
+  };
+
+  if (!body.promptId) return jsonResponse({ error: 'Missing promptId' }, 400);
+  const prompt = llmConfig.prompts.find(p => p.id === body.promptId);
+  if (!prompt) return jsonResponse({ error: 'Prompt not found' }, 404);
+
+  const userMsg = JSON.stringify(body.input ?? {}).slice(0, 4000);
+
+  const resp = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': env.ANTHROPIC_API_KEY,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model: prompt.model || 'claude-haiku-4-5-20251001',
+      max_tokens: 1024,
+      system: prompt.systemPrompt,
+      messages: [{ role: 'user', content: userMsg }],
+    }),
+  });
+
+  const result = await resp.json() as { content?: { text: string }[]; usage?: unknown };
+  const text = (result.content?.[0] as { text?: string } | undefined)?.text || '';
+
+  // Log usage to D1 (best-effort)
+  try {
+    await env.DB.prepare(
+      `INSERT INTO "${appId}_llm_usage" (id, prompt_id, model, created_at) VALUES (?, ?, ?, ?)`
+    ).bind(crypto.randomUUID(), body.promptId, prompt.model || 'claude-haiku-4-5-20251001', new Date().toISOString()).run();
+  } catch { /* table may not exist yet */ }
+
+  console.log(`llm_run appId=${appId} promptId=${body.promptId} ok=${resp.ok}`);
+
+  // Apply output mapping if configured
+  let output: unknown = text;
+  if (prompt.outputMapping) {
+    try {
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      const mapped: Record<string, unknown> = {};
+      for (const [outKey, inKey] of Object.entries(prompt.outputMapping)) {
+        mapped[outKey] = parsed[inKey];
+      }
+      output = mapped;
+    } catch { /* return raw text if not JSON */ }
+  }
+
+  return jsonResponse({ output });
+}
+
+// --- External API Proxy Handler ---
+
+async function handleExternalApiProxy(
+  request: Request,
+  env: Env,
+  appId: string,
+  externalApis: ExternalApi[],
+  apiId: string,
+  endpointId: string
+): Promise<Response> {
+  const api = externalApis.find(a => a.id === apiId);
+  if (!api) return jsonResponse({ error: 'API not found' }, 404);
+
+  const ep = api.endpoints.find(e => e.id === endpointId);
+  if (!ep) return jsonResponse({ error: 'Endpoint not found' }, 404);
+
+  // Resolve API key from D1 secrets table
+  let apiKey = '';
+  if (api.secretRef) {
+    try {
+      const secret = await env.DB.prepare(
+        `SELECT value FROM "${appId}_user_secrets" WHERE key = ?`
+      ).bind(api.secretRef).first<{ value: string }>();
+      apiKey = secret?.value || '';
+    } catch { /* table may not exist */ }
+  }
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(ep.headers || {}),
+  };
+  if (apiKey) {
+    if (api.authType === 'api_key' && api.authHeader) {
+      headers[api.authHeader] = apiKey;
+    } else if (api.authType === 'bearer') {
+      headers['Authorization'] = `Bearer ${apiKey}`;
+    } else if (api.authType === 'basic') {
+      headers['Authorization'] = `Basic ${btoa(apiKey)}`;
+    }
+  }
+
+  // Forward request body if POST/PUT
+  const body = ['POST', 'PUT', 'PATCH'].includes(ep.method)
+    ? await request.text().catch(() => undefined)
+    : undefined;
+
+  const resp = await fetch(`${api.baseUrl}${ep.url}`, {
+    method: ep.method || 'GET',
+    headers,
+    body,
+  });
+
+  const data = await resp.json();
+  console.log(`external_api_proxy appId=${appId} api=${apiId} ep=${endpointId} ok=${resp.ok}`);
+  return jsonResponse(data, resp.ok ? 200 : 502);
 }

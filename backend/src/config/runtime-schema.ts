@@ -23,6 +23,12 @@ export interface RuntimeConfig {
   seed?: SeedData[];
   auth?: AuthConfig;
   fileStorage?: FileStorageConfig;
+  jobs?: JobConfig[];
+  llm?: { prompts: LlmPrompt[] };
+  email?: { templates: EmailTemplate[]; fromAddress?: string };
+  externalApis?: ExternalApi[];
+  realtime?: { channels: RealtimeChannel[] };
+  payments?: PaymentsConfig;
 }
 
 export interface TableDef {
@@ -54,6 +60,81 @@ export interface EndpointDef {
 export interface SeedData {
   table: string;
   rows: Record<string, unknown>[];
+}
+
+// M4 primitive configs
+
+export interface JobStep {
+  type: 'db_query' | 'db_insert' | 'external_api' | 'llm' | 'email' | 'transform';
+  table?: string;
+  data?: unknown;
+  input?: string;
+  apiId?: string;
+  endpointId?: string;
+  promptId?: string;
+  templateId?: string;
+  to?: string;
+  mapping?: Record<string, string>;
+}
+
+export interface JobConfig {
+  id: string;
+  name: string;
+  schedule: string; // ISO duration e.g. 'PT1H', 'P1D'
+  steps: JobStep[];
+}
+
+export interface LlmPrompt {
+  id: string;
+  systemPrompt: string;
+  inputMapping: Record<string, string>;
+  outputMapping?: Record<string, string>;
+  model?: string;
+}
+
+export interface EmailTemplate {
+  id: string;
+  subject: string;
+  body: string;
+  trigger?: { table: string; operation: 'create' | 'update' | 'delete' };
+}
+
+export interface ExternalApiEndpoint {
+  id: string;
+  method: string;
+  url: string;
+  headers?: Record<string, string>;
+  cacheTtlSeconds?: number;
+}
+
+export interface ExternalApi {
+  id: string;
+  baseUrl: string;
+  authType: 'api_key' | 'bearer' | 'basic' | 'none';
+  authHeader?: string;
+  secretRef?: string;
+  endpoints: ExternalApiEndpoint[];
+}
+
+export interface RealtimeChannel {
+  id: string;
+  table: string;
+  events: ('create' | 'update' | 'delete')[];
+}
+
+// M5 payment config
+export interface PaymentProduct {
+  id: string;
+  name: string;
+  priceCents: number;
+  mode: 'payment' | 'subscription';
+}
+
+export interface PaymentsConfig {
+  enabled: boolean;
+  secretRef: string; // key in user_secrets for Stripe secret key
+  webhookSecret?: string;
+  products: PaymentProduct[];
 }
 
 /**
@@ -114,6 +195,30 @@ export function generateCreateStatements(config: RuntimeConfig): string[] {
       record_type TEXT,
       record_id TEXT,
       uploaded_by TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`);
+  }
+
+  // Auto-create job_runs table when background jobs are configured
+  if (config.jobs?.length) {
+    stmts.push(`CREATE TABLE IF NOT EXISTS "${config.appId}_job_runs" (
+      id TEXT PRIMARY KEY,
+      job_id TEXT NOT NULL,
+      status TEXT NOT NULL,
+      output TEXT,
+      started_at TEXT NOT NULL,
+      completed_at TEXT
+    )`);
+  }
+
+  // Auto-create llm_usage table when LLM prompts are configured
+  if (config.llm?.prompts?.length) {
+    stmts.push(`CREATE TABLE IF NOT EXISTS "${config.appId}_llm_usage" (
+      id TEXT PRIMARY KEY,
+      prompt_id TEXT NOT NULL,
+      input_tokens INTEGER,
+      output_tokens INTEGER,
+      model TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`);
   }

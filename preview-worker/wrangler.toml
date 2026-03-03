@@ -2,6 +2,14 @@ name = "agentbox-preview"
 main = "src/index.ts"
 compatibility_date = "2025-01-01"
 
+[[durable_objects.bindings]]
+name = "APP_RUNTIME"
+class_name = "AppRuntime"
+
+[[migrations]]
+tag = "v1"
+new_classes = ["AppRuntime"]
+
 [[r2_buckets]]
 binding = "BUCKET"
 bucket_name = "agentbox-workspaces"
