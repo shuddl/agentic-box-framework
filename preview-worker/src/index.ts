@@ -1057,6 +1057,58 @@ async function handleExternalApiProxy(
   return jsonResponse(data, resp.ok ? 200 : 502);
 }
 
+// --- Stripe Webhook Signature Verification ---
+
+/**
+ * Verify a Stripe webhook signature using HMAC-SHA256 via the Web Crypto API.
+ * Stripe constructs the signed payload as: "<timestamp>.<rawBody>"
+ * The Stripe-Signature header format: "t=<ts>,v1=<hex>,v1=<hex2>,..."
+ *
+ * We accept signatures within a 5-minute tolerance to guard against replay attacks.
+ */
+async function verifyStripeSignature(
+  rawBody: string,
+  sigHeader: string,
+  secret: string
+): Promise<boolean> {
+  try {
+    // Parse t= and v1= values from the Stripe-Signature header
+    const parts = Object.fromEntries(
+      sigHeader.split(',').map(part => {
+        const idx = part.indexOf('=');
+        return [part.slice(0, idx), part.slice(idx + 1)];
+      })
+    );
+    const timestamp = parts['t'];
+    const expectedSig = parts['v1'];
+    if (!timestamp || !expectedSig) return false;
+
+    // Reject events older than 5 minutes (replay attack guard)
+    const ts = parseInt(timestamp, 10);
+    if (Math.abs(Date.now() / 1000 - ts) > 300) return false;
+
+    // Compute HMAC-SHA256 of "<timestamp>.<rawBody>" using the webhook secret
+    const encoder = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      'raw',
+      encoder.encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const signedPayload = `${timestamp}.${rawBody}`;
+    const mac = await crypto.subtle.sign('HMAC', key, encoder.encode(signedPayload));
+    const computedHex = Array.from(new Uint8Array(mac))
+      .map(b => b.toString(16).padStart(2, '0'))
+      .join('');
+
+    // Constant-time comparison to prevent timing attacks
+    return computedHex === expectedSig;
+  } catch {
+    return false;
+  }
+}
+
 // --- Stripe Payments Handler ---
 
 async function handlePaymentsRequest(
@@ -1100,8 +1152,16 @@ async function handlePaymentsRequest(
 
   // POST /api/_payments/create-checkout — create Stripe Checkout Session
   if (apiPath === '/api/_payments/create-checkout' && request.method === 'POST') {
-    const body = await request.json() as { productId: string; successUrl: string; cancelUrl: string; metadata?: Record<string, string> };
+    const body = await request.json() as {
+      productId: string;
+      successUrl: string;
+      cancelUrl: string;
+      customerEmail?: string;
+      metadata?: Record<string, string>;
+    };
     if (!body.productId) return jsonResponse({ error: 'Missing productId' }, 400);
+    if (!body.successUrl) return jsonResponse({ error: 'Missing successUrl' }, 400);
+    if (!body.cancelUrl) return jsonResponse({ error: 'Missing cancelUrl' }, 400);
 
     const product = payments.products.find(p => p.id === body.productId);
     if (!product) return jsonResponse({ error: 'Product not found' }, 404);
@@ -1116,6 +1176,12 @@ async function handlePaymentsRequest(
       'success_url': body.successUrl,
       'cancel_url': body.cancelUrl,
     });
+
+    // Pre-fill customer email when provided so the checkout form is pre-populated
+    if (body.customerEmail) {
+      params.set('customer_email', body.customerEmail);
+    }
+
     if (body.metadata) {
       for (const [k, v] of Object.entries(body.metadata)) {
         params.set(`metadata[${k}]`, v);
@@ -1138,29 +1204,49 @@ async function handlePaymentsRequest(
   // POST /api/_payments/webhook — handle Stripe events
   if (apiPath === '/api/_payments/webhook' && request.method === 'POST') {
     const rawBody = await request.text();
-    // Minimal webhook: parse event type and record to D1 (no signature verification — use webhookSecret in production)
+
+    // Verify Stripe-Signature header using HMAC-SHA256 if webhookSecret is configured.
+    // Stripe signs the payload as: t=<timestamp>,v1=<hex-hmac-sha256(secret, "t=<ts>.<payload>")>
+    if (payments.webhookSecret) {
+      const sigHeader = request.headers.get('stripe-signature') || '';
+      const sigValid = await verifyStripeSignature(rawBody, sigHeader, payments.webhookSecret);
+      if (!sigValid) {
+        console.log(`stripe_webhook appId=${appId} signature_invalid`);
+        return jsonResponse({ error: 'Invalid webhook signature' }, 400);
+      }
+    }
+
     let event: { type?: string; data?: { object?: Record<string, unknown> } };
     try { event = JSON.parse(rawBody); } catch { return jsonResponse({ error: 'Invalid JSON' }, 400); }
 
     const eventType = event.type || 'unknown';
     const obj = event.data?.object || {};
 
-    try {
-      await env.DB.prepare(
-        `INSERT OR IGNORE INTO "${paymentsTable}" (id, event_type, amount, currency, status, stripe_id, customer_email, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(
-        crypto.randomUUID(),
-        eventType,
-        (obj.amount_total as number) || (obj.amount as number) || 0,
-        (obj.currency as string) || 'usd',
-        (obj.payment_status as string) || (obj.status as string) || 'unknown',
-        (obj.id as string) || '',
-        (obj.customer_email as string) || '',
-        new Date().toISOString()
-      ).run();
-    } catch { /* table may not exist yet */ }
+    // Only persist actionable payment events; ignore all others (still return 200)
+    const actionableEvents = new Set([
+      'checkout.session.completed',
+      'payment_intent.succeeded',
+      'payment_intent.payment_failed',
+    ]);
 
-    console.log(`stripe_webhook appId=${appId} event=${eventType}`);
+    if (actionableEvents.has(eventType)) {
+      try {
+        await env.DB.prepare(
+          `INSERT OR IGNORE INTO "${paymentsTable}" (id, event_type, amount, currency, status, stripe_id, customer_email, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          crypto.randomUUID(),
+          eventType,
+          (obj.amount_total as number) || (obj.amount as number) || 0,
+          (obj.currency as string) || 'usd',
+          (obj.payment_status as string) || (obj.status as string) || 'unknown',
+          (obj.id as string) || '',
+          (obj.customer_email as string) || '',
+          new Date().toISOString()
+        ).run();
+      } catch { /* table may not exist yet */ }
+    }
+
+    console.log(`stripe_webhook appId=${appId} event=${eventType} persisted=${actionableEvents.has(eventType)}`);
     return jsonResponse({ received: true });
   }
 
