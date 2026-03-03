@@ -6410,6 +6410,17 @@ Make it SPECIFIC to this application.`,
         const taskId = this.state!.taskId;
         const userId = this.state!.userId;
 
+        // Ensure auto_fix_log table exists (idempotent, runs rarely)
+        await this.appEnv.DB.prepare(`CREATE TABLE IF NOT EXISTS auto_fix_log (
+          id TEXT PRIMARY KEY,
+          task_id TEXT NOT NULL,
+          app_id TEXT NOT NULL,
+          errors_found INTEGER NOT NULL DEFAULT 0,
+          fix_applied INTEGER NOT NULL DEFAULT 0,
+          analysis TEXT DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`).run().catch(() => {});
+
         const preview = await this.appEnv.DB.prepare(
           'SELECT id, r2_prefix FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
         )
@@ -6544,6 +6555,21 @@ Rules:
           console.log(`auto_fix taskId=${taskId} appId=${appId} applied_fix=false analysis="${analysis}"`);
           this.broadcast('output', { content: `Auto-fix: ${analysis} (no config change needed)` });
         }
+
+        // Log the auto-fix attempt for history/audit
+        await this.appEnv.DB.prepare(
+          `INSERT INTO auto_fix_log (id, task_id, app_id, errors_found, fix_applied, analysis, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`
+        ).bind(
+          `afl_${crypto.randomUUID().slice(0, 12)}`,
+          taskId,
+          appId,
+          errors.length,
+          fixedConfig ? 1 : 0,
+          analysis
+        ).run().catch((err: unknown) => {
+          console.log(`auto_fix_log insert_error taskId=${taskId} error=${err}`);
+        });
 
         return {
           success: true,

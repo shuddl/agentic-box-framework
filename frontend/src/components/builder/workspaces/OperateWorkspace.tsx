@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { getHealthChecks, triggerRedeploy, getTaskErrors, type AppError } from '@/lib/api';
+import { getHealthChecks, triggerRedeploy, getTaskErrors, getAutoFixHistory, type AppError, type AutoFixEntry } from '@/lib/api';
 
 interface SLO { metric: string; target: number; unit: string }
 interface ChecklistItem { phase: string; description: string; command?: string }
@@ -24,16 +24,19 @@ export default function OperateWorkspace({
     uptimePct: number;
   } | null>(null);
   const [errors, setErrors] = useState<AppError[]>([]);
+  const [fixes, setFixes] = useState<AutoFixEntry[]>([]);
   const [redeploying, setRedeploying] = useState(false);
-  const [activeTab, setActiveTab] = useState<'status' | 'errors' | 'runbook' | 'checklist' | 'playbooks'>('status');
+  const [activeTab, setActiveTab] = useState<'status' | 'errors' | 'fixes' | 'runbook' | 'checklist' | 'playbooks'>('status');
 
   useEffect(() => {
     if (!taskId) return;
     getHealthChecks(taskId).then(setHealth).catch(() => {});
     getTaskErrors(taskId).then(r => setErrors(r.errors)).catch(() => {});
+    getAutoFixHistory(taskId).then(r => setFixes(r.fixes)).catch(() => {});
     const interval = setInterval(() => {
       getHealthChecks(taskId).then(setHealth).catch(() => {});
       getTaskErrors(taskId).then(r => setErrors(r.errors)).catch(() => {});
+      getAutoFixHistory(taskId).then(r => setFixes(r.fixes)).catch(() => {});
     }, 30000);
     return () => clearInterval(interval);
   }, [taskId]);
@@ -76,7 +79,7 @@ export default function OperateWorkspace({
 
       {/* Tabs */}
       <div className="flex border-b-2 border-[var(--border)]">
-        {(['status', 'errors', 'runbook', 'checklist', 'playbooks'] as const).map(tab => (
+        {(['status', 'errors', 'fixes', 'runbook', 'checklist', 'playbooks'] as const).map(tab => (
           <button key={tab} onClick={() => setActiveTab(tab)}
             className={`relative px-4 py-2 font-mono text-[10px] uppercase tracking-[0.15em] ${
               activeTab === tab ? 'border-b-2 border-[var(--accent)] text-[var(--accent)]' : 'text-[var(--text-tertiary)]'
@@ -154,6 +157,34 @@ export default function OperateWorkspace({
                     </span>
                   </div>
                   <p className="font-mono text-[10px] text-[var(--text-secondary)] break-all">{err.message}</p>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {activeTab === 'fixes' && (
+          <div className="flex flex-col gap-2">
+            {fixes.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-8 gap-2">
+                <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">No auto-fixes yet</span>
+                <span className="font-mono text-[9px] text-[var(--text-tertiary)]">Self-healing runs when errors are detected</span>
+              </div>
+            ) : (
+              fixes.map((fix) => (
+                <div key={fix.id} className="border-2 border-[var(--border)] bg-[var(--bg-secondary)] p-3">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="font-mono text-[10px] font-medium" style={{ color: fix.fix_applied ? 'var(--success)' : 'var(--text-tertiary)' }}>
+                      {fix.fix_applied ? '\u2713 Fix applied' : '\u2014 No fix needed'}
+                    </span>
+                    <span className="font-mono text-[9px] text-[var(--text-tertiary)]">
+                      {new Date(fix.created_at).toLocaleTimeString()}
+                    </span>
+                  </div>
+                  <p className="font-mono text-[10px] text-[var(--text-secondary)] break-all">{fix.analysis}</p>
+                  <div className="mt-1">
+                    <span className="font-mono text-[9px] text-[var(--text-tertiary)]">{fix.errors_found} error{fix.errors_found !== 1 ? 's' : ''} found</span>
+                  </div>
                 </div>
               ))
             )}

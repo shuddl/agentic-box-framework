@@ -215,6 +215,10 @@ export default {
           const taskId = path.split('/')[3];
           return handleGetTaskErrors(request, taskId, env, requestContext);
         }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/auto-fix-history$/) && request.method === 'GET') {
+          const taskId = path.split('/')[3];
+          return handleGetAutoFixHistory(request, taskId, env, requestContext);
+        }
         if (path.match(/^\/api\/tasks\/[\w-]+\/redeploy$/) && request.method === 'POST') {
           const taskId = path.split('/')[3];
           const doId = env.TASK_ORCHESTRATOR.idFromName(taskId);
@@ -1475,6 +1479,33 @@ async function handleGetTaskErrors(
   } catch { /* table may not exist yet if no errors logged */ }
 
   return json(request, env, { errors });
+}
+
+/**
+ * GET /api/tasks/:taskId/auto-fix-history
+ * Returns the most recent auto-fix log entries for this task.
+ */
+async function handleGetAutoFixHistory(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  let fixes: unknown[] = [];
+  try {
+    const rows = await env.DB.prepare(
+      'SELECT * FROM auto_fix_log WHERE task_id = ? ORDER BY created_at DESC LIMIT 20'
+    ).bind(taskId).all();
+    fixes = rows.results ?? [];
+  } catch {
+    // Table may not exist yet if auto_fix has never run
+  }
+
+  console.log(`auto_fix_history taskId=${taskId} count=${fixes.length}`);
+  return json(request, env, { fixes });
 }
 
 async function handleMeetingDebrief(
