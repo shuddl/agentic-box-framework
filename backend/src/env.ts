@@ -26,6 +26,7 @@ export interface AppEnv {
   STRIPE_PUBLISHABLE_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
   GEMINI_API_KEY?: string;
+  GEMINI_QA_MODEL?: string;
   RELEASE_OWNER?: string;
   ROLLBACK_OWNER?: string;
   RESEND_API_KEY?: string;

@@ -6115,7 +6115,7 @@ RULES:
   Add "email": { "fromAddress": "noreply@app.agentbox.app", "templates": [{ "id": "welcome", "subject": "Welcome to {{appName}}", "body": "<p>Hi {{name}}, welcome!</p>" }] }
   Use {{fieldName}} for interpolation. Templates reference data from job steps or direct POST /api/_email/send.
 - If the app uses AI features (content generation, classification, summarization, recommendations):
-  Add "llm": { "prompts": [{ "id": "summarize", "systemPrompt": "You are a helpful assistant. Summarize the following:", "inputMapping": {"text": "content"}, "model": "claude-haiku-4-5-20251001" }] }
+  Add "llm": { "prompts": [{ "id": "summarize", "systemPrompt": "You are a helpful assistant. Summarize the following:", "inputMapping": {"text": "content"}, "model": "claude-opus-4-6" }] }
   The frontend calls POST /api/_llm/run with { promptId, input } and gets { output } back.
 - If the app integrates with external services (weather, CRM, payment data, social APIs):
   Add "externalApis": [{ "id": "weather", "baseUrl": "https://api.openweathermap.org", "authType": "api_key", "authHeader": "X-API-Key", "secretRef": "weather_api_key", "endpoints": [{ "id": "current", "method": "GET", "url": "/data/2.5/weather?q={{city}}" }] }]

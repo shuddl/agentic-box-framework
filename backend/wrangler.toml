@@ -57,6 +57,7 @@ ROLLBACK_OWNER = "spencer@prettygood.work"
 # Add STRIPE_PUBLISHABLE_KEY via: wrangler secret put STRIPE_PUBLISHABLE_KEY
 # Add STRIPE_WEBHOOK_SECRET via: wrangler secret put STRIPE_WEBHOOK_SECRET
 # Add GEMINI_API_KEY via: wrangler secret put GEMINI_API_KEY
+# Add GEMINI_QA_MODEL via: wrangler secret put GEMINI_QA_MODEL (optional, defaults to gemini-2.5-pro)
 # Add RESEND_API_KEY via: wrangler secret put RESEND_API_KEY
 
 # Browser Rendering API (for PDF export)
