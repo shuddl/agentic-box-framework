@@ -5577,6 +5577,27 @@ Create a data.js file that wraps these fetch calls for each entity.`
 - Seed with 3-5 realistic sample records on first load so the app isn't empty
 - Export functions for each entity: e.g., getClients(), createClient(data), updateClient(id, data), deleteClient(id)`}
 
+${runtimeConfig?.auth?.enabled
+  ? `AUTH (MANDATORY — this app requires login):
+- Include a login page and register page as hash routes (#login, #register)
+- On app load, check GET /api/_auth/me — if 401, redirect to #login
+- Login form: POST /api/_auth/login with { email, password }
+- Register form: POST /api/_auth/register with { email, password, displayName }
+- Session is stored in HttpOnly cookie (automatic from Set-Cookie header)
+- Include credentials in ALL fetch calls: fetch(url, { credentials: 'include' })
+- Add a "Sign Out" button that calls POST /api/_auth/logout
+- First user to register becomes the owner
+`
+  : ''}
+${runtimeConfig?.fileStorage?.enabled
+  ? `FILE UPLOADS:
+- For fields that accept file uploads, use a drag-and-drop file input
+- Upload via: POST /api/_files/upload with FormData (file field + optional recordType, recordId)
+- Display uploaded files with: GET /api/_files?recordType=X&recordId=Y
+- Show images inline with <img>, other files as download links to /api/_files/{id}
+- Delete files with: DELETE /api/_files/{id}
+`
+  : ''}
 UI REQUIREMENTS:
 - Forms for creating and editing records — with input validation (required fields, format checks)
 - List/table views for browsing records with search/filter
@@ -5811,7 +5832,13 @@ RULES:
 - Use descriptive table and column names (snake_case)
 - Add searchColumns for columns users would search by
 - Use the exact appId provided: "${this.state!.taskId}"
-- Table names should be plural nouns (clients, projects, tasks, etc.)`;
+- Table names should be plural nouns (clients, projects, tasks, etc.)
+- If the app should be locked behind login (team tools, internal dashboards, private data):
+  Add "auth": { "enabled": true, "type": "email_password", "roles": ["owner", "member"], "protectedRoutes": ["/api/*"], "publicRoutes": ["/api/_auth/*"] }
+- If the app needs file uploads (photos, documents, attachments):
+  Add "fileStorage": { "enabled": true, "maxFileSizeMB": 10, "maxTotalMB": 1000, "allowedTypes": ["image/*", "application/pdf", "text/*"] }
+- Personal tools and public apps should NOT include auth
+- Only include fileStorage if the app specifically mentions files, images, documents, or uploads`;
 
         const response = await this.claude(backendPrompt, 8000);
         let runtimeConfig: RuntimeConfig;
