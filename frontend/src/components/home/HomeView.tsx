@@ -130,8 +130,9 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
             className="type-headline text-[clamp(2.5rem,8vw,5.5rem)] text-[var(--text-primary)] animate-clip-up"
             style={{ animationDelay: '80ms' }}
           >
-            What do you<br />
-            want to build
+            What problem does<br />
+            your business need<br />
+            to solve?
           </h1>
 
           <div
@@ -143,7 +144,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
             className="type-mono-sm max-w-sm animate-stagger-up"
             style={{ animationDelay: '200ms' }}
           >
-            Describe your idea. AgentBox will plan, build, and deploy it.
+            Tell AgentBox the problem. It builds the tool, deploys it, and keeps it running — without contractors or code.
           </p>
 
           <div
@@ -153,7 +154,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
             <ChatInput
               onSend={handleCreate}
               disabled={isCreating}
-              placeholder="Describe what you want to automate or build..."
+              placeholder="e.g. Track my client projects and send weekly status emails..."
               mode="centered"
               showGoalTypes
               value={inputValue}
@@ -199,6 +200,46 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
             </div>
           )}
         </div>
+
+        {/* Comparison section — shown only when no projects yet */}
+        {!isLoading && projects.length === 0 && (
+          <div
+            className="relative z-10 mt-20 w-full max-w-3xl animate-stagger-up"
+            style={{ animationDelay: '500ms' }}
+          >
+            <div className="mb-6 flex items-center gap-4">
+              <span className="type-mono-label">Why not just hire a contractor?</span>
+              <div className="flex-1 h-px bg-[var(--border)]" />
+            </div>
+            <div className="border border-[var(--border)] overflow-hidden">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[var(--border)]">
+                    <th className="px-4 py-3 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-tertiary)]">Capability</th>
+                    <th className="px-4 py-3 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-tertiary)]">Upwork</th>
+                    <th className="px-4 py-3 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--accent)]">AgentBox</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[
+                    ['First working build', '2–4 weeks', '< 10 min'],
+                    ['Cost to start', '$2,000–$8,000', '$49–$299'],
+                    ['Monthly maintenance', '$500+/mo', '$23/mo flat'],
+                    ['Revisions', 'Quoted separately', 'Just ask'],
+                    ['Scales with your business', 'Rehire + extend', 'Automatic'],
+                    ['Database + auth + email', 'Separate contracts', 'Included'],
+                  ].map(([cap, upwork, ab], i) => (
+                    <tr key={cap} className={i % 2 === 0 ? 'bg-[var(--bg-secondary)]/40' : ''}>
+                      <td className="px-4 py-2.5 font-mono text-[11px] text-[var(--text-primary)]">{cap}</td>
+                      <td className="px-4 py-2.5 font-mono text-[11px] text-[var(--text-secondary)]">{upwork}</td>
+                      <td className="px-4 py-2.5 font-mono text-[11px] text-[var(--accent)] font-medium">{ab}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
 
         {/* Recent projects */}
         <div className="relative z-10 mt-20 w-full max-w-3xl pb-12">
