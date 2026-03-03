@@ -211,7 +211,7 @@ async function handleApiRequest(
 
   // 3. Execute operation
   try {
-    const result = await executeOperation(env.DB, config.appId, endpoint, request);
+    const result = await executeOperation(env.DB, config.appId, endpoint, request, config);
     return new Response(JSON.stringify(result), {
       status: method === 'POST' ? 201 : 200,
       headers: {
@@ -255,31 +255,87 @@ function matchPath(pattern: string, actual: string): Record<string, string> | nu
   return params;
 }
 
+/**
+ * Validate that a table name starts with the app's prefix.
+ * Prevents cross-app data access.
+ */
+export function validateTablePrefix(appId: string, tableName: string): boolean {
+  return tableName.startsWith(`${appId}_`);
+}
+
 async function executeOperation(
   db: D1Database,
   appId: string,
   endpoint: EndpointDef & { params: Record<string, string> },
-  request: Request
+  request: Request,
+  config?: RuntimeConfig
 ): Promise<unknown> {
   const table = `${appId}_${endpoint.table}`;
+
+  // Defense in depth: verify the constructed table name has the correct prefix
+  if (!validateTablePrefix(appId, table)) {
+    throw new Error(`Table access denied: ${endpoint.table}`);
+  }
 
   switch (endpoint.operation) {
     case 'list': {
       const url = new URL(request.url);
       const search = url.searchParams.get('q');
+      const limit = Math.min(parseInt(url.searchParams.get('limit') || '100', 10), 1000);
+      const offset = parseInt(url.searchParams.get('offset') || '0', 10);
+      const sortCol = url.searchParams.get('sort');
+      const sortOrder = url.searchParams.get('order')?.toUpperCase() === 'DESC' ? 'DESC' : 'ASC';
+
       let sql = `SELECT * FROM "${table}"`;
       const bindings: unknown[] = [];
+      const whereClauses: string[] = [];
 
+      // Full-text search across configured columns
       if (search && endpoint.searchColumns?.length) {
-        const clauses = endpoint.searchColumns.map(col => `"${col}" LIKE ?`);
-        sql += ` WHERE ${clauses.join(' OR ')}`;
+        const searchClauses = endpoint.searchColumns.map(col => `"${col}" LIKE ?`);
+        whereClauses.push(`(${searchClauses.join(' OR ')})`);
         endpoint.searchColumns.forEach(() => bindings.push(`%${search}%`));
       }
-      if (endpoint.orderBy) sql += ` ORDER BY ${endpoint.orderBy}`;
-      sql += ' LIMIT 1000';
+
+      // Filter by query params matching column names
+      const tableConfig = config?.tables?.find(t => t.name === endpoint.table);
+      if (tableConfig) {
+        for (const [key, value] of url.searchParams.entries()) {
+          if (['q', 'limit', 'offset', 'sort', 'order'].includes(key)) continue;
+          const col = tableConfig.columns.find(c => c.name === key);
+          if (col) {
+            whereClauses.push(`"${key}" = ?`);
+            bindings.push(value);
+          }
+        }
+      }
+
+      if (whereClauses.length > 0) {
+        sql += ` WHERE ${whereClauses.join(' AND ')}`;
+      }
+
+      // Sorting
+      if (sortCol && tableConfig?.columns.find(c => c.name === sortCol)) {
+        sql += ` ORDER BY "${sortCol}" ${sortOrder}`;
+      } else if (endpoint.orderBy) {
+        sql += ` ORDER BY ${endpoint.orderBy}`;
+      }
+
+      sql += ` LIMIT ? OFFSET ?`;
+      bindings.push(limit, offset);
 
       const { results } = await db.prepare(sql).bind(...bindings).all();
-      return { data: results };
+
+      // Count total for pagination
+      let countSql = `SELECT COUNT(*) as total FROM "${table}"`;
+      const countBindings: unknown[] = [];
+      if (whereClauses.length > 0) {
+        countSql += ` WHERE ${whereClauses.join(' AND ')}`;
+        countBindings.push(...bindings.slice(0, bindings.length - 2));
+      }
+      const countResult = await db.prepare(countSql).bind(...countBindings).first<{ total: number }>();
+
+      return { data: results, total: countResult?.total || 0, limit, offset };
     }
 
     case 'get': {

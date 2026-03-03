@@ -9,7 +9,7 @@ import { PRD_OUTLINE_PROMPT, PRD_DRAFT_PROMPT, COMPETITIVE_ANALYSIS_PROMPT, getP
 import { checkAmbiguityScore } from '../prd-studio/evaluators';
 import { computeIceScore, getGrowthLabIntakeQuestions, FUNNEL_DIAGNOSIS_PROMPT, EXPERIMENT_GENERATOR_PROMPT, AD_CREATIVE_PROMPT } from '../growth-lab/orchestrator';
 import { getOperateIntakeQuestions, RUNBOOK_PROMPT, DEPLOYMENT_CHECKLIST_PROMPT, INCIDENT_PLAYBOOK_PROMPT, SLO_PROMPT } from '../operate/orchestrator';
-import { IntegrationType, INTEGRATION_CATALOG, calculateAddOnTotal } from '../config/integration-pricing';
+import { IntegrationType, INTEGRATION_CATALOG, calculateAddOnTotal, MONTHLY_HOSTING_CENTS, calculateBuildFee } from '../config/integration-pricing';
 import { RuntimeConfig, TableDef, ColumnDef, EndpointDef, generateCreateStatements, prefixTable } from '../config/runtime-schema';
 
 type CheckpointMode = 'phase' | 'milestone';
@@ -2225,10 +2225,10 @@ RULES:
           requiresUserKey: def?.requiresUserKey ?? false,
         };
       });
-      proposal.addOnMonthlyCents = classification.addOnMonthlyCents;
+      proposal.addOnMonthlyCents = 0; // All included in flat hosting
     }
     proposal.basePriceCents = proposal.priceCents;
-    proposal.totalMonthlyCents = proposal.addOnMonthlyCents ?? 0;
+    proposal.totalMonthlyCents = MONTHLY_HOSTING_CENTS; // Flat $23/mo includes everything
 
     return proposal;
   }

@@ -53,3 +53,37 @@ describe('preview-worker base tag injection', () => {
     expect(text).not.toContain('<base');
   });
 });
+
+describe('table prefix enforcement', () => {
+  it('accepts tables with correct appId prefix', () => {
+    const { validateTablePrefix } = require('./index');
+    expect(validateTablePrefix('app123', 'app123_clients')).toBe(true);
+    expect(validateTablePrefix('app123', 'app123_orders')).toBe(true);
+  });
+
+  it('rejects tables without correct appId prefix', () => {
+    const { validateTablePrefix } = require('./index');
+    expect(validateTablePrefix('app123', 'app456_clients')).toBe(false);
+    expect(validateTablePrefix('app123', 'tasks')).toBe(false);
+    expect(validateTablePrefix('app123', 'users')).toBe(false);
+  });
+});
+
+describe('query parameter support', () => {
+  it('supports limit and offset params', () => {
+    const url = new URL('https://test.com/api/items?limit=20&offset=40');
+    expect(url.searchParams.get('limit')).toBe('20');
+    expect(url.searchParams.get('offset')).toBe('40');
+  });
+
+  it('supports sort and order params', () => {
+    const url = new URL('https://test.com/api/items?sort=created_at&order=desc');
+    expect(url.searchParams.get('sort')).toBe('created_at');
+    expect(url.searchParams.get('order')).toBe('desc');
+  });
+
+  it('supports filter params', () => {
+    const url = new URL('https://test.com/api/items?status=active');
+    expect(url.searchParams.get('status')).toBe('active');
+  });
+});

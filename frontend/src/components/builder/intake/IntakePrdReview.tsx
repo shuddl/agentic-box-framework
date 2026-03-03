@@ -58,11 +58,9 @@ export default function IntakePrdReview({
             <span className="font-mono text-xs font-semibold text-[var(--accent)]">
               {formatPrice(priceCents)}
             </span>
-            {integrationsEnabled && (proposal.addOnMonthlyCents ?? 0) > 0 && (
-              <span className="block font-mono text-[9px] text-[var(--text-tertiary)] mt-0.5">
-                + ${((proposal.addOnMonthlyCents ?? 0) / 100).toFixed(0)}/mo add-ons
-              </span>
-            )}
+            <span className="block font-mono text-[9px] text-[var(--text-tertiary)] mt-0.5">
+              + $23/mo hosting (includes everything)
+            </span>
           </div>
         </div>
 
@@ -196,27 +194,19 @@ export default function IntakePrdReview({
                       </div>
                     </div>
                     <div className="shrink-0 font-mono text-[11px] font-semibold">
-                      {integration.included ? (
-                        <span className="text-[var(--accent)]">Included</span>
-                      ) : (
-                        <span className="text-[var(--text-primary)]">
-                          +${(integration.monthlyCents / 100).toFixed(0)}/mo
-                        </span>
-                      )}
+                      <span className="text-[var(--accent)]">Included</span>
                     </div>
                   </div>
                 ))}
               </div>
-              {(proposal.addOnMonthlyCents ?? 0) > 0 && (
-                <div className="flex items-center justify-between mt-3 pt-2 border-t border-[var(--border)] px-1">
-                  <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)]">
-                    Monthly add-ons
-                  </span>
-                  <span className="font-mono text-xs font-semibold text-[var(--accent)]">
-                    +${((proposal.addOnMonthlyCents ?? 0) / 100).toFixed(0)}/mo
-                  </span>
-                </div>
-              )}
+              <div className="flex items-center justify-between mt-3 pt-2 border-t border-[var(--border)] px-1">
+                <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)]">
+                  Monthly hosting
+                </span>
+                <span className="font-mono text-xs font-semibold text-[var(--accent)]">
+                  $23/mo (everything included)
+                </span>
+              </div>
             </div>
           )}
 
