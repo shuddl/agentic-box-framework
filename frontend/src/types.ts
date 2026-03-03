@@ -280,6 +280,13 @@ export interface ChatMessage {
   timestamp: string;
 }
 
+export interface ConsultantState {
+  phase: string;
+  requirements: Record<string, unknown>;
+  assumptions: Array<{ field: string; assumption: string; confirmed: boolean }>;
+  turnCount: number;
+}
+
 // === Custom Domain types ===
 
 export type CustomDomainStatus = 'pending_verification' | 'verified' | 'failed';

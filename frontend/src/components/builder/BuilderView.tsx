@@ -4,7 +4,7 @@ import { useCallback } from 'react';
 import { useStore } from '@/store';
 import { useSplitPane } from '@/hooks/useSplitPane';
 import { useStreamToChat } from '@/hooks/useStreamToChat';
-import { createGoalComment } from '@/lib/api';
+import { createGoalComment, sendIntakeAction } from '@/lib/api';
 import TopBar from './TopBar';
 import ChatPane from './ChatPane';
 import PreviewPane from './PreviewPane';
@@ -47,13 +47,25 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
         timestamp: new Date().toISOString(),
       });
 
-      try {
-        await createGoalComment(selectedProjectId, message, 'note');
-      } catch {
-        // Comment failed but user message still shows
+      // During intake/planning, route through intake endpoint for conversational flow
+      const isIntakePhase = project?.status === 'planning' || project?.status === 'queued';
+
+      if (isIntakePhase) {
+        try {
+          await sendIntakeAction(selectedProjectId, { type: 'message', text: message });
+        } catch {
+          // Intake not active (409) or other error — fall back to comment
+          await createGoalComment(selectedProjectId, message, 'note').catch(() => {});
+        }
+      } else {
+        try {
+          await createGoalComment(selectedProjectId, message, 'note');
+        } catch {
+          // Comment failed but user message still shows
+        }
       }
     },
-    [selectedProjectId, addMessage],
+    [selectedProjectId, addMessage, project?.status],
   );
 
   const handleSlideAction = useCallback(

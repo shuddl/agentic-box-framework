@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Goal, HumanTask, ChatMessage, DesignPhilosophy } from './types';
+import type { Goal, HumanTask, ChatMessage, DesignPhilosophy, ConsultantState } from './types';
 
 export interface DeckSlideSpec {
   index: number;
@@ -43,6 +43,9 @@ interface BuilderState {
   previewLoading: boolean;
   buildVersion: number | null;
 
+  // Consultant discovery state
+  consultantState: ConsultantState | null;
+
   // Actions: view
   setSelectedProject: (id: string | null) => void;
   setPreviewMode: (mode: 'preview' | 'code') => void;
@@ -69,6 +72,7 @@ interface BuilderState {
   setPreviewUrl: (url: string | null) => void;
   setPreviewLoading: (loading: boolean) => void;
   setBuildVersion: (v: number | null) => void;
+  setConsultantState: (state: ConsultantState | null) => void;
 
   // Actions: deck workspace
   setActiveModule: (module: ActiveModule) => void;
@@ -89,6 +93,7 @@ export const useStore = create<BuilderState>((set) => ({
   previewUrl: null,
   previewLoading: false,
   buildVersion: null,
+  consultantState: null,
   deckSlides: [],
 
   setSelectedProject: (id) => set({ selectedProjectId: id, previewUrl: null, previewLoading: false, buildVersion: null }),
@@ -147,6 +152,7 @@ export const useStore = create<BuilderState>((set) => ({
   setPreviewUrl: (url) => set({ previewUrl: url }),
   setPreviewLoading: (loading) => set({ previewLoading: loading }),
   setBuildVersion: (v) => set({ buildVersion: v }),
+  setConsultantState: (state) => set({ consultantState: state }),
 
   setActiveModule: (module) => set({ activeModule: module }),
   setDeckSlides: (slides) => set({ deckSlides: slides }),

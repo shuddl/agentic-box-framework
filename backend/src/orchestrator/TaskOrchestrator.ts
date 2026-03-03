@@ -205,6 +205,20 @@ interface IntakeState {
   phaseApprovals: Record<number, boolean>;
   agreedPriceCents: number;
   pendingPhaseAction?: 'awaiting_phase_approve' | null;
+  // Conversational consultant fields
+  consultantPhase?: 'GREET' | 'DISCOVER' | 'CONVERGE' | 'PRD_DRAFT' | 'PRD_REVIEW' | 'APPROVED';
+  transcript?: Array<{ role: 'assistant' | 'user'; content: string; timestamp: string }>;
+  extractedRequirements?: {
+    problemStatement?: string;
+    users?: string[];
+    coreObjects?: string[];
+    keyActions?: string[];
+    integrations?: string[];
+    constraints?: string[];
+    successMetrics?: string[];
+  };
+  assumptions?: Array<{ field: string; assumption: string; confirmed: boolean }>;
+  prdVersion?: number;
 }
 
 interface TaskState {
@@ -2107,6 +2121,125 @@ Respond with ONLY the message text — no JSON, no markdown, no quotes around it
     return response.text.trim();
   }
 
+  private async generateConsultantResponse(
+    instruction: string,
+    transcript: Array<{ role: 'assistant' | 'user'; content: string }>,
+    extractedRequirements: IntakeState['extractedRequirements'],
+    phase: IntakeState['consultantPhase']
+  ): Promise<{ message: string; readyForPrd: boolean; newAssumptions: string[] }> {
+    const conversationHistory = transcript.length > 0
+      ? transcript.map((t) => `${t.role === 'user' ? 'USER' : 'CONSULTANT'}: ${t.content}`).join('\n')
+      : '(no conversation yet — this is the opening message)';
+
+    const knownRequirements = extractedRequirements
+      ? Object.entries(extractedRequirements)
+          .filter(([, v]) => v && (Array.isArray(v) ? v.length > 0 : true))
+          .map(([k, v]) => `- ${k}: ${Array.isArray(v) ? v.join(', ') : v}`)
+          .join('\n')
+      : '(none yet)';
+
+    const response = await this.claude(
+      `You are a consultative product advisor having a natural conversation with someone who wants to build software. Your tone is confident, direct, and helpful — like an experienced freelancer who's built dozens of apps.
+
+THEIR ORIGINAL REQUEST: "${instruction}"
+
+CONVERSATION SO FAR:
+${conversationHistory}
+
+WHAT WE HAVE EXTRACTED SO FAR:
+${knownRequirements}
+
+CURRENT PHASE: ${phase || 'GREET'}
+
+YOUR TASK:
+1. Write a natural, conversational response (2-4 sentences max).
+2. If this is the GREET phase, open with a confident acknowledgment of what they want, then ask 1-2 high-signal questions to uncover the most important unknowns.
+3. If DISCOVER: ask focused follow-ups about what matters most — who uses it, what the core workflow is, what data is involved. Do NOT use numbered lists. Embed questions naturally.
+4. If CONVERGE: summarize what you understand and ask if anything is missing before you write the plan.
+5. Decide if we have enough to generate a build plan. You need: the core problem, who uses it, and what the main workflow is. You do NOT need every detail — make assumptions and note them.
+
+If the user gave a very clear, detailed request, you can be ready after 1-2 exchanges.
+If the request is vague, ask more.
+
+Respond ONLY with JSON (no markdown fences):
+{
+  "message": "Your conversational response here",
+  "readyForPrd": false,
+  "newAssumptions": ["Any assumption you're making"]
+}`,
+      1500
+    );
+
+    try {
+      const parsed = this.parseJsonObject(response.text, 'consultant-response') as Record<string, unknown>;
+      return {
+        message: (parsed.message as string) || "Tell me more about what you're building — what problem does it solve?",
+        readyForPrd: (parsed.readyForPrd as boolean) ?? false,
+        newAssumptions: Array.isArray(parsed.newAssumptions) ? (parsed.newAssumptions as string[]) : [],
+      };
+    } catch {
+      return {
+        message: "Tell me more about what you're building — what problem does it solve?",
+        readyForPrd: false,
+        newAssumptions: [],
+      };
+    }
+  }
+
+  private async extractRequirements(
+    instruction: string,
+    transcript: Array<{ role: 'assistant' | 'user'; content: string }>
+  ): Promise<{
+    requirements: NonNullable<IntakeState['extractedRequirements']>;
+    assumptions: Array<{ field: string; assumption: string; confirmed: boolean }>;
+  }> {
+    const conversationHistory = transcript
+      .map((t) => `${t.role === 'user' ? 'USER' : 'CONSULTANT'}: ${t.content}`)
+      .join('\n');
+
+    const response = await this.claude(
+      `Extract structured requirements from this product conversation.
+
+ORIGINAL REQUEST: "${instruction}"
+
+CONVERSATION:
+${conversationHistory}
+
+Extract what we KNOW into the requirements object. Only include fields where we have information from the conversation or can make a reasonable assumption. For assumed fields, also list them in the assumptions array.
+
+Respond ONLY with JSON (no markdown fences):
+{
+  "requirements": {
+    "problemStatement": "One sentence describing the problem",
+    "users": ["Who will use this"],
+    "coreObjects": ["Main data entities, e.g. customers, invoices, orders"],
+    "keyActions": ["Main things users do, e.g. create invoice, track shipment"],
+    "integrations": ["External systems mentioned"],
+    "constraints": ["Timeline, tech, or business constraints"],
+    "successMetrics": ["How success is measured"]
+  },
+  "assumptions": [
+    { "field": "users", "assumption": "Assumed single-user app based on context", "confirmed": false }
+  ]
+}
+
+Only include fields where you have real signal. Omit empty arrays.`,
+      2000
+    );
+
+    try {
+      const parsed = this.parseJsonObject(response.text, 'requirements-extraction') as Record<string, unknown>;
+      return {
+        requirements: (parsed.requirements as NonNullable<IntakeState['extractedRequirements']>) || {},
+        assumptions: Array.isArray(parsed.assumptions)
+          ? (parsed.assumptions as Array<{ field: string; assumption: string; confirmed: boolean }>)
+          : [],
+      };
+    } catch {
+      return { requirements: {}, assumptions: [] };
+    }
+  }
+
   /**
    * Generates the user-facing proposal — plain English, no technical details.
    * Runs in parallel with generateCanonicalPrd() and is shown to the user.
@@ -3071,58 +3204,199 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       return;
     }
 
-    // ── Consultative intake for general app builds ──────────────────────────
-    // Every request goes through discovery — no smart shortcut.
-    // Act 1: Discovery questions (problem + context, not build decisions)
-    let round = 1;
-    const maxRounds = 2;
+    // ── Conversational consultative intake ──────────────────────────────────
+    // Every request goes through natural conversation — no form questions.
 
-    while (round <= maxRounds) {
-      const questions = await this.generateConsultationQuestions(
+    // Initialize conversational state
+    intake.consultantPhase = intake.consultantPhase || 'GREET';
+    intake.transcript = intake.transcript || [];
+    intake.extractedRequirements = intake.extractedRequirements || {};
+    intake.assumptions = intake.assumptions || [];
+    intake.prdVersion = intake.prdVersion || 0;
+
+    // Phase GREET: Send initial greeting + high-signal opening questions
+    if (intake.consultantPhase === 'GREET') {
+      const greetingResponse = await this.generateConsultantResponse(
         this.state.instruction,
-        intake.answers,
-        round
+        [],
+        {},
+        'GREET'
       );
-      if (questions.length === 0) break;
 
-      this.broadcast('intake_question', {
-        round,
-        totalRounds: maxRounds,
-        questions,
-        progress: round === 1
-          ? `Let me ask a couple of quick questions so I can build exactly what you need.`
-          : `One more thing before I put your plan together:`,
+      intake.transcript.push({
+        role: 'assistant',
+        content: greetingResponse.message,
+        timestamp: new Date().toISOString(),
       });
+      intake.consultantPhase = 'DISCOVER';
+      await this.persist();
 
-      await this.waitForIntakeAction(['answers']);
-      round++;
-
-      // If we have 2+ answers and understand the context, we can move on
-      if (intake.answers.length >= 2) break;
+      this.broadcast('output', { content: greetingResponse.message });
+      console.log('intake_conversational_greet', { taskId: this.state.taskId });
     }
 
-    // Act 2: Synthesis — signal transition to user
+    // Discovery/Converge loop
+    const MAX_TURNS = 10;
+    let turnCount = intake.transcript.filter((t) => t.role === 'user').length;
+
+    while (
+      intake.consultantPhase === 'DISCOVER' ||
+      intake.consultantPhase === 'CONVERGE'
+    ) {
+      if (turnCount >= MAX_TURNS) {
+        intake.consultantPhase = 'PRD_DRAFT';
+        break;
+      }
+
+      const action = await this.waitForIntakeAction(['message', 'generate_prd']);
+      if (this.aborted) throw new Error('Task cancelled');
+
+      if (action === 'generate_prd') {
+        intake.consultantPhase = 'PRD_DRAFT';
+        break;
+      }
+
+      // action === 'message': transcript already updated by handleIntake
+      turnCount++;
+
+      // Extract requirements incrementally
+      const { requirements, assumptions: newAssumptions } = await this.extractRequirements(
+        this.state.instruction,
+        intake.transcript
+      );
+      intake.extractedRequirements = requirements;
+
+      // Merge assumptions (avoid duplicates by field)
+      for (const assumption of newAssumptions) {
+        const existing = intake.assumptions!.findIndex((a) => a.field === assumption.field);
+        if (existing >= 0) {
+          intake.assumptions![existing] = assumption;
+        } else {
+          intake.assumptions!.push(assumption);
+        }
+      }
+
+      // Generate consultant response
+      const consultantResponse = await this.generateConsultantResponse(
+        this.state.instruction,
+        intake.transcript,
+        intake.extractedRequirements,
+        intake.consultantPhase
+      );
+
+      // Merge new assumptions from consultant
+      for (const assumptionText of consultantResponse.newAssumptions) {
+        if (!intake.assumptions!.some((a) => a.assumption === assumptionText)) {
+          intake.assumptions!.push({ field: 'inferred', assumption: assumptionText, confirmed: false });
+        }
+      }
+
+      // Store assistant response
+      intake.transcript.push({
+        role: 'assistant',
+        content: consultantResponse.message,
+        timestamp: new Date().toISOString(),
+      });
+      await this.persist();
+
+      // Broadcast response as chat message
+      this.broadcast('output', { content: consultantResponse.message });
+
+      // Broadcast updated consultant state for requirements sidebar
+      this.broadcast('intake_consultant_state', {
+        phase: intake.consultantPhase,
+        requirements: intake.extractedRequirements,
+        assumptions: intake.assumptions,
+        turnCount,
+      });
+
+      console.log('intake_conversational_turn', {
+        taskId: this.state.taskId,
+        turn: turnCount,
+        readyForPrd: consultantResponse.readyForPrd,
+        phase: intake.consultantPhase,
+      });
+
+      // Transition logic
+      if (consultantResponse.readyForPrd) {
+        if (intake.consultantPhase === 'DISCOVER') {
+          intake.consultantPhase = 'CONVERGE';
+          // Continue loop — CONVERGE gives one more exchange to confirm
+        } else {
+          intake.consultantPhase = 'PRD_DRAFT';
+        }
+      }
+    }
+
+    // Phase PRD_DRAFT: Generate proposal and PRD
+    intake.consultantPhase = 'PRD_DRAFT';
+    await this.persist();
+
+    this.broadcast('status', {
+      status: 'intake',
+      message: 'Generating your build plan...',
+      stepNumber: 0,
+      totalSteps: 0,
+      activePhase: 'define',
+      checkpointState: 'running',
+    });
+
+    // Convert transcript to synthetic IntakeAnswer[] for existing generators
+    const syntheticAnswers: IntakeAnswer[] = intake.transcript
+      .filter((t) => t.role === 'user')
+      .map((t, i) => ({
+        questionId: `conversation_${i}`,
+        selectedOption: t.content,
+        freeformNote: t.content,
+      }));
+
+    if (intake.extractedRequirements?.problemStatement) {
+      syntheticAnswers.push({
+        questionId: 'problem_statement',
+        selectedOption: intake.extractedRequirements.problemStatement,
+      });
+    }
+    if (intake.extractedRequirements?.users?.length) {
+      syntheticAnswers.push({
+        questionId: 'target_users',
+        selectedOption: intake.extractedRequirements.users.join(', '),
+      });
+    }
+    intake.answers = [...intake.answers, ...syntheticAnswers];
+
+    // Synthesis message
     const synthesisMessage = await this.generateSynthesisMessage(
       this.state.instruction,
       intake.answers
     );
-    this.broadcast('output', { message: synthesisMessage });
+    this.broadcast('output', { content: synthesisMessage });
     await this.persist();
 
-    // Act 3: Generate user-facing proposal and canonical PRD in parallel.
-    // The proposal is shown to the user; the PRD is hidden and used by the build engine.
+    // Generate proposal + PRD in parallel (reuse existing methods)
     const [proposal, prd] = await Promise.all([
       this.generateUserFacingProposal(this.state.instruction, intake.answers, 0),
       this.generateCanonicalPrd(classification, intake.answers),
     ]);
 
-    // Sync price from PRD into proposal
     proposal.priceCents = prd.priceCents;
+
+    // Inject conversation-derived assumptions into proposal
+    if (intake.assumptions && intake.assumptions.length > 0) {
+      const conversationalAssumptions = intake.assumptions
+        .filter((a) => !a.confirmed)
+        .map((a) => a.assumption);
+      proposal.ourAssumptions = [
+        ...new Set([...(proposal.ourAssumptions || []), ...conversationalAssumptions]),
+      ];
+    }
+
     intake.userFacingProposal = proposal;
     intake.canonicalPrd = prd;
+    intake.consultantPhase = 'PRD_REVIEW';
+    intake.prdVersion = (intake.prdVersion || 0) + 1;
     await this.persist();
 
-    // Proposal revision loop — user can request changes before approving
+    // Phase PRD_REVIEW: Existing approval/revision loop
     let proposalAction = '';
     while (proposalAction !== 'approve') {
       this.broadcast('intake_prd_review', {
@@ -3136,7 +3410,6 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
         const revisionNote = (intake as IntakeState & { pendingRevisionNote?: string }).pendingRevisionNote || '';
         intake.proposalRevisions = (intake.proposalRevisions || 0) + 1;
 
-        // Incorporate revision note as a new answer so both docs update with it
         intake.answers.push({
           questionId: `revision_${intake.proposalRevisions}`,
           selectedOption: revisionNote,
@@ -3153,7 +3426,9 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
         await this.persist();
       }
     }
-    // ── End consultative intake ──────────────────────────────────────────────
+
+    intake.consultantPhase = 'APPROVED';
+    // ── End conversational consultative intake ──────────────────────────────
   }
 
   // ─── PRD STUDIO INTAKE ─────────────────────────────────────────────────────
@@ -3901,6 +4176,34 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       intake.pendingPhaseAction = null;
       this.handleIterativeUpdate(feedback).catch(() => {});
       if (this.intakeResolver) this.intakeResolver({ type: 'phase_revise' });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+
+    if (actionType === 'message' && typeof body.text === 'string') {
+      const text = String(body.text).slice(0, 5000);
+      if (!intake.transcript) intake.transcript = [];
+      intake.transcript.push({
+        role: 'user',
+        content: text,
+        timestamp: new Date().toISOString(),
+      });
+      await this.persist();
+      if (this.intakeResolver) {
+        this.intakeResolver({ type: 'message', text });
+      } else {
+        console.log('message_without_resolver', { taskId: this.state!.taskId, restarting: true });
+        this.ctx.waitUntil(this.execute());
+      }
+      return new Response(JSON.stringify({ ok: true }));
+    }
+
+    if (actionType === 'generate_prd') {
+      if (this.intakeResolver) {
+        this.intakeResolver({ type: 'generate_prd' });
+      } else {
+        console.log('generate_prd_without_resolver', { taskId: this.state!.taskId, restarting: true });
+        this.ctx.waitUntil(this.execute());
+      }
       return new Response(JSON.stringify({ ok: true }));
     }
 

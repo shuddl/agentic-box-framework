@@ -360,6 +360,16 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
+      onIntakeConsultantState: (data) => {
+        if (!mounted) return;
+        useStore.getState().setConsultantState({
+          phase: data.phase as string,
+          requirements: data.requirements as Record<string, unknown>,
+          assumptions: data.assumptions as Array<{ field: string; assumption: string; confirmed: boolean }>,
+          turnCount: data.turnCount as number,
+        });
+      },
+
       onBuildApprovalRequired: (data) => {
         if (!mounted) return;
         addMessage(projectId, {
