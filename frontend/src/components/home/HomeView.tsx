@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useStore } from '@/store';
-import { listGoals, createGoal } from '@/lib/api';
+import { listGoals, createGoal, listTemplates, type AppTemplate } from '@/lib/api';
 import ChatInput from '@/components/builder/ChatInput';
 import ProjectCard from './ProjectCard';
 import TopBar from '@/components/builder/TopBar';
@@ -86,6 +86,8 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [inputValue, setInputValue] = useState('');
   const [showAuthGate, setShowAuthGate] = useState(false);
+  // API-sourced templates — falls back to STARTER_PROMPTS if empty or errored
+  const [templates, setTemplates] = useState<AppTemplate[]>([]);
 
   // Always call useAuth unconditionally (Rules of Hooks).
   // When clerkEnabled=false the result is ignored and isSignedIn defaults to true.
@@ -126,6 +128,12 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
     })();
     return () => { cancelled = true; };
   }, [setProjects]);
+
+  // Fetch templates from the API on mount.
+  // Errors are silently swallowed — the UI falls back to STARTER_PROMPTS.
+  useEffect(() => {
+    listTemplates().then(setTemplates).catch(() => {});
+  }, []);
 
   const handleCreate = async (message: string, goalType?: GoalType) => {
     // Auth gate: if not signed in, show sign-in prompt instead of creating
@@ -229,7 +237,10 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
             />
           </div>
 
-          {/* ICP-tuned starter prompt chips — shown when input is empty */}
+          {/* ICP-tuned starter prompt chips — shown when input is empty.
+              Source: API templates when available, STARTER_PROMPTS as fallback.
+              Performance: both data sources are available synchronously or near-instantly,
+              so no loading state is shown — chips just appear when templates load. */}
           {!inputValue.trim() && (
             <div
               className="flex flex-wrap items-center gap-2 w-full animate-stagger-up"
@@ -238,7 +249,10 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
               <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-tertiary)] mr-1">
                 Try:
               </span>
-              {STARTER_PROMPTS.map((s) => (
+              {(templates.length > 0
+                ? templates.map((t) => ({ label: t.name, prompt: t.promptTemplate }))
+                : STARTER_PROMPTS
+              ).map((s) => (
                 <button
                   key={s.label}
                   onClick={() => handleStarterPromptClick(s.prompt)}

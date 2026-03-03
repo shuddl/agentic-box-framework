@@ -170,7 +170,9 @@ export async function createGoal(
   } = {
     providerKeysRequired: [],
     deployTarget: 'cloudflare_managed',
-  }
+  },
+  /** Optional: slug of a task_template to associate with this goal */
+  templateSlug?: string
 ): Promise<CreateGoalResponse> {
   return request<CreateGoalResponse>('/api/tasks', {
     method: 'POST',
@@ -180,6 +182,7 @@ export async function createGoal(
       goalType,
       checkpointMode,
       requirements,
+      ...(templateSlug ? { templateSlug } : {}),
     }),
   });
 }
@@ -667,6 +670,31 @@ export async function getGoal(id: string) {
 
 export async function cancelGoal(id: string) {
   return request(`/api/tasks/${id}`, { method: 'DELETE' });
+}
+
+// ---------------------------------------------------------------------------
+// Templates
+// ---------------------------------------------------------------------------
+
+export interface AppTemplate {
+  id: string;
+  name: string;
+  slug: string;
+  category: string;
+  description: string;
+  promptTemplate: string;
+  estimatedSteps: number;
+  estimatedSeconds: number;
+  usageCount: number;
+}
+
+/**
+ * Fetch public templates from the API.
+ * Returns an empty array on any error so callers can fall back gracefully.
+ */
+export async function listTemplates(): Promise<AppTemplate[]> {
+  const result = await request<{ templates: AppTemplate[] }>('/api/templates');
+  return result.templates ?? [];
 }
 
 export interface BuildComment {
