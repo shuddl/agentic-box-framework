@@ -5621,6 +5621,28 @@ ${runtimeConfig?.externalApis?.length
 - Display external data alongside app data where relevant
 `
   : ''}
+${runtimeConfig?.payments?.enabled
+  ? `PAYMENTS (Stripe):
+- This app accepts payments via Stripe Checkout
+- To start a payment: POST /api/_payments/create-checkout with { productId, successUrl, cancelUrl }
+- The response contains a { url } — redirect the user to that URL to complete payment
+- Available products: ${JSON.stringify(runtimeConfig.payments.products.map(p => ({ id: p.id, name: p.name, price: '$' + (p.priceCents / 100).toFixed(2), mode: p.mode })))}
+- Add a "Buy" or "Subscribe" button for each product
+- Show a payment success page when user returns to successUrl
+- List past transactions with: GET /api/_payments/transactions
+`
+  : ''}
+${runtimeConfig?.realtime?.channels?.length
+  ? `REAL-TIME UPDATES:
+- This app has live data updates via WebSocket
+- Connect: const ws = new WebSocket(\`wss://\${location.host}/\${previewId}/ws?channel=CHANNEL_ID\`);
+- Available channels: ${JSON.stringify(runtimeConfig.realtime.channels.map(c => ({ id: c.id, table: c.table, events: c.events })))}
+- On message: ws.onmessage = (e) => { const event = JSON.parse(e.data); /* { type, table, data } */ }
+- Auto-refresh the relevant list/table when a real-time event arrives
+- Show a connection status indicator (green dot = connected, red = disconnected)
+- Reconnect automatically on disconnect with exponential backoff
+`
+  : ''}
 UI REQUIREMENTS:
 - Forms for creating and editing records — with input validation (required fields, format checks)
 - List/table views for browsing records with search/filter
