@@ -19,13 +19,6 @@ const STATUS_LABELS: Record<string, string> = {
   paused: 'Paused',
 };
 
-const TYPE_COLORS: Record<string, string> = {
-  build: 'bg-[var(--accent-soft)] text-[var(--accent)]',
-  grow: 'bg-[var(--success-soft)] text-[var(--success)]',
-  operate: 'bg-[var(--warning-soft)] text-[var(--warning)]',
-  custom: 'bg-[var(--surface)] text-[var(--text-secondary)]',
-};
-
 export default function ProjectCard({ project }: ProjectCardProps) {
   const setSelectedProject = useStore((s) => s.setSelectedProject);
   const setPreviewUrl = useStore((s) => s.setPreviewUrl);
@@ -43,41 +36,53 @@ export default function ProjectCard({ project }: ProjectCardProps) {
   return (
     <button
       onClick={handleClick}
-      className="group flex flex-col gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg-secondary)] p-4 text-left transition-all hover:border-[var(--border-hover)] hover:bg-[var(--bg-tertiary)] hover:shadow-lg hover:shadow-black/10 hover:scale-[1.01]"
+      className="group relative flex flex-col gap-3 border-2 border-[var(--border)] bg-[var(--bg-secondary)] p-4 text-left transition-all duration-150 hover:border-[var(--border-strong)] hover:-translate-x-0.5 hover:-translate-y-0.5 active:translate-x-0 active:translate-y-0 active:scale-[0.98]"
     >
       {/* Header row */}
       <div className="flex items-start justify-between gap-2">
-        <h3 className="text-sm font-medium text-[var(--text-primary)] line-clamp-2 leading-snug">
+        <h3 className="text-sm font-medium text-[var(--text-primary)] line-clamp-2 leading-snug tracking-tight">
           {project.title || project.description?.slice(0, 60) || 'Untitled'}
         </h3>
         {isActive && (
-          <div className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)] animate-pulse-dot mt-1" />
+          <div className="h-2.5 w-2.5 shrink-0 bg-[var(--accent)] animate-pulse-dot mt-0.5" />
         )}
       </div>
 
-      {/* Type badge + time */}
-      <div className="flex items-center gap-2">
-        <span className={`rounded-md px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider ${TYPE_COLORS[project.type] || TYPE_COLORS.custom}`}>
+      {/* Type badge + time — monospaced */}
+      <div className="flex items-center gap-3">
+        <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--accent)]">
           {project.type}
         </span>
-        <span className="text-[10px] text-[var(--text-tertiary)]">{timeAgo}</span>
+        <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-tertiary)]">
+          {timeAgo}
+        </span>
       </div>
 
-      {/* Progress bar */}
+      {/* Progress bar — hard edges */}
       {project.progress > 0 && (
-        <div className="h-1 w-full rounded-full bg-[var(--surface)]">
+        <div className="h-0.5 w-full bg-[var(--border)]">
           <div
-            className="h-full rounded-full bg-[var(--accent)] transition-all duration-500"
+            className="h-full bg-[var(--text-primary)] transition-all duration-500"
             style={{ width: `${Math.min(100, project.progress)}%` }}
           />
         </div>
       )}
 
-      {/* Status */}
-      <span className="text-[10px] text-[var(--text-tertiary)]">
+      {/* Status — monospaced */}
+      <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-tertiary)]">
         {STATUS_LABELS[project.status] || project.status}
-        {project.currentStep && ` — ${project.currentStep}`}
+        {project.currentStep && ` / ${project.currentStep}`}
       </span>
+
+      {/* Hover arrow indicator */}
+      <div className="flex justify-end">
+        <svg
+          width="14" height="14" viewBox="0 0 14 14" fill="none"
+          className="text-[var(--text-tertiary)] transition-all group-hover:text-[var(--accent)] group-hover:translate-x-0.5"
+        >
+          <path d="M3 7h8M8 4l3 3-3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
+        </svg>
+      </div>
     </button>
   );
 }
@@ -85,10 +90,10 @@ export default function ProjectCard({ project }: ProjectCardProps) {
 function formatTimeAgo(dateStr: string): string {
   const diff = Date.now() - new Date(dateStr).getTime();
   const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 1) return 'now';
+  if (mins < 60) return `${mins}m`;
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
+  if (hours < 24) return `${hours}h`;
   const days = Math.floor(hours / 24);
-  return `${days}d ago`;
+  return `${days}d`;
 }

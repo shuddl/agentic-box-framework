@@ -13,12 +13,13 @@ export interface DeckSlideSpec {
   lintIssues: string[];
 }
 
-export type ActiveModule = 'default' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate';
+export type ActiveModule = 'default' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate' | 'image_generator';
 
 interface BuilderState {
   // View state
   selectedProjectId: string | null;
   previewMode: 'preview' | 'code';
+  mobilePane: 'chat' | 'preview';
   activeTheme: DesignPhilosophy | null;
   activeModule: ActiveModule;
 
@@ -40,10 +41,12 @@ interface BuilderState {
   // Preview
   previewUrl: string | null;
   previewLoading: boolean;
+  buildVersion: number | null;
 
   // Actions: view
   setSelectedProject: (id: string | null) => void;
   setPreviewMode: (mode: 'preview' | 'code') => void;
+  setMobilePane: (pane: 'chat' | 'preview') => void;
   setActiveTheme: (theme: DesignPhilosophy | null) => void;
 
   // Actions: projects
@@ -65,6 +68,7 @@ interface BuilderState {
   setConnected: (connected: boolean) => void;
   setPreviewUrl: (url: string | null) => void;
   setPreviewLoading: (loading: boolean) => void;
+  setBuildVersion: (v: number | null) => void;
 
   // Actions: deck workspace
   setActiveModule: (module: ActiveModule) => void;
@@ -75,6 +79,7 @@ interface BuilderState {
 export const useStore = create<BuilderState>((set) => ({
   selectedProjectId: null,
   previewMode: 'preview',
+  mobilePane: 'chat',
   activeTheme: null,
   activeModule: 'default',
   projects: [],
@@ -83,10 +88,12 @@ export const useStore = create<BuilderState>((set) => ({
   isConnected: false,
   previewUrl: null,
   previewLoading: false,
+  buildVersion: null,
   deckSlides: [],
 
-  setSelectedProject: (id) => set({ selectedProjectId: id }),
+  setSelectedProject: (id) => set({ selectedProjectId: id, previewUrl: null, previewLoading: false, buildVersion: null }),
   setPreviewMode: (mode) => set({ previewMode: mode }),
+  setMobilePane: (pane) => set({ mobilePane: pane }),
   setActiveTheme: (theme) => set({ activeTheme: theme }),
 
   setProjects: (projects) => set({ projects }),
@@ -139,6 +146,7 @@ export const useStore = create<BuilderState>((set) => ({
   setConnected: (connected) => set({ isConnected: connected }),
   setPreviewUrl: (url) => set({ previewUrl: url }),
   setPreviewLoading: (loading) => set({ previewLoading: loading }),
+  setBuildVersion: (v) => set({ buildVersion: v }),
 
   setActiveModule: (module) => set({ activeModule: module }),
   setDeckSlides: (slides) => set({ deckSlides: slides }),

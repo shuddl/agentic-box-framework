@@ -16,8 +16,21 @@ const geistMono = localFont({
 });
 
 export const metadata: Metadata = {
-  title: 'AgentBox',
-  description: 'Build, grow, and operate — powered by AI.',
+  title: 'AgentBox — Build, Grow, Operate',
+  description: 'Describe your idea. AgentBox will plan, build, and deploy it — powered by AI.',
+  metadataBase: new URL('https://box.j--a.net'),
+  openGraph: {
+    title: 'AgentBox — Build, Grow, Operate',
+    description: 'Describe your idea. AgentBox will plan, build, and deploy it — powered by AI.',
+    url: 'https://box.j--a.net',
+    siteName: 'AgentBox',
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'AgentBox — Build, Grow, Operate',
+    description: 'Describe your idea. AgentBox will plan, build, and deploy it — powered by AI.',
+  },
 };
 export const runtime = 'edge';
 
@@ -31,7 +44,7 @@ export default function RootLayout({
   const themeScript = `(function(){try{var t=localStorage.getItem('agentbox-theme');if(t)document.documentElement.setAttribute('data-theme',t);}catch(e){}})();`;
 
   const inner = (
-    <html lang="en" className="dark">
+    <html lang="en">
       {/* eslint-disable-next-line @next/next/no-sync-scripts */}
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
@@ -44,5 +57,14 @@ export default function RootLayout({
 
   if (!clerkEnabled) return inner;
 
-  return <ClerkProvider>{inner}</ClerkProvider>;
+  return (
+    <ClerkProvider
+      signInUrl="/sign-in"
+      signUpUrl="/sign-up"
+      signInFallbackRedirectUrl="/"
+      signUpFallbackRedirectUrl="/"
+    >
+      {inner}
+    </ClerkProvider>
+  );
 }

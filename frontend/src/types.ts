@@ -186,6 +186,39 @@ export interface PhaseCheckpointData {
   previewUrl?: string;
 }
 
+export interface IntegrationLineItem {
+  type: string;
+  label: string;
+  description: string;
+  monthlyCents: number;
+  included: boolean;
+  requiresUserKey: boolean;
+}
+
+export interface UserFacingProposal {
+  productName: string;
+  theIdea: string;
+  whoItsFor: string;
+  whatItDoes: string[];
+  notIncluded: Array<{ item: string; reason: string }>;
+  howWeWillBuildIt: string[];
+  whatSuccessLooksLike: string;
+  ourAssumptions: string[];
+  priceCents: number;
+  integrations?: IntegrationLineItem[];
+  addOnMonthlyCents?: number;
+  basePriceCents?: number;
+  totalMonthlyCents?: number;
+  // Build plan fields — structured artifact from Round 2 discovery
+  workflowBefore?: string;
+  workflowAfter?: string;
+  dataSources?: string[];
+  coreFeatures?: string[];
+  risks?: Array<{ risk: string; mitigation: string }>;
+  mvpScope?: string;
+  nextSteps?: string[];
+}
+
 // === Builder UI types (new) ===
 
 export type ChatMessageType =
@@ -198,6 +231,7 @@ export type ChatMessageType =
   | 'variants'
   | 'intake_question'
   | 'intake_prd_review'
+  | 'build_approval'
   | 'phase_checkpoint';
 
 export interface BuildStep {
@@ -231,8 +265,17 @@ export interface ChatMessage {
   intakeRound?: number;
   intakeTotalRounds?: number;
   intakePrd?: CanonicalPrd;
+  intakeProposal?: UserFacingProposal;
   intakePriceCents?: number;
   intakeIsSmartShortcut?: boolean;
   phaseCheckpoint?: PhaseCheckpointData;
+  // Build approval checkpoint
+  buildApproval?: {
+    message: string;
+    totalSteps: number;
+  };
+  // Completion fields
+  hasPdf?: boolean;
+  taskIdForPdf?: string;
   timestamp: string;
 }

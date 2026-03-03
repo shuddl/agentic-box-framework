@@ -12,6 +12,7 @@ import DeckWorkspace from './workspaces/DeckWorkspace';
 import PrdWorkspace from './workspaces/PrdWorkspace';
 import GrowthWorkspace from './workspaces/GrowthWorkspace';
 import OperateWorkspace from './workspaces/OperateWorkspace';
+import ImageGenerator from './workspaces/ImageGenerator';
 import type { ChatMessage } from '@/types';
 
 interface BuilderViewProps {
@@ -24,11 +25,11 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
   const addMessage = useStore((s) => s.addMessage);
   const activeModule = useStore((s) => s.activeModule);
   const deckSlides = useStore((s) => s.deckSlides);
+  const mobilePane = useStore((s) => s.mobilePane);
   const project = projects.find((p) => p.id === selectedProjectId);
 
   const { ratio, containerRef, onMouseDown } = useSplitPane();
 
-  // Attach SSE stream
   useStreamToChat(selectedProjectId);
 
   const isActive = project && !['completed', 'failed'].includes(project.status);
@@ -37,7 +38,6 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
     async (message: string) => {
       if (!selectedProjectId) return;
 
-      // Add user message to chat
       addMessage(selectedProjectId, {
         id: `user_${Date.now()}`,
         projectId: selectedProjectId,
@@ -46,7 +46,6 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
         timestamp: new Date().toISOString(),
       });
 
-      // Send as comment to the backend (queued for next checkpoint or applied immediately)
       try {
         await createGoalComment(selectedProjectId, message, 'note');
       } catch {
@@ -59,11 +58,8 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
   const handleSlideAction = useCallback(
     (slideIndex: number, action: string) => {
       if (!selectedProjectId) return;
-      // Send slide action as a comment so the backend can process it
       const message = `[slide-action] slide=${slideIndex} action=${action}`;
-      createGoalComment(selectedProjectId, message, 'change_request').catch(() => {
-        // Action failed silently; user can retry
-      });
+      createGoalComment(selectedProjectId, message, 'change_request').catch(() => {});
     },
     [selectedProjectId],
   );
@@ -72,14 +68,17 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
     if (activeModule === 'pitch_deck' && deckSlides.length > 0) {
       return <DeckWorkspace slides={deckSlides} onSlideAction={handleSlideAction} />;
     }
-    if (activeModule === 'prd_studio') {
-      return <PrdWorkspace prdMarkdown="" taskId={selectedProjectId!} evaluatorScores={{}} />;
+    if (activeModule === 'prd_studio' && selectedProjectId) {
+      return <PrdWorkspace prdMarkdown="" taskId={selectedProjectId} evaluatorScores={{}} />;
     }
     if (activeModule === 'growth_lab') {
       return <GrowthWorkspace funnelStages={[]} biggestDropOff="" experiments={[]} onLogResult={() => {}} />;
     }
-    if (activeModule === 'deploy_operate') {
-      return <OperateWorkspace taskId={selectedProjectId!} slos={[]} checklist={[]} playbooks={[]} />;
+    if (activeModule === 'deploy_operate' && selectedProjectId) {
+      return <OperateWorkspace taskId={selectedProjectId} slos={[]} checklist={[]} playbooks={[]} />;
+    }
+    if (activeModule === 'image_generator') {
+      return <ImageGenerator />;
     }
     return <PreviewPane />;
   };
@@ -91,9 +90,10 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
         clerkEnabled={clerkEnabled}
       />
 
-      <div ref={containerRef} className="flex flex-1 overflow-hidden">
+      {/* Desktop: side-by-side split pane */}
+      <div ref={containerRef} className="hidden md:flex flex-1 overflow-hidden">
         {/* Chat pane */}
-        <div style={{ width: `${ratio * 100}%` }} className="shrink-0">
+        <div style={{ width: `${ratio * 100}%` }} className="shrink-0 animate-slide-in-left">
           {selectedProjectId && (
             <ChatPane
               projectId={selectedProjectId}
@@ -109,10 +109,29 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
           className="split-divider w-1 shrink-0"
         />
 
-        {/* Right pane — routes by module */}
-        <div className="flex-1 overflow-hidden bg-[var(--bg-secondary)]">
+        {/* Right pane */}
+        <div className="flex-1 overflow-hidden bg-[var(--bg-secondary)] animate-slide-in-right">
           {renderWorkspace()}
         </div>
+      </div>
+
+      {/* Mobile: stacked with toggle */}
+      <div className="flex md:hidden flex-1 overflow-hidden">
+        {mobilePane === 'chat' ? (
+          <div className="flex-1">
+            {selectedProjectId && (
+              <ChatPane
+                projectId={selectedProjectId}
+                onSend={handleSend}
+                isStreaming={isActive}
+              />
+            )}
+          </div>
+        ) : (
+          <div className="flex-1 overflow-hidden bg-[var(--bg-secondary)]">
+            {renderWorkspace()}
+          </div>
+        )}
       </div>
     </div>
   );

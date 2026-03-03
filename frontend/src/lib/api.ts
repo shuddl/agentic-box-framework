@@ -738,6 +738,12 @@ export async function replanGoal(goalId: string, prdDelta: string): Promise<{ ac
   });
 }
 
+export async function rollbackVersion(goalId: string): Promise<{ success: boolean; version: number }> {
+  return request(`/api/tasks/${goalId}/rollback`, {
+    method: 'POST',
+  });
+}
+
 export interface DeliverableItem {
   id: string;
   taskId: string;
@@ -1007,6 +1013,12 @@ interface StreamHandlers {
     previewUrl: string;
     changedFiles: string[];
     explanation: string;
+    version?: number;
+  }) => void;
+  onVersionRollback?: (data: {
+    previewUrl: string;
+    rolledBackTo: number;
+    reason: string;
   }) => void;
   onVariantsReady?: (data: {
     variantGroupId: string;
@@ -1034,10 +1046,18 @@ interface StreamHandlers {
     progress?: string;
   }) => void;
   onIntakePrdReview?: (data: {
-    prd: unknown;
-    summary: string;
+    prd?: unknown;
+    proposal?: unknown;
+    summary?: string;
     priceCents: number;
-    isSmartShortcut: boolean;
+    isSmartShortcut?: boolean;
+  }) => void;
+  onBuildApprovalRequired?: (data: {
+    plan: unknown;
+    totalSteps: number;
+    cycle: number;
+    maxCycles: number;
+    message: string;
   }) => void;
   onPhaseCheckpoint?: (data: {
     phase: number;
@@ -1114,7 +1134,7 @@ interface StreamHandlers {
 
 export function streamGoal(goalId: string, handlers: StreamHandlers): () => void {
   let closed = false;
-  let eventSource: EventSource | null = null;
+  let abortController: AbortController | null = null;
   let reconnectAttempt = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   const recentSignatures = new Set<string>();
@@ -1133,341 +1153,162 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
   const close = () => {
     closed = true;
     if (reconnectTimer) clearTimeout(reconnectTimer);
-    if (eventSource) {
-      eventSource.close();
-      eventSource = null;
+    if (abortController) {
+      abortController.abort();
+      abortController = null;
     }
   };
 
-  const connect = () => {
+  /* SSE event→handler dispatch map */
+  type HandlerEntry = { key: keyof StreamHandlers; fallback: unknown; dedup?: boolean };
+  const eventMap: Record<string, HandlerEntry> = {
+    status: { key: 'onStatus', fallback: { status: 'pending' }, dedup: true },
+    plan: { key: 'onPlan', fallback: { plan: { steps: [] } }, dedup: true },
+    step: { key: 'onStep', fallback: { stepNumber: 0, totalSteps: 0, action: 'unknown', status: 'running', description: '' }, dedup: true },
+    output: { key: 'onOutput', fallback: { content: '' } },
+    artifact: { key: 'onArtifact', fallback: { id: '', filename: 'artifact', size: 0 }, dedup: true },
+    preview: { key: 'onPreview', fallback: { previewId: '', previewUrl: '', status: 'building', files: [] }, dedup: true },
+    human_task: { key: 'onHumanTask', fallback: { id: '', goalId, goalTitle: '', task: '', reason: '', context: '', afterCompletion: '', priority: 'medium', timeSensitive: false, status: 'pending', createdAt: new Date().toISOString() }, dedup: true },
+    checkpoint_reached: { key: 'onCheckpoint', fallback: { checkpointId: '', phase: 'execute', status: 'awaiting_input', pendingCommentCount: 0 }, dedup: true },
+    comment_queued: { key: 'onCommentQueued', fallback: { commentId: '', message: '', intent: 'note', queuedAt: new Date().toISOString(), applyAt: 'next_checkpoint' }, dedup: true },
+    replan_applied: { key: 'onReplanApplied', fallback: { checkpointId: '', phase: 'execute', appliedChangeCount: 0, summary: 'Replan applied', newTotalSteps: 0 }, dedup: true },
+    demo_stage_ready: { key: 'onDemoStageReady', fallback: { stage: '', status: 'ready' }, dedup: true },
+    secrets_missing: { key: 'onSecretsMissing', fallback: { requiredProviders: [], missingProviders: [], message: 'Missing secrets' }, dedup: true },
+    coordinator_status: { key: 'onCoordinatorStatus', fallback: { status: 'running', summary: 'Coordinator update' }, dedup: true },
+    coordinator_escalation: { key: 'onCoordinatorEscalation', fallback: { status: 'BLOCKED' }, dedup: true },
+    node_started: { key: 'onNodeStarted', fallback: { stepNumber: 0, action: 'generate' }, dedup: true },
+    node_evaluated: { key: 'onNodeEvaluated', fallback: { stepNumber: 0, action: 'generate', score: 0, minScore: 0, passed: false }, dedup: true },
+    node_failed_quality_gate: { key: 'onNodeFailedQualityGate', fallback: { stepNumber: 0, action: 'generate', score: 0, minScore: 0, summary: 'Quality gate failed' }, dedup: true },
+    node_retried: { key: 'onNodeRetried', fallback: { stepNumber: 0, action: 'generate', attempt: 1, reason: 'retry' }, dedup: true },
+    runtime_policy_violation: { key: 'onRuntimePolicyViolation', fallback: { stepNumber: 0, action: 'generate', reason: 'Runtime policy violation' }, dedup: true },
+    preview_updated: { key: 'onPreviewUpdated', fallback: { previewUrl: '', changedFiles: [], explanation: '' }, dedup: true },
+    version_rollback: { key: 'onVersionRollback', fallback: { previewUrl: '', rolledBackTo: 0, reason: '' }, dedup: true },
+    variants_ready: { key: 'onVariantsReady', fallback: { variantGroupId: '', variants: [] }, dedup: true },
+    intake_question: { key: 'onIntakeQuestion', fallback: { round: 1, totalRounds: 1, questions: [], progress: '' }, dedup: true },
+    intake_prd_review: { key: 'onIntakePrdReview', fallback: { prd: null, proposal: undefined, summary: '', priceCents: 0, isSmartShortcut: false }, dedup: true },
+    build_approval_required: { key: 'onBuildApprovalRequired', fallback: { plan: null, totalSteps: 0, cycle: 1, maxCycles: 1, message: 'Plan ready — approve to start building.' }, dedup: true },
+    phase_checkpoint: { key: 'onPhaseCheckpoint', fallback: { phase: 0, phaseName: '', criteria: [], overallStatus: 'pass' }, dedup: true },
+    theme_selected: { key: 'onThemeSelected', fallback: { philosophy: '' } },
+    pdf_ready: { key: 'onPdfReady', fallback: { downloadUrl: '' }, dedup: true },
+    narrative_conflicts: { key: 'onNarrativeConflicts', fallback: { conflicts: [], coherenceScore: 0 }, dedup: true },
+    investor_report_card: { key: 'onInvestorReportCard', fallback: { slideRatings: [], dominantObjection: '', overallCredibility: 0, raiseSuccessProbability: 0, postRewriteProbability: 0 }, dedup: true },
+    deck_outline_ready: { key: 'onDeckOutlineReady', fallback: { outline: [] }, dedup: true },
+    deck_research_ready: { key: 'onDeckResearchReady', fallback: { research: [] }, dedup: true },
+    deck_slide_draft: { key: 'onDeckSlideDraft', fallback: { slide: { index: 0, slideType: '', headline: '', bullets: [], visualSlot: '', speakerNotes: '', citations: [], lintStatus: 'pass', lintIssues: [] }, slideIndex: 0 } },
+    deck_design_lint: { key: 'onDeckDesignLint', fallback: { warnings: [], fixesApplied: [], requiresInput: false }, dedup: true },
+    export_progress: { key: 'onExportProgress', fallback: { exportId: '', format: 'pdf', percent: 0 } },
+    share_published: { key: 'onSharePublished', fallback: { shareUrl: '' }, dedup: true },
+    share_telemetry_update: { key: 'onShareTelemetryUpdate', fallback: { shareId: '', views: 0, avgTimeSeconds: 0 } },
+    prd_outline_ready: { key: 'onPrdOutlineReady', fallback: { sections: [] }, dedup: true },
+    prd_draft_ready: { key: 'onPrdDraftReady', fallback: { prdMarkdown: '' }, dedup: true },
+    scope_risks_ready: { key: 'onScopeRisksReady', fallback: { risks: [], scopeWarnings: [] }, dedup: true },
+    pricing_ready: { key: 'onPricingReady', fallback: { estimatedCostCents: 0 }, dedup: true },
+    funnel_diagnosis_ready: { key: 'onFunnelDiagnosisReady', fallback: { funnelStages: [], biggestDropOff: '', diagnosis: '' }, dedup: true },
+    experiment_plan_ready: { key: 'onExperimentPlanReady', fallback: { experiments: [] }, dedup: true },
+    instrumentation_tasks_ready: { key: 'onInstrumentationTasksReady', fallback: { tasks: [] }, dedup: true },
+    runbook_ready: { key: 'onRunbookReady', fallback: { runbookUrl: '', sections: [] }, dedup: true },
+    deploy_plan_ready: { key: 'onDeployPlanReady', fallback: { checklist: [] }, dedup: true },
+    ops_checks_ready: { key: 'onOpsChecksReady', fallback: { playbooks: [], slos: [] }, dedup: true },
+  };
+
+  const dispatchEvent = (eventName: string, rawData: string) => {
     if (closed) return;
 
-    eventSource = new EventSource(`${API_BASE}/api/tasks/${goalId}/stream`);
-
-    eventSource.addEventListener('status', (e) => {
-      const data = parseEventData(e.data, { status: 'pending' });
-      if (remember('status', data)) handlers.onStatus?.(data);
-    });
-
-    eventSource.addEventListener('plan', (e) => {
-      const data = parseEventData(e.data, { plan: { steps: [] } });
-      if (remember('plan', data)) handlers.onPlan?.(data);
-    });
-
-    eventSource.addEventListener('step', (e) => {
-      const data = parseEventData(e.data, {
-        stepNumber: 0,
-        totalSteps: 0,
-        action: 'unknown',
-        status: 'running',
-        description: '',
-      });
-      if (remember('step', data)) handlers.onStep?.(data);
-    });
-
-    eventSource.addEventListener('output', (e) => {
-      handlers.onOutput?.(parseEventData(e.data, { content: '' }));
-    });
-
-    eventSource.addEventListener('artifact', (e) => {
-      const data = parseEventData(e.data, { id: '', filename: 'artifact', size: 0 });
-      if (remember('artifact', data)) handlers.onArtifact?.(data);
-    });
-
-    eventSource.addEventListener('preview', (e) => {
-      const data = parseEventData(e.data, { previewId: '', previewUrl: '', status: 'building', files: [] });
-      if (remember('preview', data)) handlers.onPreview?.(data);
-    });
-
-    eventSource.addEventListener('human_task', (e) => {
-      const data = parseEventData<HumanTaskApiItem>(e.data, {
-        id: '',
-        goalId: goalId,
-        goalTitle: '',
-        task: '',
-        reason: '',
-        context: '',
-        afterCompletion: '',
-        priority: 'medium' as const,
-        timeSensitive: false,
-        status: 'pending' as const,
-        createdAt: new Date().toISOString(),
-      });
-      if (remember('human_task', data)) handlers.onHumanTask?.(data);
-    });
-
-    eventSource.addEventListener('checkpoint_reached', (e) => {
-      const data = parseEventData(e.data, {
-        checkpointId: '',
-        phase: 'execute',
-        status: 'awaiting_input',
-        pendingCommentCount: 0,
-      });
-      if (remember('checkpoint_reached', data)) handlers.onCheckpoint?.(data);
-    });
-
-    eventSource.addEventListener('comment_queued', (e) => {
-      const data = parseEventData<{
-        commentId: string;
-        message: string;
-        intent: 'note' | 'change_request';
-        queuedAt: string;
-        applyAt: string;
-      }>(e.data, {
-        commentId: '',
-        message: '',
-        intent: 'note' as const,
-        queuedAt: new Date().toISOString(),
-        applyAt: 'next_checkpoint',
-      });
-      if (remember('comment_queued', data)) handlers.onCommentQueued?.(data);
-    });
-
-    eventSource.addEventListener('replan_applied', (e) => {
-      const data = parseEventData(e.data, {
-        checkpointId: '',
-        phase: 'execute',
-        appliedChangeCount: 0,
-        summary: 'Replan applied',
-        newTotalSteps: 0,
-      });
-      if (remember('replan_applied', data)) handlers.onReplanApplied?.(data);
-    });
-
-    eventSource.addEventListener('demo_stage_ready', (e) => {
-      const data = parseEventData(e.data, { stage: '', status: 'ready' });
-      if (remember('demo_stage_ready', data)) handlers.onDemoStageReady?.(data);
-    });
-
-    eventSource.addEventListener('secrets_missing', (e) => {
-      const data = parseEventData(e.data, {
-        requiredProviders: [],
-        missingProviders: [],
-        message: 'Missing secrets',
-      });
-      if (remember('secrets_missing', data)) handlers.onSecretsMissing?.(data);
-    });
-
-    eventSource.addEventListener('coordinator_status', (e) => {
-      const data = parseEventData(e.data, { status: 'running', summary: 'Coordinator update' });
-      if (remember('coordinator_status', data)) handlers.onCoordinatorStatus?.(data);
-    });
-
-    eventSource.addEventListener('coordinator_escalation', (e) => {
-      const data = parseEventData(e.data, { status: 'BLOCKED' });
-      if (remember('coordinator_escalation', data)) handlers.onCoordinatorEscalation?.(data);
-    });
-
-    eventSource.addEventListener('node_started', (e) => {
-      const data = parseEventData(e.data, { stepNumber: 0, action: 'generate' });
-      if (remember('node_started', data)) handlers.onNodeStarted?.(data);
-    });
-
-    eventSource.addEventListener('node_evaluated', (e) => {
-      const data = parseEventData(e.data, {
-        stepNumber: 0,
-        action: 'generate',
-        score: 0,
-        minScore: 0,
-        passed: false,
-      });
-      if (remember('node_evaluated', data)) handlers.onNodeEvaluated?.(data);
-    });
-
-    eventSource.addEventListener('node_failed_quality_gate', (e) => {
-      const data = parseEventData(e.data, {
-        stepNumber: 0,
-        action: 'generate',
-        score: 0,
-        minScore: 0,
-        summary: 'Quality gate failed',
-      });
-      if (remember('node_failed_quality_gate', data)) handlers.onNodeFailedQualityGate?.(data);
-    });
-
-    eventSource.addEventListener('node_retried', (e) => {
-      const data = parseEventData(e.data, {
-        stepNumber: 0,
-        action: 'generate',
-        attempt: 1,
-        reason: 'retry',
-      });
-      if (remember('node_retried', data)) handlers.onNodeRetried?.(data);
-    });
-
-    eventSource.addEventListener('runtime_policy_violation', (e) => {
-      const data = parseEventData(e.data, {
-        stepNumber: 0,
-        action: 'generate',
-        reason: 'Runtime policy violation',
-      });
-      if (remember('runtime_policy_violation', data)) handlers.onRuntimePolicyViolation?.(data);
-    });
-
-    eventSource.addEventListener('preview_updated', (e) => {
-      const data = parseEventData(e.data, { previewUrl: '', changedFiles: [], explanation: '' });
-      if (remember('preview_updated', data)) handlers.onPreviewUpdated?.(data);
-    });
-
-    eventSource.addEventListener('variants_ready', (e) => {
-      const data = parseEventData(e.data, { variantGroupId: '', variants: [] });
-      if (remember('variants_ready', data)) handlers.onVariantsReady?.(data);
-    });
-
-    eventSource.addEventListener('intake_question', (e) => {
-      const data = parseEventData(e.data, { round: 1, totalRounds: 1, questions: [], progress: '' });
-      if (remember('intake_question', data)) handlers.onIntakeQuestion?.(data);
-    });
-
-    eventSource.addEventListener('intake_prd_review', (e) => {
-      const data = parseEventData(e.data, { prd: null, summary: '', priceCents: 0, isSmartShortcut: false });
-      if (remember('intake_prd_review', data)) handlers.onIntakePrdReview?.(data);
-    });
-
-    eventSource.addEventListener('phase_checkpoint', (e) => {
-      const data = parseEventData(e.data, { phase: 0, phaseName: '', criteria: [], overallStatus: 'pass' });
-      if (remember('phase_checkpoint', data)) handlers.onPhaseCheckpoint?.(data);
-    });
-
-    eventSource.addEventListener('theme_selected', (e) => {
-      const data = parseEventData(e.data, { philosophy: '' });
-      handlers.onThemeSelected?.(data);
-    });
-
-    eventSource.addEventListener('pdf_ready', (e) => {
-      const data = parseEventData(e.data, { downloadUrl: '' });
-      if (remember('pdf_ready', data)) handlers.onPdfReady?.(data);
-    });
-
-    eventSource.addEventListener('narrative_conflicts', (e) => {
-      const data = parseEventData(e.data, { conflicts: [], coherenceScore: 0 });
-      if (remember('narrative_conflicts', data)) handlers.onNarrativeConflicts?.(data);
-    });
-
-    eventSource.addEventListener('investor_report_card', (e) => {
-      const data = parseEventData(e.data, {
-        slideRatings: [], dominantObjection: '', overallCredibility: 0,
-        raiseSuccessProbability: 0, postRewriteProbability: 0,
-      });
-      if (remember('investor_report_card', data)) handlers.onInvestorReportCard?.(data);
-    });
-
-    eventSource.addEventListener('deck_outline_ready', (e) => {
-      const data = parseEventData(e.data, { outline: [] });
-      if (remember('deck_outline_ready', data)) handlers.onDeckOutlineReady?.(data);
-    });
-
-    eventSource.addEventListener('deck_research_ready', (e) => {
-      const data = parseEventData(e.data, { research: [] });
-      if (remember('deck_research_ready', data)) handlers.onDeckResearchReady?.(data);
-    });
-
-    eventSource.addEventListener('deck_slide_draft', (e) => {
-      const data = parseEventData(e.data, {
-        slide: {
-          index: 0, slideType: '', headline: '', bullets: [],
-          visualSlot: '', speakerNotes: '', citations: [],
-          lintStatus: 'pass' as const, lintIssues: [],
-        },
-        slideIndex: 0,
-      });
-      handlers.onDeckSlideDraft?.(data);
-    });
-
-    eventSource.addEventListener('deck_design_lint', (e) => {
-      const data = parseEventData(e.data, { warnings: [], fixesApplied: [], requiresInput: false });
-      if (remember('deck_design_lint', data)) handlers.onDeckDesignLint?.(data);
-    });
-
-    eventSource.addEventListener('export_progress', (e) => {
-      const data = parseEventData(e.data, { exportId: '', format: 'pdf', percent: 0 });
-      handlers.onExportProgress?.(data);
-    });
-
-    eventSource.addEventListener('share_published', (e) => {
-      const data = parseEventData(e.data, { shareUrl: '' });
-      if (remember('share_published', data)) handlers.onSharePublished?.(data);
-    });
-
-    eventSource.addEventListener('share_telemetry_update', (e) => {
-      const data = parseEventData(e.data, { shareId: '', views: 0, avgTimeSeconds: 0 });
-      handlers.onShareTelemetryUpdate?.(data);
-    });
-
-    eventSource.addEventListener('prd_outline_ready', (e) => {
-      const data = parseEventData(e.data, { sections: [] });
-      if (remember('prd_outline_ready', data)) handlers.onPrdOutlineReady?.(data);
-    });
-
-    eventSource.addEventListener('prd_draft_ready', (e) => {
-      const data = parseEventData(e.data, { prdMarkdown: '' });
-      if (remember('prd_draft_ready', data)) handlers.onPrdDraftReady?.(data);
-    });
-
-    eventSource.addEventListener('scope_risks_ready', (e) => {
-      const data = parseEventData(e.data, { risks: [], scopeWarnings: [] });
-      if (remember('scope_risks_ready', data)) handlers.onScopeRisksReady?.(data);
-    });
-
-    eventSource.addEventListener('pricing_ready', (e) => {
-      const data = parseEventData(e.data, { estimatedCostCents: 0 });
-      if (remember('pricing_ready', data)) handlers.onPricingReady?.(data);
-    });
-
-    eventSource.addEventListener('funnel_diagnosis_ready', (e) => {
-      const data = parseEventData(e.data, { funnelStages: [], biggestDropOff: '', diagnosis: '' });
-      if (remember('funnel_diagnosis_ready', data)) handlers.onFunnelDiagnosisReady?.(data);
-    });
-
-    eventSource.addEventListener('experiment_plan_ready', (e) => {
-      const data = parseEventData(e.data, { experiments: [] });
-      if (remember('experiment_plan_ready', data)) handlers.onExperimentPlanReady?.(data);
-    });
-
-    eventSource.addEventListener('instrumentation_tasks_ready', (e) => {
-      const data = parseEventData(e.data, { tasks: [] });
-      if (remember('instrumentation_tasks_ready', data)) handlers.onInstrumentationTasksReady?.(data);
-    });
-
-    eventSource.addEventListener('runbook_ready', (e) => {
-      const data = parseEventData(e.data, { runbookUrl: '', sections: [] });
-      if (remember('runbook_ready', data)) handlers.onRunbookReady?.(data);
-    });
-
-    eventSource.addEventListener('deploy_plan_ready', (e) => {
-      const data = parseEventData(e.data, { checklist: [] });
-      if (remember('deploy_plan_ready', data)) handlers.onDeployPlanReady?.(data);
-    });
-
-    eventSource.addEventListener('ops_checks_ready', (e) => {
-      const data = parseEventData(e.data, { playbooks: [], slos: [] });
-      if (remember('ops_checks_ready', data)) handlers.onOpsChecksReady?.(data);
-    });
-
-    eventSource.addEventListener('complete', (e) => {
-      handlers.onComplete?.(parseEventData(e.data, { status: 'completed', totalTokens: 0, duration: 0 }));
+    if (eventName === 'complete') {
+      handlers.onComplete?.(parseEventData(rawData, { status: 'completed', totalTokens: 0, duration: 0 }));
       close();
-    });
+      return;
+    }
+    if (eventName === 'error') {
+      handlers.onError?.(parseEventData(rawData, { error: 'Stream error' }));
+      return;
+    }
 
-    eventSource.addEventListener('error', (e) => {
+    const entry = eventMap[eventName];
+    if (!entry) return;
+    const handler = handlers[entry.key] as ((data: unknown) => void) | undefined;
+    if (!handler) return;
+    const data = parseEventData(rawData, entry.fallback);
+    if (entry.dedup && !remember(eventName, data)) return;
+    handler(data);
+  };
+
+  const connect = async () => {
+    if (closed) return;
+
+    try {
+      const token = await resolveAuthToken();
       if (closed) return;
 
-      if (e instanceof MessageEvent && e.data) {
-        handlers.onError?.(parseEventData(e.data, { error: 'Stream error' }));
+      abortController = new AbortController();
+      const headers: Record<string, string> = { 'Accept': 'text/event-stream', 'x-user-id': USER_ID };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
+      const response = await fetch(`${API_BASE}/api/tasks/${goalId}/stream`, {
+        headers,
+        signal: abortController.signal,
+      });
+
+      if (closed) return;
+
+      if (!response.ok) {
+        handlers.onError?.({ error: `Stream HTTP ${response.status}` });
+        scheduleReconnect();
+        return;
       }
 
-      if (eventSource) {
-        eventSource.close();
-        eventSource = null;
+      reconnectAttempt = 0;
+
+      const reader = response.body?.getReader();
+      if (!reader) {
+        scheduleReconnect();
+        return;
       }
 
-      reconnectAttempt += 1;
-      const baseDelay = Math.min(5000, 300 * 2 ** reconnectAttempt);
-      const jitter = Math.floor(Math.random() * 250);
-      reconnectTimer = setTimeout(connect, baseDelay + jitter);
-    });
+      const decoder = new TextDecoder();
+      let buffer = '';
 
-    reconnectAttempt = 0;
+      while (!closed) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+
+        for (const part of parts) {
+          if (closed) break;
+          let currentEvent = 'message';
+          let dataLines: string[] = [];
+
+          for (const line of part.split('\n')) {
+            if (line.startsWith('event:')) {
+              currentEvent = line.slice(6).trim();
+            } else if (line.startsWith('data:')) {
+              dataLines.push(line.slice(5).trimStart());
+            }
+          }
+
+          if (dataLines.length > 0) {
+            dispatchEvent(currentEvent, dataLines.join('\n'));
+          }
+        }
+      }
+
+      if (!closed) scheduleReconnect();
+    } catch (err: unknown) {
+      if (closed) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      scheduleReconnect();
+    }
+  };
+
+  const scheduleReconnect = () => {
+    if (closed) return;
+    reconnectAttempt += 1;
+    const baseDelay = Math.min(5000, 300 * 2 ** reconnectAttempt);
+    const jitter = Math.floor(Math.random() * 250);
+    reconnectTimer = setTimeout(connect, baseDelay + jitter);
   };
 
   connect();
@@ -1655,6 +1496,35 @@ export async function getHealthChecks(taskId: string) {
 export async function triggerRedeploy(taskId: string) {
   return request<{ ok: boolean; message: string }>(`/api/tasks/${encodeURIComponent(taskId)}/redeploy`, {
     method: 'POST',
+  });
+}
+
+// ── Logo / Image generation (Design Director Middleware) ──
+export interface LogoGenerateResponse {
+  image: string; // base64
+  mimeType: string;
+  text: string;
+  philosophy: { id: string; name: string };
+  enhancedPrompt: string;
+  r2Key?: string;
+}
+
+export async function generateLogo(
+  prompt: string,
+  opts?: {
+    brandName?: string;
+    philosophyId?: string;
+    referenceImageBase64?: string;
+  }
+): Promise<LogoGenerateResponse> {
+  return request<LogoGenerateResponse>('/api/image/generate', {
+    method: 'POST',
+    body: JSON.stringify({
+      prompt,
+      ...(opts?.brandName ? { brandName: opts.brandName } : {}),
+      ...(opts?.philosophyId ? { philosophyId: opts.philosophyId } : {}),
+      ...(opts?.referenceImageBase64 ? { referenceImageBase64: opts.referenceImageBase64 } : {}),
+    }),
   });
 }
 

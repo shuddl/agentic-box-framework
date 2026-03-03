@@ -11,6 +11,8 @@ export interface AppEnv {
   REQUIRE_CLOUDFLARE_ACCESS?: string;
   ENABLE_CLERK_AUTH?: string;
   DEV_BYPASS_AUTH?: string;
+  REQUIRE_PAYMENT?: string;
+  INTEGRATIONS_ENABLED?: string;
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUDIENCE?: string;
   ACCESS_ISSUER?: string;
@@ -22,6 +24,7 @@ export interface AppEnv {
   STRIPE_SECRET_KEY?: string;
   STRIPE_PUBLISHABLE_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
+  GEMINI_API_KEY?: string;
   RELEASE_OWNER?: string;
   ROLLBACK_OWNER?: string;
 }

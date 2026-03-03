@@ -3,7 +3,7 @@ import type { AppEnv, GoalType } from './env';
 import { parseAllowedOrigins, resolveAllowedOrigin } from './env';
 import { handleStage2Route } from './stage2/routes';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { createStripeService } from './stripe';
+import { createStripeService } from './stripe-service';
 import { generateShareToken, hashViewer, isExpired, detectForwarded } from './share-links';
 import type { ShareLinkRow } from './share-links';
 import type { SlideSpec } from './pitch-deck/types';
@@ -53,10 +53,20 @@ const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const startTime = Date.now();
     try {
       const url = new URL(request.url);
       const path = url.pathname;
       let requestContext: RequestContext = { userId: 'unknown' };
+
+      // Request logging
+      console.log('incoming_request', {
+        method: request.method,
+        path,
+        origin: request.headers.get('Origin'),
+        hasAuth: !!request.headers.get('Authorization'),
+        contentType: request.headers.get('Content-Type'),
+      });
 
       if (request.method === 'OPTIONS') {
         return withCors(request, env, new Response(null, { status: 204 }));
@@ -73,7 +83,9 @@ export default {
       }
 
       try {
+        console.log('auth_start', { path, method: request.method });
         const auth = await requireAuth(request, env, path);
+        console.log('auth_result', { ok: auth.ok, userId: auth.userId, error: auth.error, elapsed: Date.now() - startTime });
         if (!auth.ok) {
           return json(request, env, { error: auth.error || 'Unauthorized' }, auth.status || 401);
         }
@@ -84,9 +96,22 @@ export default {
         }
 
         if (path === '/api/tasks' && request.method === 'POST') {
-          return handleCreateTask(request, env, ctx, requestContext);
+          console.log('route_matched', { handler: 'handleCreateTask', userId: requestContext.userId });
+          try {
+            const result = await handleCreateTask(request, env, ctx, requestContext);
+            console.log('handler_success', { handler: 'handleCreateTask', status: result.status, elapsed: Date.now() - startTime });
+            return result;
+          } catch (createErr) {
+            console.error('handleCreateTask_crash', {
+              error: createErr instanceof Error ? createErr.message : String(createErr),
+              stack: createErr instanceof Error ? createErr.stack : undefined,
+              elapsed: Date.now() - startTime,
+            });
+            throw createErr;
+          }
         }
         if (path === '/api/tasks' && request.method === 'GET') {
+          console.log('route_matched', { handler: 'handleListTasks', userId: requestContext.userId });
           return handleListTasks(request, env, requestContext);
         }
         if (path.match(/^\/api\/tasks\/[\w-]+$/) && request.method === 'GET') {
@@ -97,6 +122,12 @@ export default {
         }
         if (path.match(/^\/api\/tasks\/[\w-]+\/stream$/)) {
           return handleTaskStream(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/diag$/) && request.method === 'GET') {
+          const taskId = path.split('/')[3];
+          const orchestrator = env.TASK_ORCHESTRATOR.get(env.TASK_ORCHESTRATOR.idFromName(taskId));
+          const resp = await orchestrator.fetch(new Request('https://internal/diag', { headers: { 'x-task-id': taskId } }));
+          return withCors(request, env, new Response(await resp.text(), { status: resp.status, headers: { 'Content-Type': 'application/json' } }));
         }
         if (path.match(/^\/api\/tasks\/[\w-]+\/comments$/) && request.method === 'GET') {
           return handleListTaskComments(request, path.split('/')[3], env, requestContext);
@@ -113,8 +144,14 @@ export default {
         if (path.match(/^\/api\/tasks\/[\w-]+\/replan$/) && request.method === 'POST') {
           return handleTaskReplan(request, path.split('/')[3], env, requestContext);
         }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/rollback$/) && request.method === 'POST') {
+          return handleTaskRollback(request, path.split('/')[3], env, requestContext);
+        }
         if (path.match(/^\/api\/tasks\/[\w-]+\/files$/) && request.method === 'GET') {
           return handleListTaskFiles(request, path.split('/')[3], env, requestContext);
+        }
+        if (path.match(/^\/api\/tasks\/[\w-]+\/proposal-pdf$/) && request.method === 'GET') {
+          return handleGetProposalPdf(request, path.split('/')[3], env, requestContext);
         }
         if (path.match(/^\/api\/tasks\/[\w-]+\/files\/.+/) && request.method === 'GET') {
           const filePath = path.replace(/^\/api\/tasks\/[\w-]+\/files\//, '');
@@ -330,6 +367,11 @@ export default {
         return handleShareLinkAnalytics(request, path.split('/')[3], env, requestContext);
       }
 
+      // Image generation via Gemini
+      if (path === '/api/image/generate' && request.method === 'POST') {
+        return handleImageGenerate(request, env, requestContext);
+      }
+
       const stage2Response = await handleStage2Route(request, env, requestContext);
       if (stage2Response) {
         return withCors(request, env, stage2Response);
@@ -341,11 +383,13 @@ export default {
 
         return json(request, env, { error: 'Not found' }, 404);
       } catch (error) {
-        console.error('request_error', {
+        console.error('request_error_inner_catch', {
           path,
           method: request.method,
           userId: requestContext.userId,
           error: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack?.split('\n').slice(0, 5).join(' | ') : undefined,
+          elapsed: Date.now() - startTime,
         });
         return json(
           request,
@@ -356,10 +400,12 @@ export default {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.error('fatal_request_error', {
+      console.error('fatal_request_error_outer_catch', {
         method: request.method,
         url: request.url,
         message,
+        stack: error instanceof Error ? error.stack?.split('\n').slice(0, 5).join(' | ') : undefined,
+        elapsed: Date.now() - startTime,
       });
 
       const headers = new Headers({ 'Content-Type': 'application/json' });
@@ -390,6 +436,7 @@ async function handleCreateTask(
   ctx: ExecutionContext,
   requestContext: RequestContext
 ): Promise<Response> {
+  console.log('handleCreateTask_entry', { userId: requestContext.userId });
   const body = await readJsonBody<{
     instruction?: string;
     title?: string;
@@ -412,6 +459,12 @@ async function handleCreateTask(
     };
   }>(request);
 
+  console.log('handleCreateTask_body_parsed', {
+    hasInstruction: !!body.instruction,
+    instructionLen: body.instruction?.length,
+    goalType: body.goalType,
+    hasTitle: !!body.title,
+  });
   if (!body.instruction || body.instruction.trim().length < 10) {
     return json(request, env, { error: 'Instruction must be at least 10 characters' }, 400);
   }
@@ -508,24 +561,36 @@ async function handleCreateTask(
   const taskId = `task_${crypto.randomUUID().slice(0, 12)}`;
   const now = new Date().toISOString();
 
-  await env.DB.prepare(
-    `INSERT INTO tasks (id, user_id, goal_type, title, description, status, input_data, output_data, plan, current_step, total_steps, artifacts, execution_log, llm_tokens_used, checkpoint_mode, requirements_json, canonical_prd, active_phase, checkpoint_state, pending_comment_count, created_at, started_at, completed_at, error_message)
-     VALUES (?, ?, ?, ?, ?, 'pending', ?, '{}', NULL, 0, 0, '[]', '[]', 0, ?, ?, ?, 'define', 'idle', 0, ?, NULL, NULL, NULL)`
-  )
-    .bind(
-      taskId,
-      requestContext.userId,
-      goalType,
-      title,
-      body.instruction,
-      JSON.stringify(body.inputs || {}),
-      checkpointMode,
-      JSON.stringify(requirements),
-      body.instruction,
-      now
+  console.log('handleCreateTask_db_insert', { taskId, userId: requestContext.userId, goalType, title: title.slice(0, 40) });
+  try {
+    await env.DB.prepare(
+      `INSERT INTO tasks (id, user_id, goal_type, title, description, status, input_data, output_data, plan, current_step, total_steps, artifacts, execution_log, llm_tokens_used, checkpoint_mode, requirements_json, canonical_prd, active_phase, checkpoint_state, pending_comment_count, created_at, started_at, completed_at, error_message)
+       VALUES (?, ?, ?, ?, ?, 'pending', ?, '{}', NULL, 0, 0, '[]', '[]', 0, ?, ?, ?, 'define', 'idle', 0, ?, NULL, NULL, NULL)`
     )
-    .run();
+      .bind(
+        taskId,
+        requestContext.userId,
+        goalType,
+        title,
+        body.instruction,
+        JSON.stringify(body.inputs || {}),
+        checkpointMode,
+        JSON.stringify(requirements),
+        body.instruction,
+        now
+      )
+      .run();
+    console.log('handleCreateTask_db_success', { taskId });
+  } catch (dbErr) {
+    console.error('handleCreateTask_db_error', {
+      taskId,
+      error: dbErr instanceof Error ? dbErr.message : String(dbErr),
+      stack: dbErr instanceof Error ? dbErr.stack : undefined,
+    });
+    throw dbErr;
+  }
 
+  console.log('handleCreateTask_do_start', { taskId });
   const orchestratorId = env.TASK_ORCHESTRATOR.idFromName(taskId);
   const orchestrator = env.TASK_ORCHESTRATOR.get(orchestratorId);
 
@@ -675,7 +740,9 @@ async function handleTaskStream(
 
   const orchestratorId = env.TASK_ORCHESTRATOR.idFromName(taskId);
   const orchestrator = env.TASK_ORCHESTRATOR.get(orchestratorId);
-  const streamResponse = await orchestrator.fetch(new Request('https://internal/stream', { headers: request.headers }));
+  const streamHeaders = new Headers(request.headers);
+  streamHeaders.set('x-task-id', taskId);
+  const streamResponse = await orchestrator.fetch(new Request('https://internal/stream', { headers: streamHeaders }));
 
   return withCors(
     request,
@@ -744,6 +811,40 @@ async function handleGetTaskFile(
 
   const text = await obj.text();
   return json(request, env, { path: filePath, content: text });
+}
+
+async function handleGetProposalPdf(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const task = await env.DB.prepare(
+    'SELECT id, status FROM tasks WHERE id = ? AND user_id = ?'
+  ).bind(taskId, requestContext.userId).first<{ id: string; status: string }>();
+
+  if (!task) return json(request, env, { error: 'Task not found' }, 404);
+  if (task.status !== 'completed') {
+    return json(request, env, { error: 'PDF available after build completes' }, 400);
+  }
+
+  const orchestrator = env.TASK_ORCHESTRATOR.get(env.TASK_ORCHESTRATOR.idFromName(taskId));
+  const resp = await orchestrator.fetch(
+    new Request('https://internal/proposal-pdf', {
+      method: 'GET',
+      headers: { 'x-task-id': taskId },
+    })
+  );
+
+  if (!resp.ok) return json(request, env, { error: 'Proposal not available' }, 404);
+
+  const html = await resp.text();
+  return new Response(html, {
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Disposition': 'inline; filename="your-plan.html"',
+    },
+  });
 }
 
 async function handleListTaskComments(
@@ -843,6 +944,29 @@ async function handleCreateTaskComment(
   return json(request, env, { id, taskId, message, intent, createdAt: now }, 201);
 }
 
+async function handleTaskRollback(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const existing = await env.DB.prepare('SELECT id FROM tasks WHERE id = ? AND user_id = ?')
+    .bind(taskId, requestContext.userId)
+    .first();
+  if (!existing) return json(request, env, { error: 'Task not found' }, 404);
+
+  const orchestrator = env.TASK_ORCHESTRATOR.get(env.TASK_ORCHESTRATOR.idFromName(taskId));
+  const resp = await orchestrator.fetch(
+    new Request('https://internal/rollback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    })
+  );
+  const result = await resp.json();
+  await logMetric(env, 'rollback_count', 1, { taskId, userId: requestContext.userId });
+  return json(request, env, result, resp.status);
+}
+
 async function handleTaskIntake(
   request: Request,
   taskId: string,
@@ -859,12 +983,13 @@ async function handleTaskIntake(
   const resp = await orchestrator.fetch(
     new Request('https://internal/intake', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-task-id': taskId },
       body: JSON.stringify(body),
     })
   );
   const result = await resp.json();
-  return json(request, env, result);
+  // Propagate DO status code so frontend can distinguish errors from success
+  return json(request, env, result, resp.status);
 }
 
 async function handleCreatePaymentIntent(
@@ -923,6 +1048,15 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
     }
   }
 
+
+  if (event.type === 'payment_intent.succeeded') {
+    const pi = (event.data.object as { id?: string }).id;
+    if (pi) {
+      await env.DB.prepare(
+        'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ? AND status = ?'
+      ).bind('succeeded', new Date().toISOString(), pi, 'pending').run();
+    }
+  }
   return new Response('ok');
 }
 
@@ -3958,6 +4092,207 @@ async function handleShareLinkEvents(
   }
 
   return json(request, env, { error: `Unknown event type: ${body.type}` }, 400);
+}
+
+// ── Image / Logo generation via Gemini (Design Director Middleware) ──
+const GEMINI_MODEL = 'gemini-3-pro-image-preview';
+const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const IMAGE_PROMPT_MAX_LEN = 2000;
+const IMAGE_RATE_LIMIT = new Map<string, number>();
+const IMAGE_RATE_LIMIT_MS = 3000;
+
+interface DesignPhilosophy {
+  id: string;
+  name: string;
+  rules: string;
+}
+
+const DESIGN_PHILOSOPHIES: DesignPhilosophy[] = [
+  {
+    id: 'bauhaus',
+    name: 'Bauhaus Minimalism',
+    rules: 'Focus on primary colors, stark geometric primitives (circles, triangles, rectangles), and functional minimalism. No gradients.',
+  },
+  {
+    id: 'swiss',
+    name: 'Swiss / International Typographic Style',
+    rules: 'Strictly grid-based, highly asymmetrical, utilizing mathematical precision, striking use of negative space, and bold solid shapes.',
+  },
+  {
+    id: 'wabi_sabi',
+    name: 'Wabi-Sabi Organic Abstract',
+    rules: 'Embrace asymmetry, fluid organic lines, imperfect natural forms, muted earth tones, and minimalist Zen philosophy.',
+  },
+  {
+    id: 'brutalist',
+    name: 'Brutalist / Anti-Design',
+    rules: 'Raw, structural, unapologetic. High contrast, heavy monolithic shapes, utilitarian feel, ignoring traditional whitespace rules.',
+  },
+  {
+    id: 'sacred_geometry',
+    name: 'Sacred Geometry & Golden Ratio',
+    rules: 'Constructed entirely using the Fibonacci sequence, overlapping perfectly proportional circles, esoteric, hypnotic, and perfectly balanced.',
+  },
+  {
+    id: 'paul_rand',
+    name: 'Paul Rand Corporate Modernism',
+    rules: 'Clever visual puns, extreme distillation of the subject matter into the simplest possible 2D flat shape, witty use of negative space to reveal a secondary image.',
+  },
+];
+
+function buildEnhancedPrompt(userPrompt: string, philosophy: DesignPhilosophy, brandName?: string): string {
+  let prompt = `Create a professional vector-graphic logo for the concept: "${userPrompt}". `;
+  prompt += `Design Philosophy to strictly follow: ${philosophy.rules} `;
+  prompt += `Execution Rules: Flat colors only, no 3D rendering, no drop shadows. Background must be solid pure white. `;
+  prompt += `The design should be abstract, prioritizing negative space, optical illusions, or geometric distillation. `;
+  prompt += `It must look like a multi-million dollar tech or boutique agency rebrand.`;
+  if (brandName) {
+    prompt += ` Integrate the text '${brandName}' seamlessly into the layout using clean, modern typography that matches the design philosophy.`;
+  }
+  return prompt;
+}
+
+async function handleImageGenerate(
+  request: Request,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  console.log('handleImageGenerate_entry', { userId: requestContext.userId });
+
+  if (!env.GEMINI_API_KEY) {
+    return json(request, env, { error: 'Image generation is not configured' }, 503);
+  }
+
+  const body = await readJsonBody<{
+    prompt: string;
+    brandName?: string;
+    philosophyId?: string;
+    referenceImageBase64?: string;
+  }>(request);
+
+  if (!body.prompt || typeof body.prompt !== 'string') {
+    return json(request, env, { error: 'prompt is required' }, 400);
+  }
+  if (body.prompt.length > IMAGE_PROMPT_MAX_LEN) {
+    return json(request, env, { error: `Prompt must be under ${IMAGE_PROMPT_MAX_LEN} characters` }, 400);
+  }
+
+  // Rate limiting
+  const lastRequest = IMAGE_RATE_LIMIT.get(requestContext.userId);
+  const now = Date.now();
+  if (lastRequest && now - lastRequest < IMAGE_RATE_LIMIT_MS) {
+    return json(request, env, { error: 'Please wait a few seconds between image requests' }, 429);
+  }
+  IMAGE_RATE_LIMIT.set(requestContext.userId, now);
+
+  // Select design philosophy — user-chosen or random
+  const philosophy = body.philosophyId
+    ? DESIGN_PHILOSOPHIES.find((p) => p.id === body.philosophyId) ?? DESIGN_PHILOSOPHIES[Math.floor(Math.random() * DESIGN_PHILOSOPHIES.length)]
+    : DESIGN_PHILOSOPHIES[Math.floor(Math.random() * DESIGN_PHILOSOPHIES.length)];
+
+  // Build augmented prompt via Design Director Middleware
+  const enhancedPrompt = buildEnhancedPrompt(body.prompt, philosophy, body.brandName);
+
+  // Build Gemini request parts
+  const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+  parts.push({ text: enhancedPrompt });
+  if (body.referenceImageBase64) {
+    parts.push({ inlineData: { mimeType: 'image/png', data: body.referenceImageBase64 } });
+  }
+
+  try {
+    const geminiUrl = `${GEMINI_API_BASE}/models/${GEMINI_MODEL}:generateContent`;
+    const geminiResp = await fetch(geminiUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': env.GEMINI_API_KEY,
+      },
+      body: JSON.stringify({
+        contents: [{ parts }],
+        generationConfig: {
+          responseModalities: ['TEXT', 'IMAGE'],
+          imageConfig: { aspectRatio: '1:1', imageSize: '1K' },
+        },
+      }),
+    });
+
+    if (!geminiResp.ok) {
+      const errText = await geminiResp.text().catch(() => 'Unknown Gemini error');
+      console.error('gemini_api_error', { status: geminiResp.status, body: errText.slice(0, 500) });
+      // Safety filter or moderation block
+      if (geminiResp.status === 400) {
+        return json(request, env, { error: 'Prompt was blocked by content filters. Try rephrasing.' }, 400);
+      }
+      return json(request, env, { error: 'Image generation failed' }, 502);
+    }
+
+    const geminiData = (await geminiResp.json()) as {
+      candidates?: Array<{
+        content?: {
+          parts?: Array<{
+            text?: string;
+            inlineData?: { mimeType: string; data: string };
+          }>;
+        };
+      }>;
+    };
+
+    const candidate = geminiData.candidates?.[0];
+    if (!candidate?.content?.parts?.length) {
+      return json(request, env, { error: 'No image was generated' }, 502);
+    }
+
+    let textResponse = '';
+    let imageBase64 = '';
+    let imageMimeType = 'image/png';
+
+    for (const part of candidate.content.parts) {
+      if (part.text) textResponse += part.text;
+      if (part.inlineData) {
+        imageBase64 = part.inlineData.data;
+        imageMimeType = part.inlineData.mimeType;
+      }
+    }
+
+    if (!imageBase64) {
+      return json(request, env, { error: 'Model returned text but no image', text: textResponse }, 422);
+    }
+
+    // Persist generated logo to R2 for history and re-use
+    const ext = imageMimeType === 'image/jpeg' ? 'jpg' : 'png';
+    const r2Key = `generated-logos/${requestContext.userId}/${Date.now()}.${ext}`;
+    try {
+      const imageBytes = Uint8Array.from(atob(imageBase64), c => c.charCodeAt(0));
+      await env.WORKSPACES.put(r2Key, imageBytes, {
+        httpMetadata: { contentType: imageMimeType },
+      });
+    } catch (r2Err) {
+      console.error('logo_r2_persist_failed', { error: r2Err instanceof Error ? r2Err.message : String(r2Err) });
+      // Non-critical — still return the image to the user
+    }
+
+    console.log('handleImageGenerate_success', {
+      userId: requestContext.userId,
+      philosophy: philosophy.id,
+      imageSizeKb: Math.round(imageBase64.length * 0.75 / 1024),
+      r2Key,
+    });
+
+    return json(request, env, {
+      image: imageBase64,
+      mimeType: imageMimeType,
+      text: `Concept: ${body.prompt}. Executed in the style of ${philosophy.name}.`,
+      philosophy: { id: philosophy.id, name: philosophy.name },
+      enhancedPrompt,
+      r2Key,
+    });
+  } catch (err) {
+    console.error('handleImageGenerate_crash', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return json(request, env, { error: 'Image generation failed unexpectedly' }, 500);
+  }
 }
 
 function withCors(request: Request, env: Env, response: Response): Response {

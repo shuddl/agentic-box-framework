@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { AppEnv, GoalType } from '../env';
 import { parseAllowedOrigins, resolveAllowedOrigin } from '../env';
-import { createStripeService } from '../stripe';
+import { createStripeService } from '../stripe-service';
 import { buildOutlinePrompt, parseOutlineResponse } from '../pitch-deck/outline-agent';
 import { buildResearchPrompt, parseResearchResponse } from '../pitch-deck/research-agent';
 import type { DeckResearch } from '../pitch-deck/types';
@@ -9,6 +9,8 @@ import { PRD_OUTLINE_PROMPT, PRD_DRAFT_PROMPT, COMPETITIVE_ANALYSIS_PROMPT, getP
 import { checkAmbiguityScore } from '../prd-studio/evaluators';
 import { computeIceScore, getGrowthLabIntakeQuestions, FUNNEL_DIAGNOSIS_PROMPT, EXPERIMENT_GENERATOR_PROMPT, AD_CREATIVE_PROMPT } from '../growth-lab/orchestrator';
 import { getOperateIntakeQuestions, RUNBOOK_PROMPT, DEPLOYMENT_CHECKLIST_PROMPT, INCIDENT_PLAYBOOK_PROMPT, SLO_PROMPT } from '../operate/orchestrator';
+import { IntegrationType, INTEGRATION_CATALOG, calculateAddOnTotal } from '../config/integration-pricing';
+import { RuntimeConfig, TableDef, ColumnDef, EndpointDef, generateCreateStatements, prefixTable } from '../config/runtime-schema';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -117,12 +119,51 @@ interface CanonicalPrd {
   successDefinition: string;
 }
 
+
+interface IntegrationLineItem {
+  type: string;
+  label: string;
+  description: string;
+  monthlyCents: number;
+  included: boolean;
+  requiresUserKey: boolean;
+}
+
+interface UserFacingProposal {
+  productName: string;
+  theIdea: string;           // One paragraph: what it is, the problem, who it's for
+  whoItsFor: string;         // Target user description in plain language
+  whatItDoes: string[];      // Features as "You can..." / "Your users can..." sentences
+  notIncluded: Array<{ item: string; reason: string }>;  // Out of scope with brief plain-language reason
+  howWeWillBuildIt: string[]; // Phases as outcome sentences — no technical language
+  whatSuccessLooksLike: string; // Plain-language success definition
+  ourAssumptions: string[];  // Explicit list so user can correct before approving
+  priceCents: number;
+  integrations?: IntegrationLineItem[];
+  addOnMonthlyCents?: number;
+  basePriceCents?: number;
+  totalMonthlyCents?: number;
+  // Build plan fields — structured artifact from Round 2 discovery
+  workflowBefore?: string;
+  workflowAfter?: string;
+  dataSources?: string[];
+  coreFeatures?: string[];
+  risks?: Array<{ risk: string; mitigation: string }>;
+  mvpScope?: string;
+  nextSteps?: string[];
+}
+
 interface PitchDeckVariant {
   investorType: string;
   label: string;
   narrativeEmphasis: string;
   slideOrder: string[];
   callToAction: string;
+}
+
+interface IntegrationManifestItem {
+  type: IntegrationType;
+  reason: string;
 }
 
 interface Classification {
@@ -138,6 +179,8 @@ interface Classification {
   priceCents: number;
   suggestedPhilosophy: DesignPhilosophy;
   buildType?: 'general' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate';
+  integrations: IntegrationManifestItem[];
+  addOnMonthlyCents: number;
 }
 
 interface CriterionResult {
@@ -154,7 +197,10 @@ interface IntakeState {
   canonicalPrd?: CanonicalPrd;
   selectedPhilosophy?: DesignPhilosophy;
   prdApproved: boolean;
+  buildApproved?: boolean;
   prdRevisions: number;
+  userFacingProposal?: UserFacingProposal;
+  proposalRevisions: number;
   currentPhase: number;
   phaseApprovals: Record<number, boolean>;
   agreedPriceCents: number;
@@ -186,6 +232,8 @@ interface TaskState {
   errorMessage: string | null;
   iterationCycle: number;
   intakeState?: IntakeState;
+  buildVersion: number;
+  activePreviewId: string | null;
 }
 
 interface Step {
@@ -235,8 +283,8 @@ interface QueuedComment {
   createdAt: string;
 }
 
-/** Markup multiplier: token cost × Anthropic rate × 150× markup, converted to cents */
-const PRICE_PER_TOKEN_CENTS = 0.0008 * 150 * 100;
+/** Price per token in cents: actual API cost (0.0008¢/token) × 150× markup = 0.12¢/token */
+const PRICE_PER_TOKEN_CENTS = 0.0008 * 150; // = 0.12 cents/token
 
 const DESIGN_TOKENS: Record<string, Record<string, string>> = {
   void_glass: {
@@ -358,6 +406,9 @@ const PHILOSOPHY_AUTO_SELECT: Record<string, DesignPhilosophy> = {
 export class TaskOrchestrator extends DurableObject {
   private state: TaskState | null = null;
   private aborted = false;
+  private executing = false;
+  private alarmStepNumber: number | null = null;
+  private activeAbortControllers: Set<AbortController> = new Set();
   private intakeResolver: ((action: Record<string, unknown>) => void) | null = null;
   private intakeAllowedActions: string[] | null = null;
   private connections: Set<ReadableStreamDefaultController<Uint8Array>> = new Set();
@@ -373,6 +424,7 @@ export class TaskOrchestrator extends DurableObject {
   private readonly anthropicCircuitCooldownMs = 30_000;
   private readonly estimatedCentsPerToken = 0.0008;
   private static readonly MAX_BUILD_RETRIES = 2;
+  private static readonly MAX_TOKENS_PER_TASK = 200_000;
 
   private static readonly INVESTOR_PROFILES: Record<string, {
     label: string; priorBeliefs: string; riskBias: string; dominantFears: string[];
@@ -402,7 +454,57 @@ export class TaskOrchestrator extends DurableObject {
     this.appEnv = env;
   }
 
+  /** DO alarm handler — fires as backstop when a wave exceeds its timeout. */
+  async alarm(): Promise<void> {
+    console.log('do_alarm_fired', {
+      taskId: this.state?.taskId,
+      activeControllers: this.activeAbortControllers.size,
+      executing: this.executing,
+      status: this.state?.status,
+      currentStep: this.state?.currentStep,
+    });
+
+    // Abort all active API calls — the alarm runs concurrently with pending I/O
+    for (const controller of this.activeAbortControllers) {
+      try { controller.abort(); } catch { /* ignore */ }
+    }
+
+    // If not executing, this is a stale alarm — nothing more to do
+    if (!this.executing) return;
+
+    // Set aborted flag so the execution loop stops after current awaits resolve
+    this.aborted = true;
+  }
+
   async fetch(request: Request): Promise<Response> {
+    // Rehydrate state from D1 if lost after hibernation
+    if (!this.state) {
+      const taskIdHint = request.headers.get('x-task-id') || null;
+      await this.rehydrateFromD1(taskIdHint);
+    }
+
+    // Auto-resume: if task was active but DO was evicted (e.g. deploy), resume execution
+    if (this.state && !this.executing) {
+      const activeStatuses = new Set(['planning', 'executing']);
+      if (activeStatuses.has(this.state.status)) {
+        console.log('auto_resume_detected', {
+          taskId: this.state.taskId,
+          status: this.state.status,
+          hasPlan: !!this.state.plan,
+          currentStep: this.state.currentStep,
+          totalSteps: this.state.totalSteps,
+          tokensUsed: this.state.tokensUsed,
+        });
+        if (this.state.status === 'executing' && this.state.plan) {
+          // Mid-execution: skip intake/planning/approval, resume from where we left off
+          this.ctx.waitUntil(this.resumeExecution());
+        } else {
+          // Mid-planning or no plan yet: restart execute() (skips completed intake)
+          this.ctx.waitUntil(this.execute());
+        }
+      }
+    }
+
     const path = new URL(request.url).pathname;
     if (path === '/start') return this.start(request);
     if (path === '/stream') return this.stream(request);
@@ -416,16 +518,88 @@ export class TaskOrchestrator extends DurableObject {
       return new Response('OK');
     }
     if (path === '/status') return new Response(JSON.stringify(this.state || {}));
+    if (path === '/diag') {
+      return new Response(JSON.stringify({
+        hasState: !!this.state,
+        taskId: this.state?.taskId,
+        status: this.state?.status,
+        executing: this.executing,
+        hasResolver: !!this.intakeResolver,
+        allowedActions: this.intakeAllowedActions,
+        connections: this.connections.size,
+        aborted: this.aborted,
+        tokensUsed: this.state?.tokensUsed,
+        currentStep: this.state?.currentStep,
+        totalSteps: this.state?.totalSteps,
+        checkpointState: this.state?.checkpointState,
+      }), { headers: { 'Content-Type': 'application/json' } });
+    }
     if (path === '/iterate' && request.method === 'POST') {
       const { comment } = (await request.json()) as { comment: string };
       await this.handleIterativeUpdate(comment);
       return new Response(JSON.stringify({ ok: true }), { headers: { 'Content-Type': 'application/json' } });
     }
+    if (path === '/rollback' && request.method === 'POST') {
+      return this.handleRollback();
+    }
     if (path === '/intake' && request.method === 'POST') {
       const body = (await request.json()) as Record<string, unknown>;
       return await this.handleIntake(body);
     }
+    if (path === '/proposal-pdf' && request.method === 'GET') {
+      return this.handleProposalPdf();
+    }
     return new Response('Not found', { status: 404 });
+  }
+
+  /** Reload task state from D1 after DO hibernation/eviction */
+  private async rehydrateFromD1(taskIdHint?: string | null): Promise<void> {
+    const taskId = taskIdHint || (await this.ctx.storage.get<string>('taskId')) || null;
+    if (!taskId) return;
+    // Persist for future rehydrations
+    await this.ctx.storage.put('taskId', taskId);
+
+    const row = await this.appEnv.DB.prepare(
+      `SELECT id, user_id, goal_type, description, status, plan, current_step, total_steps,
+              output_data, artifacts, execution_log, llm_tokens_used, cost_cents,
+              checkpoint_mode, requirements_json, canonical_prd, active_phase,
+              checkpoint_state, started_at, completed_at, error_message, intake_state, input_data
+       FROM tasks WHERE id = ?`
+    )
+      .bind(taskId)
+      .first<Record<string, unknown>>();
+
+    if (!row) return;
+
+    this.state = {
+      taskId: row.id as string,
+      userId: row.user_id as string,
+      goalType: (row.goal_type as GoalType) || 'custom',
+      instruction: (row.description as string) || '',
+      inputs: row.input_data ? (typeof row.input_data === 'string' ? JSON.parse(row.input_data) : row.input_data) as Record<string, unknown> : {},
+      checkpointMode: (row.checkpoint_mode as CheckpointMode) || 'phase',
+      requirements: row.requirements_json ? (typeof row.requirements_json === 'string' ? JSON.parse(row.requirements_json) : row.requirements_json) as TaskRequirements : { providerKeysRequired: [], deployTarget: 'cloudflare_managed', agentSquad: { enabled: false, desiredAgents: 1 }, autonomousIteration: { enabled: false, maxCycles: 1 } },
+      canonicalPrd: (row.canonical_prd as string) || '',
+      activePhase: (row.active_phase as Phase) || 'define',
+      checkpointState: (row.checkpoint_state as CheckpointState) || 'idle',
+      status: (row.status as TaskState['status']) || 'pending',
+      plan: row.plan ? (typeof row.plan === 'string' ? JSON.parse(row.plan) : row.plan) as TaskState['plan'] : null,
+      currentStep: (row.current_step as number) || 0,
+      totalSteps: (row.total_steps as number) || 0,
+      outputData: row.output_data ? (typeof row.output_data === 'string' ? JSON.parse(row.output_data) : row.output_data) as Record<string, unknown> : {},
+      artifacts: row.artifacts ? (typeof row.artifacts === 'string' ? JSON.parse(row.artifacts) : row.artifacts) as Artifact[] : [],
+      executionLog: row.execution_log ? (typeof row.execution_log === 'string' ? JSON.parse(row.execution_log) : row.execution_log) as LogEntry[] : [],
+      tokensUsed: (row.llm_tokens_used as number) || 0,
+      costCents: (row.cost_cents as number) || 0,
+      startedAt: (row.started_at as string) || null,
+      completedAt: (row.completed_at as string) || null,
+      errorMessage: (row.error_message as string) || null,
+      iterationCycle: 0,
+      intakeState: row.intake_state ? (typeof row.intake_state === 'string' ? JSON.parse(row.intake_state) : row.intake_state) as IntakeState : undefined,
+      buildVersion: 0,
+      activePreviewId: null,
+    };
+    console.log('rehydrated_from_d1', { taskId, status: this.state.status, checkpointState: this.state.checkpointState });
   }
 
   private async start(request: Request): Promise<Response> {
@@ -470,7 +644,12 @@ export class TaskOrchestrator extends DurableObject {
       completedAt: null,
       errorMessage: null,
       iterationCycle: 0,
+      buildVersion: 0,
+      activePreviewId: null,
     };
+
+    // Persist taskId to DO storage so we can rehydrate after hibernation
+    await this.ctx.storage.put('taskId', body.taskId);
 
     this.ctx.waitUntil(this.execute());
     return new Response(JSON.stringify({ taskId: body.taskId, status: 'pending' }));
@@ -515,8 +694,13 @@ export class TaskOrchestrator extends DurableObject {
 
   private async execute(): Promise<void> {
     if (!this.state) return;
+    if (this.executing) {
+      console.log('execute_already_running', { taskId: this.state.taskId });
+      return;
+    }
+    this.executing = true;
 
-    this.state.startedAt = new Date().toISOString();
+    if (!this.state.startedAt) this.state.startedAt = new Date().toISOString();
     this.state.status = 'planning';
     this.state.activePhase = 'define';
     this.state.checkpointState = 'running';
@@ -533,13 +717,16 @@ export class TaskOrchestrator extends DurableObject {
     });
 
     try {
+      console.log('execute_try_start', { taskId: this.state.taskId, intakeStatus: this.state.intakeState?.status, prdApproved: this.state.intakeState?.prdApproved });
       await this.ensureManagedSandbox();
       await this.ensureAgentSquad();
       await this.ensureRequiredSecrets();
 
       // Run intake if not yet completed
       if (!this.state.intakeState || this.state.intakeState.status !== 'confirmed') {
+        console.log('execute_running_intake', { taskId: this.state.taskId });
         await this.runIntake();
+        console.log('execute_intake_done', { taskId: this.state.taskId, prdApproved: this.state.intakeState?.prdApproved });
         if (this.aborted) return;
       }
 
@@ -602,6 +789,47 @@ export class TaskOrchestrator extends DurableObject {
             });
             await this.persist();
 
+            // ── Build approval checkpoint (skip if already approved after rehydration) ──
+            const alreadyBuildApproved = this.state.intakeState?.buildApproved === true;
+            let buildAction = alreadyBuildApproved ? 'build_approve' : '';
+            while (buildAction !== 'build_approve') {
+              this.broadcast('build_approval_required', {
+                plan: this.state.plan,
+                totalSteps: this.state.totalSteps,
+                cycle,
+                maxCycles,
+                message: `Plan ready with ${this.state.plan!.steps.length} steps. Approve to start building, or revise.`,
+              });
+              this.state.checkpointState = 'awaiting_input';
+              await this.persist();
+              buildAction = await this.waitForIntakeAction(['build_approve', 'build_revise']);
+              if (this.aborted) throw new Error('Task cancelled');
+
+              if (buildAction === 'build_revise') {
+                this.broadcast('status', {
+                  status: 'planning',
+                  message: 'Revising plan based on your feedback...',
+                  stepNumber: 0,
+                  totalSteps: 0,
+                  activePhase: 'define' as Phase,
+                  checkpointState: 'running' as CheckpointState,
+                });
+                const revisedPlan = await this.plan(cycle, retryContext);
+                this.state.plan = revisedPlan;
+                this.state.totalSteps = revisedPlan.steps.length;
+                this.broadcast('plan', {
+                  plan: revisedPlan,
+                  totalSteps: this.state.totalSteps,
+                  cycle,
+                  maxCycles,
+                });
+                await this.persist();
+              }
+            }
+            this.state.checkpointState = 'running';
+            await this.persist();
+            // ── End build approval checkpoint ─────────────────────────
+
             await this.runExecutionCycle(cycle);
 
             if (this.state.checkpointMode === 'phase') {
@@ -648,6 +876,26 @@ export class TaskOrchestrator extends DurableObject {
           if (isCancellation) throw buildErr;
 
           if (buildAttempt > TaskOrchestrator.MAX_BUILD_RETRIES || isAuthError) {
+            // If we have a previous working version, restore it instead of crashing
+            if (this.state.buildVersion > 0 && this.state.activePreviewId) {
+              const prevPreview = await this.appEnv.DB.prepare(
+                'SELECT r2_prefix, preview_url FROM previews WHERE id = ? LIMIT 1'
+              ).bind(this.state.activePreviewId).first<{ r2_prefix: string; preview_url: string }>();
+              if (prevPreview) {
+                const rollbackVersion = this.state.buildVersion;
+                await this.restoreCheckpoint(prevPreview.r2_prefix, rollbackVersion);
+                this.broadcast('version_rollback', {
+                  previewUrl: prevPreview.preview_url,
+                  rolledBackTo: rollbackVersion,
+                  reason: `Build failed after ${buildAttempt} attempt(s) — staying on v${rollbackVersion}`,
+                });
+                this.broadcast('output', {
+                  content: `Build failed — your app is still running on v${rollbackVersion}. Nothing was broken.`,
+                });
+                // Don't throw — the task completes with the previous working version
+                break;
+              }
+            }
             await this.handleBuildFailureRefund(errorMsg);
             this.broadcast('error', { error: `Build failed after ${buildAttempt} attempt(s): ${errorMsg}` });
             throw buildErr;
@@ -715,6 +963,88 @@ export class TaskOrchestrator extends DurableObject {
         stepNumber: this.state.currentStep,
         totalSteps: this.state.totalSteps,
       });
+    } finally {
+      this.executing = false;
+    }
+  }
+
+  /** Resume execution after DO eviction — skips intake, planning, and approval */
+  private async resumeExecution(): Promise<void> {
+    if (!this.state || !this.state.plan) return;
+    if (this.executing) {
+      console.log('resume_already_running', { taskId: this.state.taskId });
+      return;
+    }
+    this.executing = true;
+
+    console.log('resume_execution_starting', {
+      taskId: this.state.taskId,
+      iterationCycle: this.state.iterationCycle,
+      totalSteps: this.state.totalSteps,
+      tokensUsed: this.state.tokensUsed,
+      completedLog: this.state.executionLog?.filter(e => e.status === 'completed').map(e => e.stepNumber),
+    });
+
+    try {
+      this.state.status = 'executing';
+      this.state.checkpointState = 'running';
+      await this.persist();
+
+      this.broadcast('status', {
+        status: 'executing',
+        message: 'Resuming execution after interruption...',
+        stepNumber: this.state.currentStep,
+        totalSteps: this.state.totalSteps,
+        activePhase: this.state.activePhase || 'execute',
+        checkpointState: 'running' as CheckpointState,
+      });
+
+      await this.runExecutionCycle(this.state.iterationCycle || 1);
+
+      // Check if pitch deck simulation needed
+      if (this.state?.intakeState?.classification?.buildType === 'pitch_deck') {
+        const answerMap = Object.fromEntries(
+          (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
+        );
+        const investorType = answerMap.investor_type ?? 'seed';
+        const reportCard = await this.runCognitiveAttackSimulation(
+          JSON.stringify(this.state.intakeState.canonicalPrd ?? {}),
+          investorType, answerMap
+        );
+        this.broadcast('investor_report_card', reportCard);
+      }
+
+      this.state.status = 'completed';
+      this.state.completedAt = new Date().toISOString();
+      this.state.checkpointState = 'idle';
+      await this.persist();
+      await this.emitCoordinatorStatus('completed', 'Execution completed successfully (resumed).', {
+        totalTokens: this.state.tokensUsed,
+        totalCostCents: this.state.costCents,
+      });
+      this.broadcast('complete', {
+        status: 'completed',
+        artifacts: this.state.artifacts,
+        totalTokens: this.state.tokensUsed,
+        totalCostCents: this.state.costCents,
+        duration: this.duration(),
+        stepNumber: this.state.totalSteps,
+        totalSteps: this.state.totalSteps,
+      });
+    } catch (error) {
+      this.state.status = 'failed';
+      this.state.errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      this.state.completedAt = new Date().toISOString();
+      this.state.checkpointState = 'idle';
+      await this.persist();
+      this.broadcast('error', {
+        status: 'failed',
+        error: this.state.errorMessage,
+        stepNumber: this.state.currentStep,
+        totalSteps: this.state.totalSteps,
+      });
+    } finally {
+      this.executing = false;
     }
   }
 
@@ -723,8 +1053,34 @@ export class TaskOrchestrator extends DurableObject {
 
     await this.checkpoint('define');
 
-    const remaining = [...this.state.plan.steps].sort((a, b) => a.stepNumber - b.stepNumber);
+    // Pre-populate completed steps from execution log (handles resume after DO eviction)
     const completed = new Set<number>();
+    if (this.state.executionLog?.length) {
+      for (const entry of this.state.executionLog) {
+        if (entry.status === 'completed') {
+          completed.add(entry.stepNumber);
+        }
+      }
+    }
+
+    // Filter out already-completed steps from remaining
+    const remaining = [...this.state.plan.steps]
+      .filter(s => !completed.has(s.stepNumber))
+      .sort((a, b) => a.stepNumber - b.stepNumber);
+
+    if (remaining.length === 0) {
+      console.log('execution_cycle_all_steps_already_completed', {
+        taskId: this.state.taskId,
+        completedSteps: [...completed],
+      });
+      return;
+    }
+
+    console.log('execution_cycle_starting', {
+      taskId: this.state.taskId,
+      alreadyCompleted: [...completed],
+      remainingSteps: remaining.map(s => s.stepNumber),
+    });
 
     while (remaining.length > 0) {
       if (this.aborted) throw new Error('Task cancelled');
@@ -735,6 +1091,13 @@ export class TaskOrchestrator extends DurableObject {
         throw new Error('Execution graph deadlock: no schedulable step (check dependencies).');
       }
 
+      console.log('wave_starting', {
+        taskId: this.state.taskId,
+        readySteps: ready.map(s => ({ n: s.stepNumber, action: s.action })),
+        completedSteps: [...completed],
+        remainingCount: remaining.length,
+      });
+
       await this.emitCoordinatorStatus(
         'running',
         `Scheduling ${ready.length} ready step${ready.length === 1 ? '' : 's'} in parallel.`,
@@ -743,6 +1106,12 @@ export class TaskOrchestrator extends DurableObject {
           readyStepNumbers: ready.map((step) => step.stepNumber),
         }
       );
+
+      // Set DO alarm as backstop — fires if wave exceeds max step timeout + buffer
+      const buildActions = new Set(['build_frontend', 'build_backend', 'build_presentation', 'generate_variants']);
+      const maxStepTimeoutMs = ready.some(s => buildActions.has(s.action)) ? 360_000 : 180_000;
+      const ALARM_BUFFER_MS = 15_000;
+      await this.ctx.storage.setAlarm(Date.now() + maxStepTimeoutMs + ALARM_BUFFER_MS);
 
       const waveResults = await Promise.all(
         ready.map(async (step) => {
@@ -772,10 +1141,39 @@ export class TaskOrchestrator extends DurableObject {
             cycle,
           });
 
-          const result = await this.executeStepWithRetry(step, cycle);
+          console.log('step_dispatch', { taskId: this.state!.taskId, stepNumber: step.stepNumber, action: step.action });
+          const STEP_TIMEOUT_MS = buildActions.has(step.action) ? 360_000 : 180_000; // 6min for builds, 3min for others
+          const stepPromise = this.executeStepWithRetry(step, cycle);
+          const stepTimeout = new Promise<never>((_, reject) => {
+            const id = setTimeout(() => reject(new Error(`Step ${step.stepNumber} (${step.action}) timed out after ${STEP_TIMEOUT_MS / 1000}s`)), STEP_TIMEOUT_MS);
+            // Allow GC if step finishes first
+            stepPromise.then(() => clearTimeout(id), () => clearTimeout(id));
+          });
+          const result = await Promise.race([stepPromise, stepTimeout]).catch(err => ({
+            success: false as const,
+            tokensUsed: 0,
+            message: `Timeout: ${err.message}`,
+            error: err.message,
+            artifact: undefined as undefined,
+          }));
+          console.log('step_result', { taskId: this.state!.taskId, stepNumber: step.stepNumber, action: step.action, success: result.success, tokens: result.tokensUsed });
           return { step, phase, result };
         })
       );
+
+      // Clear DO alarm — wave completed (or timed out gracefully)
+      await this.ctx.storage.deleteAlarm();
+
+      console.log('wave_completed', {
+        taskId: this.state.taskId,
+        results: waveResults.map(r => ({
+          step: r.step.stepNumber,
+          action: r.step.action,
+          success: r.result.success,
+          tokens: r.result.tokensUsed,
+          error: r.result.error?.slice(0, 200),
+        })),
+      });
 
       const ordered = [...waveResults].sort((a, b) => a.step.stepNumber - b.step.stepNumber);
       for (const { step, phase, result } of ordered) {
@@ -810,7 +1208,20 @@ export class TaskOrchestrator extends DurableObject {
           this.state.artifacts.push(result.artifact);
           this.broadcast('artifact', result.artifact);
         }
-        if (!result.success) throw new Error(result.error || `Step ${step.stepNumber} failed`);
+
+        // Critical steps crash the build; non-critical steps log failure and continue
+        const criticalActions = new Set(['build_frontend', 'build_backend', 'build_presentation']);
+        if (!result.success) {
+          if (criticalActions.has(step.action)) {
+            throw new Error(result.error || `Critical step ${step.stepNumber} (${step.action}) failed`);
+          }
+          console.log('step_soft_failure', {
+            taskId: this.state.taskId,
+            stepNumber: step.stepNumber,
+            action: step.action,
+            error: result.error?.slice(0, 200),
+          });
+        }
 
         completed.add(step.stepNumber);
         this.state.currentStep = Math.max(this.state.currentStep, step.stepNumber);
@@ -822,6 +1233,12 @@ export class TaskOrchestrator extends DurableObject {
       }
 
       await this.persist();
+      console.log('wave_persisted', {
+        taskId: this.state.taskId,
+        tokensUsed: this.state.tokensUsed,
+        completedSteps: [...completed],
+        remainingSteps: remaining.map(s => s.stepNumber),
+      });
       if (this.state.checkpointMode === 'milestone') {
         const uniquePhases = Array.from(new Set(ready.map((step) => this.phaseForAction(step.action))));
         for (const phase of uniquePhases) {
@@ -1358,7 +1775,13 @@ PHILOSOPHY SELECTION:
       1000
     );
 
-    const raw = this.parseJsonObject(response.text, 'classification') as Record<string, unknown>;
+    let raw: Record<string, unknown>;
+    try {
+      raw = this.parseJsonObject(response.text, 'classification') as Record<string, unknown>;
+    } catch {
+      console.log('classification_parse_fallback', { taskId: this.state!.taskId });
+      raw = { appType: 'web_app', complexity: 'medium', hasDataLayer: false, hasAuth: false, hasPayments: false, hasExternalApis: false, ambiguityScore: 5, missingRequirements: [], estimatedTokens: 60000, suggestedPhilosophy: 'void_glass', buildType: 'general', integrations: [], addOnMonthlyCents: 0 };
+    }
     const complexityRaw = raw.complexity as string;
     const complexity: 'simple' | 'medium' | 'complex' =
       complexityRaw === 'simple' ? 'simple' : complexityRaw === 'medium' ? 'medium' : 'complex';
@@ -1383,40 +1806,49 @@ PHILOSOPHY SELECTION:
         PHILOSOPHY_AUTO_SELECT[raw.appType as string] ||
         'void_glass',
       buildType: (raw.buildType as 'general' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate') || 'general',
+      integrations: [],
+      addOnMonthlyCents: 0,
     };
 
-    // Pitch deck detection override — keyword signals in the instruction
-    const PITCH_DECK_SIGNALS = [
-      'pitch deck', 'investor deck', 'fundraising deck', 'seed deck',
-      'series a deck', 'investor presentation', 'raise funding',
-      'raise capital', 'vc deck',
-    ];
-    const instructionLower = this.state!.instruction.toLowerCase();
-    const isPitchDeck = PITCH_DECK_SIGNALS.some(s => instructionLower.includes(s));
-    if (isPitchDeck) {
-      parsed.buildType = 'pitch_deck';
-      parsed.ambiguityScore = Math.min(parsed.ambiguityScore, 2);
+    // ── Derive integration manifest from classification flags ──
+    const integrations: IntegrationManifestItem[] = [];
+
+    if (parsed.hasDataLayer) {
+      integrations.push({ type: 'database', reason: 'App stores and manages data' });
+    }
+    if (parsed.hasAuth) {
+      integrations.push({ type: 'auth_basic', reason: 'App needs login or access control' });
+    }
+    if (parsed.hasPayments) {
+      integrations.push({ type: 'payments', reason: 'App processes payments or transactions' });
+    }
+    if (parsed.hasExternalApis) {
+      integrations.push({ type: 'external_api', reason: 'App connects to third-party services' });
     }
 
-    // PRD Studio detection override — keyword signals in the instruction
-    const PRD_SIGNALS = ['prd', 'product requirements', 'spec', 'specification', 'requirements document', 'product spec'];
-    const isPrd = PRD_SIGNALS.some(s => instructionLower.includes(s));
-    if (isPrd && !isPitchDeck) {
-      parsed.buildType = 'prd_studio';
+    // Always include basic email and file storage when data layer is present
+    if (parsed.hasDataLayer) {
+      if (!integrations.find(i => i.type === 'email_basic')) {
+        integrations.push({ type: 'email_basic', reason: 'Notifications for data changes' });
+      }
+      if (!integrations.find(i => i.type === 'file_storage_basic')) {
+        integrations.push({ type: 'file_storage_basic', reason: 'Basic file upload support' });
+      }
     }
 
-    // Growth Lab detection override — keyword signals in the instruction
-    const GROWTH_SIGNALS = ['growth', 'experiment', 'funnel', 'acquisition', 'retention', 'growth lab', 'marketing strategy'];
-    const isGrowthLab = GROWTH_SIGNALS.some(s => instructionLower.includes(s));
-    if (isGrowthLab && !isPitchDeck && !isPrd) {
-      parsed.buildType = 'growth_lab';
-    }
+    parsed.integrations = integrations;
+    parsed.addOnMonthlyCents = calculateAddOnTotal(integrations.map(i => i.type));
 
-    // Operate detection override — keyword signals in the instruction
-    const OPERATE_SIGNALS = ['operate', 'runbook', 'deploy', 'devops', 'monitoring', 'incident', 'slo', 'health check'];
-    const isOperate = OPERATE_SIGNALS.some(s => instructionLower.includes(s));
-    if (isOperate && !isPitchDeck && !isPrd && !isGrowthLab) {
-      parsed.buildType = 'deploy_operate';
+    // M1: All requests go through the consultative general build flow.
+    // Pitch deck (removed), PRD studio (removed), growth lab (M3), operate (M4)
+    // are disabled. Force buildType to 'general' regardless of what Claude returns.
+    parsed.buildType = 'general';
+
+    // Gate integrations behind feature flag
+    const integrationsEnabled = this.appEnv.INTEGRATIONS_ENABLED !== 'false';
+    if (!integrationsEnabled) {
+      parsed.integrations = [];
+      parsed.addOnMonthlyCents = 0;
     }
 
     return parsed;
@@ -1534,6 +1966,273 @@ RULES:
     return (raw as IntakeQuestion[]).filter((q) => !answeredIds.includes(q.id));
   }
 
+  /**
+   * Generates discovery questions focused on problem and business context.
+   * Used in the consultative intake flow for general app builds.
+   * These are NOT build questions — no design philosophy, no technical features.
+   */
+  private async generateConsultationQuestions(
+    instruction: string,
+    previousAnswers: IntakeAnswer[],
+    round: number
+  ): Promise<IntakeQuestion[]> {
+    const answeredIds = previousAnswers.map((a) => a.questionId);
+    const answeredContext = previousAnswers.length > 0
+      ? `\nWHAT WE KNOW SO FAR:\n${previousAnswers
+          .map((a) => `- ${a.questionId}: ${a.selectedOption}${a.freeformNote ? ` (${a.freeformNote})` : ''}`)
+          .join('\n')}`
+      : '';
+
+    // Round guidance: extract AI-specific discovery, not generic personas.
+    // Round 1: problem + people + current workflow + failure points
+    // Round 2: data/integrations + constraints + desired outcome + buying context
+    const roundGuidance = round === 1
+      ? `Round 1: Understand the PROBLEM and the WORK.
+- What manual or repetitive process do they want to improve?
+- How is it done today — what tools, what steps, how often?
+- What breaks, slows down, or fails in the current approach?
+Do NOT ask about their job title, industry role, or persona (e.g. don't ask "are you a broker or shipper"). Ask about what they DO and what hurts.`
+      : `Round 2: Understand CONTEXT and REQUIREMENTS.
+- What data or tools are involved (spreadsheets, CRM, email, APIs)?
+- What systems or services would the solution need to connect with?
+- What does "done well" look like — speed, accuracy, volume?
+- Any constraints: budget range, timeline, compliance, team size?`;
+
+    const response = await this.claude(
+      `You are a product consultant helping someone build an AI-powered solution.
+Your job is to understand what to automate, what data flows are involved, and what a successful outcome looks like.
+Ask discovery questions — NOT build questions, and NOT persona/identity questions.
+
+USER'S IDEA: "${instruction}"
+${answeredContext}
+
+${roundGuidance}
+
+Generate 2-3 short, plain-English questions. Each question must help you understand ONE of these:
+- The manual work or pain they want to automate
+- Who does this work today, how often, and how long it takes
+- What tools, data sources, or systems are involved
+- What "done well" looks like for this task
+- Any constraints (budget, compliance, timeline, team size)
+
+Do NOT ask about:
+- Design style or visual preferences
+- Technical implementation details (auth, payments, APIs, databases)
+- Their job title, role, or industry persona
+- Generic business information
+
+IMPORTANT:
+- Use plain, friendly language. Assume the user is non-technical.
+- Offer specific answer choices when possible.
+- When offering single_choice options, make them concrete and specific to the user's domain — NOT generic like "Yes/No" or "Small/Medium/Large".
+
+Example: If someone says "I want to automate outreach", good options might be:
+- "Email sequences to leads" / "Cold calls with a script" / "RFP responses" / "Social media messages"
+
+Respond ONLY with a JSON array (no markdown):
+[
+  {
+    "id": "unique_snake_case_id",
+    "resolves": "what this helps us understand",
+    "question": "Plain English question?",
+    "isPhilosophyQuestion": false,
+    "type": "single_choice",
+    "options": [
+      { "id": "option_id", "label": "Short Label", "description": "What this means" }
+    ]
+  }
+]
+
+For questions where concrete options make sense, use type "single_choice" with 3-5 specific options.
+For open-ended questions that need nuanced answers, use type "freeform" with empty options array.
+Prefer single_choice over freeform — it's faster for the user and gives us cleaner signal.
+Never include a design_philosophy question here.`,
+      1200
+    );
+
+    let raw: unknown;
+    try {
+      const text = response.text.trim();
+      const start = text.indexOf('[');
+      const end = text.lastIndexOf(']');
+      raw = start >= 0 && end > start ? JSON.parse(text.slice(start, end + 1)) : [];
+    } catch {
+      raw = [];
+    }
+
+    if (!Array.isArray(raw)) return [];
+    const VALID_TYPES = new Set(['freeform', 'single_choice', 'multi_choice', 'philosophy']);
+    return (raw as IntakeQuestion[])
+      .filter((q) => !answeredIds.includes(q.id))
+      .map((q) => ({
+        ...q,
+        type: q.type && VALID_TYPES.has(q.type) ? q.type : 'freeform',
+        required: q.required !== false,
+        options: q.options || [],
+      }));
+  }
+
+  /**
+   * Generates a natural transition message summarising what AgentBox learned
+   * and signalling that it is about to generate the detailed proposal.
+   * This is shown to the user in the chat as an assistant message.
+   */
+  private async generateSynthesisMessage(
+    instruction: string,
+    answers: IntakeAnswer[]
+  ): Promise<string> {
+    const answeredContext = answers
+      .map((a) => `- ${a.questionId}: ${a.selectedOption}${a.freeformNote ? ` (${a.freeformNote})` : ''}`)
+      .join('\n');
+
+    const response = await this.claude(
+      `You are a product consultant who just finished a discovery conversation.
+
+ORIGINAL IDEA: "${instruction}"
+WHAT YOU LEARNED:
+${answeredContext || '(no additional context)'}
+
+Write a SHORT (2-4 sentences) transition message to the user. It should:
+1. Briefly reflect back what you understood (show you listened)
+2. Mention 1-2 assumptions you'll make to fill any gaps
+3. Signal that you are about to generate their plan
+
+Tone: warm, confident, non-technical. No jargon. No bullet points. Plain prose.
+End with something like "Give me a moment to put this together." or "Let me build your plan now."
+
+Respond with ONLY the message text — no JSON, no markdown, no quotes around it.`,
+      400
+    );
+
+    return response.text.trim();
+  }
+
+  /**
+   * Generates the user-facing proposal — plain English, no technical details.
+   * Runs in parallel with generateCanonicalPrd() and is shown to the user.
+   * The CanonicalPrd is hidden; this proposal is what the user approves.
+   */
+  private async generateUserFacingProposal(
+    instruction: string,
+    answers: IntakeAnswer[],
+    priceCents: number
+  ): Promise<UserFacingProposal> {
+    const answeredContext = answers
+      .map((a) => `- ${a.questionId}: ${a.selectedOption}${a.freeformNote ? ` (${a.freeformNote})` : ''}`)
+      .join('\n');
+
+    const response = await this.claude(
+      `You are writing a clear, friendly build plan for a non-technical founder.
+This is a structured artifact they can review — it doubles as the project brief.
+
+THEIR IDEA: "${instruction}"
+WHAT THEY TOLD US:
+${answeredContext || '(no additional context provided)'}
+
+Generate a build plan with these exact sections. Write in plain English — no code, no technical terms, no jargon.
+Every feature in "whatItDoes" must start with "You can" or "Your users can".
+Every phase in "howWeWillBuildIt" must describe an OUTCOME the user can see or use, not a technical step.
+
+Respond ONLY with valid JSON (no markdown):
+{
+  "productName": "2-4 word name, title case",
+  "theIdea": "One paragraph (3-5 sentences): what this is, the problem it solves, and who it is for. Plain language, no jargon.",
+  "whoItsFor": "1-2 sentences describing the person who will use this and what situation they are in.",
+  "workflowBefore": "1-2 sentences: how they do this work today without the tool.",
+  "workflowAfter": "1-2 sentences: how it works once the tool is built.",
+  "whatItDoes": [
+    "You can do X",
+    "Your users can do Y",
+    "You can track Z"
+  ],
+  "coreFeatures": [
+    "Short name of a core capability the tool will have"
+  ],
+  "dataSources": [
+    "Specific data source or system the tool connects to"
+  ],
+  "notIncluded": [
+    { "item": "Name of thing not included", "reason": "Brief plain-language reason why" }
+  ],
+  "risks": [
+    { "risk": "Something that could go wrong or be hard", "mitigation": "How we handle it" }
+  ],
+  "howWeWillBuildIt": [
+    "First, you will have a working home page and the core layout.",
+    "Then, the main workflow will be live.",
+    "Next, your data will save between sessions.",
+    "Finally, we will polish the details."
+  ],
+  "mvpScope": "One sentence defining the minimum version we build first.",
+  "whatSuccessLooksLike": "One sentence: what does 'done' mean for this project in plain language.",
+  "nextSteps": [
+    "What happens after the build is approved — plain English"
+  ],
+  "ourAssumptions": [
+    "Plain English assumption we made to fill a gap"
+  ]
+}
+
+RULES:
+- productName: 2-4 words, title case
+- whatItDoes: 4-8 items, all starting with "You can" or "Your users can"
+- coreFeatures: 3-6 short capability names
+- dataSources: 1-4 data sources or "None identified" if not applicable
+- notIncluded: 2-4 items that set realistic expectations
+- risks: 2-3 risks with mitigations
+- howWeWillBuildIt: 3-5 phases described as outcomes
+- mvpScope: One sentence defining the first version
+- nextSteps: 2-3 items
+- ourAssumptions: 2-4 things inferred from context that the user should confirm
+- NEVER mention: HTML, CSS, JavaScript, API, database, localStorage, component, endpoint, deploy, server`,
+      3000
+    );
+
+    const raw = this.parseJsonObject(response.text, 'user-facing proposal') as Record<string, unknown>;
+
+    const proposal: UserFacingProposal = {
+      productName: (raw.productName as string) || 'Your Project',
+      theIdea: (raw.theIdea as string) || '',
+      whoItsFor: (raw.whoItsFor as string) || '',
+      whatItDoes: (raw.whatItDoes as string[]) || [],
+      notIncluded: (raw.notIncluded as Array<{ item: string; reason: string }>) || [],
+      howWeWillBuildIt: (raw.howWeWillBuildIt as string[]) || [],
+      whatSuccessLooksLike: (raw.whatSuccessLooksLike as string) || '',
+      ourAssumptions: (raw.ourAssumptions as string[]) || [],
+      priceCents,
+      // Build plan fields
+      workflowBefore: (raw.workflowBefore as string) || undefined,
+      workflowAfter: (raw.workflowAfter as string) || undefined,
+      dataSources: (raw.dataSources as string[]) || undefined,
+      coreFeatures: (raw.coreFeatures as string[]) || undefined,
+      risks: (raw.risks as Array<{ risk: string; mitigation: string }>) || undefined,
+      mvpScope: (raw.mvpScope as string) || undefined,
+      nextSteps: (raw.nextSteps as string[]) || undefined,
+    };
+
+    // Inject integration line items from classification (gated by feature flag)
+    const classification = this.state!.intakeState?.classification;
+    const integrationsEnabled = this.appEnv.INTEGRATIONS_ENABLED !== 'false';
+    if (classification?.integrations?.length && integrationsEnabled) {
+      proposal.integrations = classification.integrations.map((i: { type: string; reason: string }) => {
+        const def = INTEGRATION_CATALOG[i.type as IntegrationType];
+        return {
+          type: i.type,
+          label: def?.label ?? i.type,
+          description: def?.description ?? i.reason,
+          monthlyCents: def?.monthlyCents ?? 0,
+          included: (def?.monthlyCents ?? 0) === 0,
+          requiresUserKey: def?.requiresUserKey ?? false,
+        };
+      });
+      proposal.addOnMonthlyCents = classification.addOnMonthlyCents;
+    }
+    proposal.basePriceCents = proposal.priceCents;
+    proposal.totalMonthlyCents = proposal.addOnMonthlyCents ?? 0;
+
+    return proposal;
+  }
+
   private async generateCanonicalPrd(
     classification: Classification,
     answers: IntakeAnswer[]
@@ -1632,7 +2331,22 @@ RULES:
       3000
     );
 
-    const raw = this.parseJsonObject(response.text, 'canonical PRD') as Record<string, unknown>;
+    let raw: Record<string, unknown>;
+    try {
+      raw = this.parseJsonObject(response.text, 'canonical PRD') as Record<string, unknown>;
+    } catch {
+      console.log('canonical_prd_parse_fallback', { taskId: this.state!.taskId });
+      raw = {
+        productName: 'My App',
+        oneLiner: this.state!.instruction.slice(0, 100),
+        pages: [{ name: 'Home', route: '/', sections: ['hero', 'features', 'cta'] }],
+        hasDataLayer: false,
+        hasAuth: false,
+        phaseGates: [],
+        outOfScope: [],
+        successDefinition: 'User can complete the primary use case end-to-end',
+      };
+    }
     const tokens = classification.estimatedTokens;
     const priceCents = Math.round(tokens * PRICE_PER_TOKEN_CENTS);
 
@@ -1904,7 +2618,7 @@ Respond with JSON only:
 
     try {
       const data = await this.callAnthropic({
-        model: 'claude-sonnet-4-20250514',
+        model: 'claude-sonnet-4-6',
         max_tokens: 4096,
         messages: [{ role: 'user', content: COGNITIVE_ATTACK_PROMPT }],
       });
@@ -1996,7 +2710,13 @@ Return JSON only. No markdown.`;
 
     const response = await this.claude(PITCH_DECK_PRD_PROMPT, 3000);
 
-    const raw = this.parseJsonObject(response.text, 'pitch deck PRD') as Record<string, unknown>;
+    let raw: Record<string, unknown>;
+    try {
+      raw = this.parseJsonObject(response.text, 'pitch deck PRD') as Record<string, unknown>;
+    } catch {
+      console.log('pitch_deck_prd_parse_fallback', { taskId: this.state!.taskId });
+      raw = { productName: 'My Pitch Deck', oneLiner: this.state!.instruction.slice(0, 100), pages: [], phaseGates: [], outOfScope: [], successDefinition: '', variants: [] };
+    }
 
     return {
       version: '1.0',
@@ -2088,6 +2808,90 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     return `**${prd.productName}** — ${prd.oneLiner}\n\nPages: ${pages}\nDesign: ${prd.designPhilosophy.replace(/_/g, ' ')}\nEstimated cost: $${price}`;
   }
 
+  private handleProposalPdf(): Response {
+    const proposal = this.state?.intakeState?.userFacingProposal;
+    if (!proposal) {
+      return new Response('Proposal not available', { status: 404 });
+    }
+
+    const formatPrice = (cents: number) =>
+      new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100);
+
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${proposal.productName} — Project Plan</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: 'Georgia', serif; color: #1a1a1a; background: #fff; padding: 60px; max-width: 800px; margin: 0 auto; line-height: 1.7; }
+    h1 { font-size: 2.2rem; font-weight: 700; margin-bottom: 8px; }
+    .subtitle { font-size: 1.05rem; color: #555; margin-bottom: 48px; }
+    h2 { font-size: 1.1rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #888; margin: 40px 0 12px; }
+    p { margin-bottom: 16px; }
+    ul { padding-left: 20px; margin-bottom: 16px; }
+    li { margin-bottom: 8px; }
+    .assumption { color: #555; font-style: italic; }
+    .out-of-scope { color: #666; }
+    .out-of-scope strong { color: #1a1a1a; font-style: normal; }
+    .price-box { border: 2px solid #1a1a1a; padding: 24px 28px; margin: 40px 0; display: inline-block; }
+    .price-label { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.08em; color: #888; margin-bottom: 4px; }
+    .price-value { font-size: 2rem; font-weight: 700; }
+    .footer { margin-top: 60px; padding-top: 24px; border-top: 1px solid #eee; color: #aaa; font-size: 0.85rem; }
+    @media print { body { padding: 40px; } }
+  </style>
+</head>
+<body>
+  <h1>${proposal.productName}</h1>
+  <p class="subtitle">Project Plan — Generated by AgentBox</p>
+
+  <h2>The Idea</h2>
+  <p>${proposal.theIdea}</p>
+
+  <h2>Who It's For</h2>
+  <p>${proposal.whoItsFor}</p>
+
+  <h2>What It Does</h2>
+  <ul>
+    ${proposal.whatItDoes.map(f => `<li>${f}</li>`).join('\n    ')}
+  </ul>
+
+  <h2>What's Not Included</h2>
+  <ul>
+    ${proposal.notIncluded.map(n => `<li class="out-of-scope"><strong>${n.item}</strong> — ${n.reason}</li>`).join('\n    ')}
+  </ul>
+
+  <h2>How We'll Build It</h2>
+  <ul>
+    ${proposal.howWeWillBuildIt.map((phase, i) => `<li><strong>Phase ${i + 1}:</strong> ${phase}</li>`).join('\n    ')}
+  </ul>
+
+  <h2>What Success Looks Like</h2>
+  <p>${proposal.whatSuccessLooksLike}</p>
+
+  ${proposal.ourAssumptions.length > 0 ? `
+  <h2>Our Assumptions</h2>
+  <ul>
+    ${proposal.ourAssumptions.map(a => `<li class="assumption">${a}</li>`).join('\n    ')}
+  </ul>` : ''}
+
+  <div class="price-box">
+    <div class="price-label">Build Cost</div>
+    <div class="price-value">${formatPrice(proposal.priceCents)}</div>
+  </div>
+
+  <div class="footer">
+    Generated by AgentBox · ${new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}
+  </div>
+</body>
+</html>`;
+
+    return new Response(html, {
+      headers: { 'Content-Type': 'text/html; charset=utf-8' },
+    });
+  }
+
   private buildPitchDeckSystemPrompt(prd: CanonicalPrd & { variants?: PitchDeckVariant[] }, selectedVariant: string): string {
     const variant = prd.variants?.find(v => v.investorType === selectedVariant) ?? prd.variants?.[0];
     const tokens = prd.designTokens ?? {};
@@ -2127,14 +2931,14 @@ ANTI-FILLER RULES:
 CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
   }
 
-  private waitForIntakeAction(allowedActions: string[]): Promise<void> {
+  private waitForIntakeAction(allowedActions: string[]): Promise<string> {
     this.intakeAllowedActions = allowedActions;
     return new Promise((resolve) => {
       this.intakeResolver = (action) => {
         if (allowedActions.includes(action.type as string)) {
           this.intakeResolver = null;
           this.intakeAllowedActions = null;
-          resolve();
+          resolve(action.type as string);
         }
       };
     });
@@ -2167,6 +2971,7 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       answers: [],
       prdApproved: false,
       prdRevisions: 0,
+      proposalRevisions: 0,
       currentPhase: 0,
       phaseApprovals: {},
       agreedPriceCents: 0,
@@ -2184,95 +2989,58 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       checkpointState: 'running',
     });
 
+    console.log('intake_step_classify_start', { taskId: this.state.taskId });
     const classification = await this.classifyRequest();
     intake.classification = classification;
+    console.log('intake_step_classify_done', { taskId: this.state.taskId, buildType: classification.buildType, ambiguity: classification.ambiguityScore, missingReqs: classification.missingRequirements?.length });
     await this.persist();
 
-    const isPitchDeck = classification.buildType === 'pitch_deck';
-    const isPrdStudio = classification.buildType === 'prd_studio';
-    const isGrowthLab = classification.buildType === 'growth_lab';
-    const isOperate = classification.buildType === 'deploy_operate';
+    // M1: All specialized flows disabled (pitch deck, PRD studio, growth lab, operate).
+    // Everything goes through the consultative general build flow below.
 
-    // Smart shortcut for unambiguous requests (skip for pitch decks, PRD studio, growth lab, and operate — always need intake questions)
-    if (!isPitchDeck && !isPrdStudio && !isGrowthLab && !isOperate && classification.ambiguityScore <= 2 && classification.missingRequirements.length === 0) {
-      const prd = await this.generateCanonicalPrd(classification, []);
-      intake.canonicalPrd = prd;
-      await this.persist();
+    // Pitch deck flow — disabled for M1, kept for future re-enable
+    if (false) {
+      let pdRound = 1;
+      const pdMaxRounds = 3;
 
-      this.broadcast('intake_prd_review', {
-        prd,
-        summary: this.formatPrdSummary(prd),
-        priceCents: prd.priceCents,
-        isSmartShortcut: true,
-      });
+      while (pdRound <= pdMaxRounds) {
+        const questions = this.getPitchDeckQuestions(intake.answers.map(a => a.questionId));
+        if (questions.length === 0) break;
 
-      await this.waitForIntakeAction(['approve', 'revise']);
-      return;
-    }
-
-    // PRD Studio flow — intake questions, outline, competitive analysis, draft, evaluators, persist
-    if (isPrdStudio) {
-      await this.runPrdStudioIntake(intake);
-      return;
-    }
-
-    // Growth Lab flow — intake questions, funnel diagnosis, experiments, ad creative
-    if (isGrowthLab) {
-      await this.runGrowthLabIntake(intake);
-      return;
-    }
-
-    // Operate flow — runbook, deployment checklist, incident playbooks, SLOs
-    if (isOperate) {
-      await this.runOperateIntake(intake);
-      return;
-    }
-
-    // Question rounds
-    let round = 1;
-    const maxRounds = isPitchDeck ? 3 : 2;
-
-    while (round <= maxRounds) {
-      const questions = isPitchDeck
-        ? this.getPitchDeckQuestions(intake.answers.map(a => a.questionId))
-        : await this.generateIntakeQuestions(classification, intake.answers);
-      if (questions.length === 0) break;
-
-      this.broadcast('intake_question', {
-        round,
-        totalRounds: maxRounds,
-        questions,
-        progress:
-          round === 1
-            ? `I understand — let me ask a few quick questions to make sure I build exactly what you need.`
-            : `Almost there. One more thing:`,
-      });
-
-      await this.waitForIntakeAction(['answers']);
-
-      const philosophyAnswer = intake.answers.find((a) => a.questionId === 'design_philosophy');
-      if (philosophyAnswer) {
-        this.broadcast('theme_selected', { philosophy: philosophyAnswer.selectedOption });
-      }
-
-      round++;
-      const hasPhilosophy = intake.answers.some((a) => a.questionId === 'design_philosophy');
-      if (hasPhilosophy && intake.answers.length >= 2) break;
-    }
-
-    // Narrative coherence check for pitch decks before PRD generation
-    if (isPitchDeck && intake.answers.length >= 5) {
-      const coherence = await this.validateNarrativeCoherence(intake.answers);
-      if (coherence.conflicts.length > 0) {
-        this.broadcast('narrative_conflicts', {
-          conflicts: coherence.conflicts,
-          coherenceScore: coherence.coherenceScore,
+        this.broadcast('intake_question', {
+          round: pdRound,
+          totalRounds: pdMaxRounds,
+          questions,
+          progress:
+            pdRound === 1
+              ? `I understand — let me ask a few quick questions to make sure I build exactly what you need.`
+              : `Almost there. One more thing:`,
         });
-      }
-    }
 
-    // Fundability scoring + traction backsolving for pitch decks (run in parallel)
-    if (isPitchDeck) {
+        await this.waitForIntakeAction(['answers']);
+
+        const philosophyAnswer = intake.answers.find((a) => a.questionId === 'design_philosophy');
+        if (philosophyAnswer) {
+          this.broadcast('theme_selected', { philosophy: philosophyAnswer?.selectedOption });
+        }
+
+        pdRound++;
+        const hasPhilosophy = intake.answers.some((a) => a.questionId === 'design_philosophy');
+        if (hasPhilosophy && intake.answers.length >= 2) break;
+      }
+
+      // Narrative coherence check
+      if (intake.answers.length >= 5) {
+        const coherence = await this.validateNarrativeCoherence(intake.answers);
+        if (coherence.conflicts.length > 0) {
+          this.broadcast('narrative_conflicts', {
+            conflicts: coherence.conflicts,
+            coherenceScore: coherence.coherenceScore,
+          });
+        }
+      }
+
+      // Fundability scoring + traction backsolving (run in parallel)
       const answerMap = Object.fromEntries(
         intake.answers.map((a) => [a.questionId, a.freeformNote || a.selectedOption])
       );
@@ -2281,28 +3049,111 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
         this.backsolveTractionRequirements(answerMap),
       ]);
       this.broadcast('fundability_analysis', { fundability, tractionRequirements: tractionReq });
+
+      // Generate + confirm pitch deck PRD
+      let pdConfirmed = false;
+      while (!pdConfirmed && intake.prdRevisions <= 2) {
+        const prd = await this.generatePitchDeckPrd(classification, intake.answers);
+        intake.canonicalPrd = prd;
+        intake.prdRevisions++;
+        await this.persist();
+
+        this.broadcast('intake_prd_review', {
+          prd,
+          summary: this.formatPrdSummary(prd),
+          priceCents: prd.priceCents,
+          isSmartShortcut: false,
+        });
+
+        await this.waitForIntakeAction(['approve', 'revise']);
+        if (intake.prdApproved) pdConfirmed = true;
+      }
+      return;
     }
 
-    // Generate + confirm PRD
-    let prdConfirmed = false;
-    while (!prdConfirmed && intake.prdRevisions <= 2) {
-      const prd = isPitchDeck
-        ? await this.generatePitchDeckPrd(classification, intake.answers)
-        : await this.generateCanonicalPrd(classification, intake.answers);
-      intake.canonicalPrd = prd;
-      intake.prdRevisions++;
-      await this.persist();
+    // ── Consultative intake for general app builds ──────────────────────────
+    // Every request goes through discovery — no smart shortcut.
+    // Act 1: Discovery questions (problem + context, not build decisions)
+    let round = 1;
+    const maxRounds = 2;
 
-      this.broadcast('intake_prd_review', {
-        prd,
-        summary: this.formatPrdSummary(prd),
-        priceCents: prd.priceCents,
-        isSmartShortcut: false,
+    while (round <= maxRounds) {
+      const questions = await this.generateConsultationQuestions(
+        this.state.instruction,
+        intake.answers,
+        round
+      );
+      if (questions.length === 0) break;
+
+      this.broadcast('intake_question', {
+        round,
+        totalRounds: maxRounds,
+        questions,
+        progress: round === 1
+          ? `Let me ask a couple of quick questions so I can build exactly what you need.`
+          : `One more thing before I put your plan together:`,
       });
 
-      await this.waitForIntakeAction(['approve', 'revise']);
-      if (intake.prdApproved) prdConfirmed = true;
+      await this.waitForIntakeAction(['answers']);
+      round++;
+
+      // If we have 2+ answers and understand the context, we can move on
+      if (intake.answers.length >= 2) break;
     }
+
+    // Act 2: Synthesis — signal transition to user
+    const synthesisMessage = await this.generateSynthesisMessage(
+      this.state.instruction,
+      intake.answers
+    );
+    this.broadcast('output', { message: synthesisMessage });
+    await this.persist();
+
+    // Act 3: Generate user-facing proposal and canonical PRD in parallel.
+    // The proposal is shown to the user; the PRD is hidden and used by the build engine.
+    const [proposal, prd] = await Promise.all([
+      this.generateUserFacingProposal(this.state.instruction, intake.answers, 0),
+      this.generateCanonicalPrd(classification, intake.answers),
+    ]);
+
+    // Sync price from PRD into proposal
+    proposal.priceCents = prd.priceCents;
+    intake.userFacingProposal = proposal;
+    intake.canonicalPrd = prd;
+    await this.persist();
+
+    // Proposal revision loop — user can request changes before approving
+    let proposalAction = '';
+    while (proposalAction !== 'approve') {
+      this.broadcast('intake_prd_review', {
+        proposal,
+        priceCents: prd.priceCents,
+      });
+
+      proposalAction = await this.waitForIntakeAction(['approve', 'revise']);
+
+      if (proposalAction === 'revise') {
+        const revisionNote = (intake as IntakeState & { pendingRevisionNote?: string }).pendingRevisionNote || '';
+        intake.proposalRevisions = (intake.proposalRevisions || 0) + 1;
+
+        // Incorporate revision note as a new answer so both docs update with it
+        intake.answers.push({
+          questionId: `revision_${intake.proposalRevisions}`,
+          selectedOption: revisionNote,
+        });
+
+        const [revisedProposal, revisedPrd] = await Promise.all([
+          this.generateUserFacingProposal(this.state.instruction, intake.answers, 0),
+          this.generateCanonicalPrd(classification, intake.answers),
+        ]);
+
+        revisedProposal.priceCents = revisedPrd.priceCents;
+        Object.assign(proposal, revisedProposal);
+        intake.canonicalPrd = revisedPrd;
+        await this.persist();
+      }
+    }
+    // ── End consultative intake ──────────────────────────────────────────────
   }
 
   // ─── PRD STUDIO INTAKE ─────────────────────────────────────────────────────
@@ -2372,7 +3223,16 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       ),
       2000
     );
-    const outline = this.parseJsonObject(outlineResponse.text, 'PRD outline') as Record<string, unknown>;
+    let outline: Record<string, unknown>;
+    try {
+      outline = this.parseJsonObject(outlineResponse.text, 'PRD outline') as Record<string, unknown>;
+    } catch {
+      outline = {
+        sections: ['Problem Statement', 'Goals', 'User Stories', 'API Surface', 'Data Schema', 'Success Metrics', 'Milestone Plan'],
+        keyDecisions: [],
+        suggestedTechStack: [],
+      };
+    }
     this.broadcast('prd_outline_ready', { outline });
 
     // Phase 3: Competitive analysis (in parallel with draft if possible)
@@ -2918,42 +3778,45 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
     }
 
     if (actionType === 'approve') {
-      // ── Payment verification guard ──────────────────────────────────
-      const paymentIntentId = body.paymentIntentId as string | undefined;
-      if (!paymentIntentId) {
-        return new Response(
-          JSON.stringify({ error: 'Payment required before approving build' }),
-          { status: 402, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
+      // ── Payment verification guard (skipped when payment not required) ──────────
+      const requirePayment = this.appEnv.REQUIRE_PAYMENT !== 'false' && this.appEnv.DEV_BYPASS_AUTH !== 'true';
+      if (requirePayment) {
+        const paymentIntentId = body.paymentIntentId as string | undefined;
+        if (!paymentIntentId) {
+          return new Response(
+            JSON.stringify({ error: 'Payment required before approving build' }),
+            { status: 402, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
 
-      const paymentRecord = await this.appEnv.DB.prepare(
-        'SELECT id FROM build_payments WHERE task_id = ? AND stripe_payment_intent_id = ?'
-      )
-        .bind(this.state.taskId, paymentIntentId)
-        .first();
-      if (!paymentRecord) {
-        return new Response(
-          JSON.stringify({ error: 'Payment record not found' }),
-          { status: 402, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
+        const paymentRecord = await this.appEnv.DB.prepare(
+          'SELECT id FROM build_payments WHERE task_id = ? AND stripe_payment_intent_id = ?'
+        )
+          .bind(this.state.taskId, paymentIntentId)
+          .first();
+        if (!paymentRecord) {
+          return new Response(
+            JSON.stringify({ error: 'Payment record not found' }),
+            { status: 402, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
 
-      const stripeService = createStripeService(this.appEnv.STRIPE_SECRET_KEY!);
-      const verified = await stripeService.verifyPayment(paymentIntentId);
-      if (!verified) {
-        return new Response(
-          JSON.stringify({ error: 'Payment not yet confirmed by Stripe' }),
-          { status: 402, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
+        const stripeService = createStripeService(this.appEnv.STRIPE_SECRET_KEY!);
+        const verified = await stripeService.verifyPayment(paymentIntentId);
+        if (!verified) {
+          return new Response(
+            JSON.stringify({ error: 'Payment not yet confirmed by Stripe' }),
+            { status: 402, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
 
-      // Mark payment as succeeded
-      await this.appEnv.DB.prepare(
-        'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ?'
-      )
-        .bind('succeeded', new Date().toISOString(), paymentIntentId)
-        .run();
+        // Mark payment as succeeded
+        await this.appEnv.DB.prepare(
+          'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ?'
+        )
+          .bind('succeeded', new Date().toISOString(), paymentIntentId)
+          .run();
+      }
       // ── End payment verification ────────────────────────────────────
 
       intake.prdApproved = true;
@@ -2968,19 +3831,61 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
           fontImports: intake.canonicalPrd.fontImports,
         };
       }
-      if (this.intakeResolver) this.intakeResolver({ type: 'approve' });
+      if (this.intakeResolver) {
+        this.intakeResolver({ type: 'approve' });
+      } else {
+        // Execution flow was lost (DO hibernated). Persist and restart.
+        console.log('approve_without_resolver', { taskId: this.state.taskId, restarting: true });
+        await this.persist();
+        this.ctx.waitUntil(this.execute());
+      }
       return new Response(JSON.stringify({ ok: true, agreedPriceCents: intake.agreedPriceCents }));
     }
 
-    if (actionType === 'revise' && body.feedback) {
-      const feedback = String(body.feedback).slice(0, 2000);
-      intake.answers.push({
-        questionId: `revision_${intake.prdRevisions}`,
-        selectedOption: 'revision',
-        freeformNote: feedback,
-      });
+    if (actionType === 'revise') {
+      const feedback = body.feedback ? String(body.feedback).slice(0, 2000) : '';
+      const note = body.note ? String(body.note).slice(0, 2000) : feedback;
+      // Store revision note so consultative runIntake() can incorporate it into both documents
+      (intake as IntakeState & { pendingRevisionNote?: string }).pendingRevisionNote = note;
+      // Also push to answers for the old pitch-deck PRD revision path
+      if (feedback) {
+        intake.answers.push({
+          questionId: `revision_${intake.prdRevisions}`,
+          selectedOption: 'revision',
+          freeformNote: feedback,
+        });
+      }
       if (this.intakeResolver) this.intakeResolver({ type: 'revise' });
       return new Response(JSON.stringify({ ok: true }));
+    }
+
+    if (actionType === 'build_approve') {
+      intake.buildApproved = true;
+      if (this.intakeResolver) {
+        this.intakeResolver({ type: 'build_approve' });
+      } else {
+        console.log('build_approve_without_resolver', { taskId: this.state.taskId, restarting: true });
+        await this.persist();
+        this.ctx.waitUntil(this.execute());
+      }
+      return new Response(JSON.stringify({ ok: true, message: 'Build approved, execution starting.' }));
+    }
+
+    if (actionType === 'build_revise' && body.feedback) {
+      const feedback = String(body.feedback).slice(0, 2000);
+      intake.answers.push({
+        questionId: `build_revision_${Date.now()}`,
+        selectedOption: 'build_revision',
+        freeformNote: feedback,
+      });
+      if (this.intakeResolver) {
+        this.intakeResolver({ type: 'build_revise' });
+      } else {
+        console.log('build_revise_without_resolver', { taskId: this.state.taskId, restarting: true });
+        await this.persist();
+        this.ctx.waitUntil(this.execute());
+      }
+      return new Response(JSON.stringify({ ok: true, message: 'Build revision noted, replanning.' }));
     }
 
     if (actionType === 'phase_approve') {
@@ -3025,18 +3930,62 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
     }
 
     const manifest: Record<string, string> = await manifestObj.json();
-    this.broadcast('status', { status: 'executing', message: 'Applying changes...' });
+    const previousManifestJson = JSON.stringify(manifest);
+    const previousVersion = this.state.buildVersion;
+
+    // Load runtime config if it exists (means app has a backend API)
+    const runtimeObj = await this.appEnv.WORKSPACES.get(`${preview.r2_prefix}/_runtime.json`);
+    const runtimeConfig = runtimeObj ? await runtimeObj.json<RuntimeConfig>() : null;
+
+    // Snapshot current state as checkpoint before making changes
+    if (previousVersion > 0) {
+      await this.appEnv.WORKSPACES.put(
+        `${preview.r2_prefix}/_checkpoints/v${previousVersion}/_manifest.json`,
+        previousManifestJson,
+        { httpMetadata: { contentType: 'application/json' } }
+      );
+      if (runtimeConfig) {
+        await this.appEnv.WORKSPACES.put(
+          `${preview.r2_prefix}/_checkpoints/v${previousVersion}/_runtime.json`,
+          JSON.stringify(runtimeConfig, null, 2),
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+      }
+    }
+
+    this.broadcast('status', { status: 'executing', message: `Applying changes (v${previousVersion} → v${previousVersion + 1})...` });
 
     const fileContext = Object.entries(manifest)
       .map(([path, content]) => `--- ${path} ---\n${content}`)
       .join('\n\n');
 
+    const runtimeContext = runtimeConfig
+      ? '\nRuntime config (backend API definition):\n' + JSON.stringify(runtimeConfig, null, 2) + '\n'
+      : '';
+
+    const runtimeRules = runtimeConfig
+      ? [
+          '- The app has a backend API defined by the runtime config above',
+          '- If the user\'s request requires data model changes (new tables, new columns, new endpoints), include a "runtimeChanges" field:',
+          '  {"runtimeChanges": {"addTables": [...], "addColumns": [{"table": "name", "column": {"name": "email", "type": "text"}}], "addEndpoints": [...]}}',
+          '- addTables: full TableDef objects (same shape as tables in runtime config)',
+          '- addColumns: {table, column} pairs where column is a ColumnDef',
+          '- addEndpoints: full EndpointDef objects',
+          '- If no data model changes are needed, omit the runtimeChanges field',
+          '- If the app uses fetch() for data, preserve all API calls and add new ones for new endpoints',
+          '- All forms must remain functional — data must save via fetch() API calls',
+        ].join('\n')
+      : [
+          '- If the app uses localStorage for data, preserve the data layer and all CRUD operations',
+          '- All forms must remain functional — data must save to localStorage on submit',
+        ].join('\n');
+
     const response = await this.claude(
-      `You are modifying an existing web application based on user feedback.
+      `You are modifying an existing WORKING web application based on user feedback.
 
 Current files:
 ${fileContext}
-
+${runtimeContext}
 User request: "${comment}"
 
 Return ONLY valid JSON (no markdown, no backticks):
@@ -3045,19 +3994,32 @@ Return ONLY valid JSON (no markdown, no backticks):
 RULES:
 - Only include files that ACTUALLY need to change
 - Return the COMPLETE file content for each changed file (not diffs)
-- Preserve all existing functionality that was not mentioned
+- Preserve all existing functionality that was not mentioned — do NOT break working features
 - Keep the same file structure and naming
-- You may add NEW files if the request requires them`,
-      10000
+- You may add NEW files if the request requires them
+- If the app uses hash routing, preserve all routes and add new ones if needed
+${runtimeRules}`,
+      12000
     );
 
     try {
       const result = this.parseJsonObject(response.text, 'iterative update response') as {
         changedFiles?: Array<{ path: string; content: string }>;
         explanation?: string;
+        runtimeChanges?: {
+          addTables?: TableDef[];
+          addColumns?: Array<{ table: string; column: ColumnDef }>;
+          addEndpoints?: EndpointDef[];
+        };
       };
 
       const changedFiles = result.changedFiles || [];
+      if (changedFiles.length === 0) {
+        this.broadcast('output', { content: 'No changes needed for this request.' });
+        this.broadcast('status', { status: 'completed' });
+        return;
+      }
+
       for (const file of changedFiles) {
         const safePath = file.path
           .split('/')
@@ -3070,26 +4032,209 @@ RULES:
         manifest[safePath] = file.content;
       }
 
-      await this.appEnv.WORKSPACES.put(`${preview.r2_prefix}/_manifest.json`, JSON.stringify(manifest), {
+      const newManifestJson = JSON.stringify(manifest);
+      await this.appEnv.WORKSPACES.put(`${preview.r2_prefix}/_manifest.json`, newManifestJson, {
         httpMetadata: { contentType: 'application/json' },
       });
+
+      // Apply runtime changes if Claude returned them
+      if (runtimeConfig && result.runtimeChanges) {
+        const changes = result.runtimeChanges as {
+          addTables?: TableDef[];
+          addColumns?: Array<{ table: string; column: ColumnDef }>;
+          addEndpoints?: EndpointDef[];
+        };
+
+        // Collect all DDL statements for atomic execution
+        const ddlStatements: D1PreparedStatement[] = [];
+
+        // Add new tables
+        if (changes.addTables?.length) {
+          for (const table of changes.addTables) {
+            runtimeConfig.tables.push(table);
+            const sql = generateCreateStatements({ ...runtimeConfig, tables: [table] })[0];
+            ddlStatements.push(this.appEnv.DB.prepare(sql));
+          }
+        }
+
+        // Add new columns
+        if (changes.addColumns?.length) {
+          for (const { table, column } of changes.addColumns) {
+            const tableDef = runtimeConfig.tables.find(t => t.name === table);
+            if (tableDef) {
+              tableDef.columns.push(column);
+              const prefixedTable = prefixTable(runtimeConfig.appId, table);
+              ddlStatements.push(
+                this.appEnv.DB.prepare(
+                  `ALTER TABLE "${prefixedTable}" ADD COLUMN "${column.name}" ${column.type.toUpperCase()}${column.notNull ? ' NOT NULL DEFAULT ""' : ''}`
+                )
+              );
+            }
+          }
+        }
+
+        // Add new endpoints (no DDL needed)
+        if (changes.addEndpoints?.length) {
+          runtimeConfig.endpoints.push(...changes.addEndpoints);
+        }
+
+        // Execute all DDL atomically
+        if (ddlStatements.length > 0) {
+          await this.appEnv.DB.batch(ddlStatements);
+        }
+
+        // Save updated runtime config
+        await this.appEnv.WORKSPACES.put(
+          `${preview.r2_prefix}/_runtime.json`,
+          JSON.stringify(runtimeConfig, null, 2),
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+
+        console.log('iterate_runtime_updated', {
+          taskId: this.state.taskId,
+          addedTables: changes.addTables?.length || 0,
+          addedColumns: changes.addColumns?.length || 0,
+          addedEndpoints: changes.addEndpoints?.length || 0,
+        });
+      }
+
+      // Increment version and save new checkpoint
+      this.state.buildVersion += 1;
+      const newVersion = this.state.buildVersion;
+      await this.appEnv.WORKSPACES.put(
+        `${preview.r2_prefix}/_checkpoints/v${newVersion}/_manifest.json`,
+        newManifestJson,
+        { httpMetadata: { contentType: 'application/json' } }
+      );
+      if (runtimeConfig) {
+        await this.appEnv.WORKSPACES.put(
+          `${preview.r2_prefix}/_checkpoints/v${newVersion}/_runtime.json`,
+          JSON.stringify(runtimeConfig, null, 2),
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+      }
+      await this.persist();
+
+      console.log('iterate_checkpoint_saved', { taskId: this.state.taskId, version: newVersion, changedFiles: changedFiles.length });
 
       this.broadcast('preview_updated', {
         previewUrl: preview.preview_url,
         changedFiles: changedFiles.map((f) => f.path),
         explanation: result.explanation,
+        version: newVersion,
       });
 
       this.broadcast('output', {
-        content: result.explanation || `Updated ${changedFiles.length} file(s).`,
+        content: `v${newVersion}: ${result.explanation || `Updated ${changedFiles.length} file(s).`}`,
       });
 
       this.broadcast('status', { status: 'completed' });
     } catch (err) {
-      this.broadcast('error', {
-        error: `Failed to apply changes: ${err instanceof Error ? err.message : 'Parse error'}`,
+      // Rollback to previous version on failure
+      console.log('iterate_rollback', { taskId: this.state.taskId, version: previousVersion, error: err instanceof Error ? err.message : 'unknown' });
+
+      if (previousVersion > 0) {
+        await this.restoreCheckpoint(preview.r2_prefix, previousVersion);
+        this.broadcast('version_rollback', {
+          previewUrl: preview.preview_url,
+          rolledBackTo: previousVersion,
+          reason: `Update failed: ${err instanceof Error ? err.message : 'Parse error'}`,
+        });
+        this.broadcast('output', {
+          content: `Update failed — rolled back to v${previousVersion}. Your app is unchanged.`,
+        });
+      } else {
+        this.broadcast('error', {
+          error: `Failed to apply changes: ${err instanceof Error ? err.message : 'Parse error'}`,
+        });
+      }
+      this.broadcast('status', { status: 'completed' });
+    }
+  }
+
+  /** Restore a previous version checkpoint — copies manifest and all files back */
+  private async restoreCheckpoint(r2Prefix: string, version: number): Promise<void> {
+    const checkpointObj = await this.appEnv.WORKSPACES.get(
+      `${r2Prefix}/_checkpoints/v${version}/_manifest.json`
+    );
+    if (!checkpointObj) {
+      console.log('restore_checkpoint_not_found', { r2Prefix, version });
+      return;
+    }
+
+    const manifest: Record<string, string> = await checkpointObj.json();
+
+    // Re-upload all files from the checkpoint manifest
+    for (const [path, content] of Object.entries(manifest)) {
+      await this.appEnv.WORKSPACES.put(`${r2Prefix}/${path}`, content, {
+        httpMetadata: { contentType: this.mimeType(path) },
       });
     }
+
+    // Overwrite current manifest
+    await this.appEnv.WORKSPACES.put(
+      `${r2Prefix}/_manifest.json`,
+      JSON.stringify(manifest),
+      { httpMetadata: { contentType: 'application/json' } }
+    );
+
+    // Restore runtime config if checkpoint has one
+    const runtimeCheckpointObj = await this.appEnv.WORKSPACES.get(
+      `${r2Prefix}/_checkpoints/v${version}/_runtime.json`
+    );
+    if (runtimeCheckpointObj) {
+      await this.appEnv.WORKSPACES.put(
+        `${r2Prefix}/_runtime.json`,
+        await runtimeCheckpointObj.text(),
+        { httpMetadata: { contentType: 'application/json' } }
+      );
+    }
+
+    this.state!.buildVersion = version;
+    await this.persist();
+    console.log('checkpoint_restored', { r2Prefix, version, fileCount: Object.keys(manifest).length });
+  }
+
+  /** Handle explicit rollback request from user */
+  private async handleRollback(): Promise<Response> {
+    if (!this.state) {
+      return new Response(JSON.stringify({ error: 'No active task' }), { status: 400 });
+    }
+
+    const currentVersion = this.state.buildVersion;
+    if (currentVersion <= 1) {
+      return new Response(JSON.stringify({ error: 'Already at v1 — nothing to roll back to' }), { status: 400 });
+    }
+
+    const preview = await this.appEnv.DB.prepare(
+      'SELECT id, r2_prefix, preview_url FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
+    )
+      .bind(this.state.taskId)
+      .first<{ id: string; r2_prefix: string; preview_url: string }>();
+
+    if (!preview) {
+      return new Response(JSON.stringify({ error: 'No preview to roll back' }), { status: 404 });
+    }
+
+    const targetVersion = currentVersion - 1;
+    await this.restoreCheckpoint(preview.r2_prefix, targetVersion);
+
+    this.broadcast('version_rollback', {
+      previewUrl: preview.preview_url,
+      rolledBackTo: targetVersion,
+      reason: 'User requested rollback',
+    });
+    this.broadcast('output', {
+      content: `Rolled back to v${targetVersion}.`,
+    });
+    this.broadcast('preview_updated', {
+      previewUrl: preview.preview_url,
+      changedFiles: [],
+      explanation: `Restored to v${targetVersion}`,
+      version: targetVersion,
+    });
+
+    return new Response(JSON.stringify({ success: true, version: targetVersion }));
   }
 
   private async ensureManagedSandbox(): Promise<void> {
@@ -3356,7 +4501,7 @@ Create a plan with 5-12 concrete steps using these actions:
 - generate_brand_assets: Generate brand/logo asset kit and usage guidance
 - mobile_release: Prepare app-store publication plans and release assets
 - write_file: Create output file (spreadsheet or document)
-- build_backend: Generate backend API (Cloudflare Worker) + client-side localStorage fallback data layer
+- build_backend: Generate declarative runtime config (_runtime.json) with database tables, API endpoints, and seed data — creates D1 tables automatically
 - build_frontend: Generate a complete multi-file frontend application (HTML/CSS/JS) with a live preview
 - validate_parity: Validate that all frontend API calls match backend endpoints (FE/BE parity check)
 - generate_variants: Generate 3 landing page variants with different strategies (growth engine)
@@ -3374,7 +4519,7 @@ FE/BE PARITY RULES (MANDATORY for build goals with data persistence):
 - For "build" goals involving data storage, user accounts, or CRUD operations:
   1. ALWAYS include a "build_backend" step BEFORE "build_frontend"
   2. ALWAYS include a "validate_parity" step AFTER both build steps
-  3. The frontend must use the data-fallback.js module as its data layer
+  3. build_backend creates the database tables and API endpoints — build_frontend then uses fetch() to call them
   4. Step order: research → analyze → build_backend → build_frontend → validate_parity
 
 GROWTH GOALS (goal type = "grow"):
@@ -3956,7 +5101,7 @@ Return JSON only:
           httpMetadata: { contentType: 'text/html' },
         });
 
-        const previewUrl = `/preview/${previewId}/`;
+        const previewUrl = `https://preview.box.j--a.net/${previewId}/`;
         const now = new Date().toISOString();
         await this.appEnv.DB.prepare(
           `INSERT INTO previews (id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, created_at, updated_at)
@@ -4284,7 +5429,15 @@ Return:
       }
 
       if (step.action === 'build_frontend') {
-        const previewId = `prev_${crypto.randomUUID().slice(0, 12)}`;
+        // Reuse previewId: from memory (same DO activation) → from D1 (after hibernation) → new UUID (first build)
+        let previewId = this.state!.activePreviewId;
+        if (!previewId) {
+          const existingPreview = await this.appEnv.DB.prepare(
+            'SELECT id FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
+          ).bind(this.state!.taskId).first<{ id: string }>();
+          previewId = existingPreview?.id || `prev_${crypto.randomUUID().slice(0, 12)}`;
+          this.state!.activePreviewId = previewId;
+        }
         const r2Prefix = `previews/${this.state!.userId}/${previewId}`;
         this.broadcast('status', {
           status: 'building',
@@ -4292,6 +5445,10 @@ Return:
           activePhase: this.state!.activePhase,
           checkpointState: this.state!.checkpointState,
         });
+
+        // Check if build_backend generated a runtime config (means we have a real API)
+        const runtimeObj = await this.appEnv.WORKSPACES.get(`${r2Prefix}/_runtime.json`);
+        const runtimeConfig = runtimeObj ? await runtimeObj.json<RuntimeConfig>() : null;
 
         // Build design token injection from intake state
         const philosophy = this.state!.intakeState?.selectedPhilosophy;
@@ -4307,9 +5464,39 @@ SIGNATURE EFFECTS: ${PHILOSOPHY_INSTRUCTIONS[philosophy] || ''}
 `
           : '';
 
-        const canonicalPrdText = this.state!.intakeState?.canonicalPrd
-          ? this.formatPrdSummary(this.state!.intakeState.canonicalPrd)
-          : (this.state!.canonicalPrd ?? '');
+        // Look up brand kit (logo + colors) from R2 if user uploaded/generated one
+        let brandKitBlock = '';
+        try {
+          const brandKitList = await this.appEnv.WORKSPACES.list({ prefix: `brand-kits/${this.state!.taskId}/` });
+          const logoObj = brandKitList.objects.find(o => o.key.match(/logo-\d+\.\w+$/));
+          if (logoObj) {
+            const logoPublicUrl = `/${logoObj.key}`;
+            brandKitBlock = `
+BRAND KIT (user-provided logo — MUST integrate):
+- Logo URL: ${logoPublicUrl}
+- Add <img src="${logoPublicUrl}" alt="Logo" class="app-logo"> in the header/nav
+- Add <link rel="icon" href="${logoPublicUrl}"> in the <head>
+- Size the logo appropriately (32-48px height in nav, larger on landing/hero sections)
+`;
+          }
+        } catch {
+          // Brand kit lookup is non-critical — continue without it
+        }
+
+        const prd = this.state!.intakeState?.canonicalPrd;
+        const prdJson = prd ? JSON.stringify({
+          productName: prd.productName,
+          oneLiner: prd.oneLiner,
+          pages: prd.pages,
+          hasDataLayer: prd.hasDataLayer,
+          hasAuth: prd.hasAuth,
+          designPhilosophy: prd.designPhilosophy,
+          successDefinition: prd.successDefinition,
+        }) : (this.state!.canonicalPrd ?? '');
+
+        const pagesSpec = prd?.pages?.map(p =>
+          `  - ${p.name} (${p.route}): ${p.purpose}\n    Sections: ${p.sections.map(s => `${s.name} — ${s.description}`).join('; ')}`
+        ).join('\n') || '';
 
         let frontendPrompt: string;
 
@@ -4318,14 +5505,10 @@ SIGNATURE EFFECTS: ${PHILOSOPHY_INSTRUCTIONS[philosophy] || ''}
             (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
           );
           const investorType = answerMap.investor_type ?? 'seed';
-
-          // Step 1: Generate outline via Outline Agent
           const outlinePrompt = buildOutlinePrompt(answerMap, investorType);
           const outlineResp = await this.claude(outlinePrompt, 2000);
           const outline = parseOutlineResponse(outlineResp.text);
           this.broadcast('deck_outline_ready', { outline: outline.slides });
-
-          // Step 2: Research each slide (parallel, batch of 3) via Research Agent
           const researchResults: DeckResearch[] = [];
           for (let i = 0; i < outline.slides.length; i += 3) {
             const batch = outline.slides.slice(i, i + 3);
@@ -4337,36 +5520,96 @@ SIGNATURE EFFECTS: ${PHILOSOPHY_INSTRUCTIONS[philosophy] || ''}
             researchResults.push(...results);
           }
           this.broadcast('deck_research_ready', { research: researchResults });
-
           frontendPrompt = this.buildPitchDeckSystemPrompt(
             this.state.intakeState.canonicalPrd as CanonicalPrd & { variants?: PitchDeckVariant[] },
             investorType
           );
         } else {
-          frontendPrompt = `You are building a complete web application. Generate multiple files.
+          frontendPrompt = `You are building a COMPLETE, WORKING web application — not a mockup, not a template, not a placeholder. This app must be fully functional from the moment the user opens it.
 
-TASK: ${canonicalPrdText}
-CONTEXT: ${JSON.stringify(this.state!.outputData)}
-REQUIREMENT: ${step.description}
+APP SPECIFICATION:
+${prdJson}
+
+PAGES AND SECTIONS:
+${pagesSpec}
+
+ORIGINAL REQUEST: ${this.state!.instruction}
+BUILD STEP: ${step.description}
 ${designTokenBlock}
-Respond ONLY with JSON (no markdown, no backticks):
-{"framework":"vanilla","files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"body {...}"},{"path":"app.js","content":"// logic..."}]}
+${brandKitBlock}
+ARCHITECTURE REQUIREMENTS:
+1. Single-page application with hash-based routing (window.location.hash)
+2. Every page listed above MUST be implemented as a navigable view
+3. Navigation bar/sidebar linking all pages — clicking a nav item shows that page
+${runtimeConfig
+  ? `4. All data stored on the server via API calls — data persists across browsers and devices
+5. The backend API is already running — just use fetch() to call it`
+  : `4. All data stored in localStorage — this app must work with NO backend server
+5. Data persists across page refreshes and browser restarts`}
+6. Mobile-responsive (works on phones, tablets, and desktops)
 
-RULES:
-1. Generate AT LEAST 3 separate files: index.html, styles.css, app.js
-2. CSS MUST be in a separate styles.css file, linked via <link> tag
-3. JavaScript MUST be in separate .js files, loaded via <script> tags
-4. index.html is the entry point that loads everything
-5. Use CDN imports for frameworks if needed (React: unpkg.com/react@18, Vue: cdn.jsdelivr.net/npm/vue@3)
-6. All file paths are relative: ./styles.css, ./app.js
-7. No build tools, bundlers, or TypeScript — browser-ready code only
-8. Apply the design tokens above as CSS custom properties in :root — use them throughout the stylesheet
-9. Include responsive design (mobile-first)
-10. Every file must contain complete, working code
-11. If a data-fallback.js file exists in the context, import and use it for data operations`;
+${runtimeConfig
+  ? `DATA LAYER (MANDATORY):
+- This app has a real backend API. ALL data operations go through fetch() calls.
+- API base URL: use relative paths like fetch('/api/tablename') — a <base> tag handles URL resolution automatically
+- NEVER use localStorage for any data. ALL state must go through the API.
+- Available endpoints:
+${runtimeConfig.endpoints.map(ep => `  ${ep.method} ${ep.path} — ${ep.operation} on "${ep.table}"`).join('\n')}
+
+- For lists: fetch('/api/tablename') returns { data: [...] }
+- For single record: fetch('/api/tablename/id') returns { data: {...} }
+- For create: fetch('/api/tablename', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(record) }) returns { data: {...} }
+- For update: fetch('/api/tablename/id', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(changes) }) returns { data: {...} }
+- For delete: fetch('/api/tablename/id', { method: 'DELETE' }) returns { success: true }
+- For search: fetch('/api/tablename?q=searchterm') returns { data: [...] }
+
+DO NOT use localStorage for data. ALL data MUST go through the API.
+Create a data.js file that wraps these fetch calls for each entity.`
+  : `DATA LAYER (MANDATORY — every app needs this):
+- Create a data.js file that handles ALL data operations via localStorage
+- Use a consistent pattern: const DB_KEY = 'appname_data';
+- Implement these operations for EVERY data entity:
+  * getAll() — read all records
+  * getById(id) — read single record
+  * create(record) — add new record with auto-generated ID (crypto.randomUUID())
+  * update(id, changes) — modify existing record
+  * remove(id) — delete record
+- Seed with 3-5 realistic sample records on first load so the app isn't empty
+- Export functions for each entity: e.g., getClients(), createClient(data), updateClient(id, data), deleteClient(id)`}
+
+UI REQUIREMENTS:
+- Forms for creating and editing records — with input validation (required fields, format checks)
+- List/table views for browsing records with search/filter
+- Detail views for individual records
+- Delete confirmation before removing records
+- Success/error feedback after actions (toast notifications or inline messages)
+- Empty states with clear calls-to-action ("No projects yet — create your first one")
+- Loading states where appropriate
+
+FILE STRUCTURE — generate AT LEAST these files:
+- index.html — entry point, loads all scripts and styles, contains the app shell (nav + main content area)
+- styles.css — complete CSS with design tokens, responsive breakpoints, component styles
+- ${runtimeConfig ? 'data.js — API data layer wrapping fetch() calls for each entity' : 'data.js — localStorage data layer with all CRUD operations and seed data'}
+- app.js — routing, page rendering, event handling, form logic
+- Additional page-specific .js files if the app has 4+ pages
+
+Respond ONLY with JSON (no markdown, no backticks, no explanation):
+{"framework":"vanilla","files":[{"path":"index.html","content":"..."},{"path":"styles.css","content":"..."},{"path":"data.js","content":"..."},{"path":"app.js","content":"..."}]}
+
+CRITICAL RULES:
+1. Every file must contain COMPLETE, WORKING code — no placeholders, no "// TODO", no "..."
+2. CSS in separate styles.css, JS in separate .js files, linked via <link> and <script> tags
+3. All file paths are relative: ./styles.css, ./data.js, ./app.js
+4. No build tools, no bundlers, no TypeScript — browser-ready vanilla JS only
+5. Use CDN imports only if truly needed (e.g., chart library for dashboards)
+6. Apply design tokens as CSS custom properties in :root
+7. The app MUST work immediately when index.html is opened — no setup required
+8. ${runtimeConfig ? 'Forms MUST actually save data via fetch() API calls, not just look pretty' : 'Forms MUST actually save data to localStorage, not just look pretty'}
+9. Navigation MUST actually switch between pages, not just highlight nav items
+10. ${runtimeConfig ? 'Data MUST persist via the API — test this mentally before returning code' : 'Data MUST persist across page refreshes — test this mentally before returning code'}`;
         }
 
-        const response = await this.claude(frontendPrompt, 12000);
+        const response = await this.claude(frontendPrompt, 16000);
 
         let parsed: { framework?: string; files?: Array<{ path: string; content: string }> };
 
@@ -4380,7 +5623,23 @@ RULES:
           }
           parsed = { framework: 'vanilla', files };
         } else {
-          parsed = this.parseJsonObject(response.text, 'frontend build response') as typeof parsed;
+          try {
+            parsed = this.parseJsonObject(response.text, 'frontend build response') as typeof parsed;
+          } catch (parseErr) {
+            // Retry with a tighter prompt focused on getting valid JSON
+            console.log('build_frontend_parse_retry', { taskId: this.state!.taskId, error: parseErr instanceof Error ? parseErr.message : 'unknown' });
+            this.broadcast('output', { content: 'Retrying build with simplified output...\n' });
+            const retryResponse = await this.claude(
+              `Your previous response was not valid JSON. Generate the app files again.
+APP: ${prd?.productName || 'Web App'} — ${prd?.oneLiner || step.description}
+Respond with ONLY a valid JSON object — no markdown, no backticks, no explanation before or after the JSON.
+The JSON must have this exact shape:
+{"framework":"vanilla","files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"body{...}"},{"path":"data.js","content":"${runtimeConfig ? '// fetch API CRUD...' : '// localStorage CRUD...'}"},{"path":"app.js","content":"// routing and UI logic..."}]}
+CRITICAL: Every file content must be complete working code. ${runtimeConfig ? 'Data layer uses fetch() API calls to /api/ endpoints.' : 'Data layer uses localStorage.'} App uses hash routing. ${runtimeConfig ? '' : 'Include 3-5 seed records.'}`,
+              16000
+            );
+            parsed = this.parseJsonObject(retryResponse.text, 'frontend build retry') as typeof parsed;
+          }
         }
 
         if (!Array.isArray(parsed.files) || parsed.files.length === 0) {
@@ -4413,13 +5672,25 @@ RULES:
         );
 
         // Store full file contents manifest for iterative refinement
+        const manifestJson = JSON.stringify(contentsManifest);
         await this.appEnv.WORKSPACES.put(
           `${r2Prefix}/_manifest.json`,
-          JSON.stringify(contentsManifest),
+          manifestJson,
           { httpMetadata: { contentType: 'application/json' } }
         );
 
-        const previewUrl = `/preview/${previewId}/`;
+        // Increment build version and save checkpoint snapshot to R2
+        this.state!.buildVersion += 1;
+        this.state!.activePreviewId = previewId;
+        const version = this.state!.buildVersion;
+        await this.appEnv.WORKSPACES.put(
+          `${r2Prefix}/_checkpoints/v${version}/_manifest.json`,
+          manifestJson,
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+        console.log('build_checkpoint_saved', { taskId: this.state!.taskId, version, previewId, fileCount: fileManifest.length });
+
+        const previewUrl = `https://preview.box.j--a.net/${previewId}/`;
         const now = new Date().toISOString();
         await this.appEnv.DB.prepare(
           `INSERT INTO previews (id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, created_at, updated_at) VALUES (?, ?, ?, ?, 'live', ?, 'index.html', ?, ?, '[]', ?, ?, ?)`
@@ -4450,7 +5721,7 @@ RULES:
           ).bind(
             deckId,
             this.state!.taskId,
-            1,
+            version,
             deckAnswerMap.investor_type ?? 'seed',
             JSON.stringify(contentsManifest),
             JSON.stringify(null),
@@ -4459,12 +5730,13 @@ RULES:
           ).run();
         }
 
-        this.broadcast('preview', { previewId, previewUrl, status: 'live', files: fileManifest.map((f) => f.path) });
+        this.broadcast('preview', { previewId, previewUrl, status: 'live', files: fileManifest.map((f) => f.path), version });
         this.broadcast('demo_stage_ready', {
           stage: 'deliver_preview',
           status: 'ready',
           previewId,
           previewUrl,
+          version,
         });
 
         const totalSize = fileManifest.reduce((s, f) => s + f.size, 0);
@@ -4494,62 +5766,107 @@ RULES:
 
         const previewId = existingPreview?.id || `prev_${crypto.randomUUID().slice(0, 12)}`;
         const prefix = existingPreview?.r2_prefix || `previews/${userId}/${previewId}`;
+        // Persist previewId so build_frontend can reuse the same R2 prefix
+        this.state!.activePreviewId = previewId;
 
-        const backendPrompt = `Generate a Cloudflare Worker backend API and a matching client-side localStorage fallback.
+        const backendPrompt = `You are defining the backend data layer for a web application.
 
-GOAL: ${this.state!.canonicalPrd}
+APP SPECIFICATION:
+${this.state!.canonicalPrd}
+
 CONTEXT: ${JSON.stringify(this.state!.outputData)}
 REQUIREMENT: ${step.description}
 
-Respond ONLY with JSON (no markdown, no backticks):
-{"worker":"export default { async fetch(request, env) { ... } }","schema":"CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, ...);","endpoints":[{"method":"GET","path":"/api/items","description":"List all items"}],"dataFallback":"// Client-side data layer using localStorage\\nconst DB_KEY = 'app_data';\\nexport const api = { ... }"}
+Generate a runtime configuration as JSON. Respond ONLY with JSON (no markdown, no backticks):
+{
+  "version": 1,
+  "appId": "${this.state!.taskId}",
+  "tables": [
+    {
+      "name": "table_name",
+      "columns": [
+        { "name": "id", "type": "text", "primaryKey": true },
+        { "name": "created_at", "type": "text", "notNull": true },
+        { "name": "updated_at", "type": "text", "notNull": true },
+        { "name": "column_name", "type": "text", "notNull": false }
+      ]
+    }
+  ],
+  "endpoints": [
+    { "method": "GET", "path": "/api/table_name", "operation": "list", "table": "table_name", "orderBy": "created_at DESC", "searchColumns": ["name"] },
+    { "method": "GET", "path": "/api/table_name/:id", "operation": "get", "table": "table_name" },
+    { "method": "POST", "path": "/api/table_name", "operation": "create", "table": "table_name" },
+    { "method": "PUT", "path": "/api/table_name/:id", "operation": "update", "table": "table_name" },
+    { "method": "DELETE", "path": "/api/table_name/:id", "operation": "delete", "table": "table_name" }
+  ],
+  "seed": [
+    { "table": "table_name", "rows": [{ "id": "uuid-1", "created_at": "2024-01-01T00:00:00Z", "updated_at": "2024-01-01T00:00:00Z", "column_name": "Sample Value" }] }
+  ]
+}
 
 RULES:
-- Worker handles HTTP requests with URL-based routing
-- Use env.DB for D1 database (prepared statements with ?)
-- Include CORS headers: Access-Control-Allow-Origin: *
-- Return JSON responses with proper status codes
-- Handle errors with try/catch returning 500
-- The dataFallback module mirrors the API shape using localStorage
-- The frontend should import dataFallback as its data layer
-- dataFallback must work without any backend (pure client-side)`;
+- Every table MUST have: id (text, primary key), created_at (text, notNull), updated_at (text, notNull)
+- Every table MUST have full CRUD endpoints (list, get, create, update, delete)
+- Seed with 3-5 realistic sample records per table
+- Use descriptive table and column names (snake_case)
+- Add searchColumns for columns users would search by
+- Use the exact appId provided: "${this.state!.taskId}"
+- Table names should be plural nouns (clients, projects, tasks, etc.)`;
 
         const response = await this.claude(backendPrompt, 8000);
-        let result: { worker?: string; schema?: string; endpoints?: Array<{ method: string; path: string; description: string }>; dataFallback?: string };
+        let runtimeConfig: RuntimeConfig;
         try {
-          result = this.parseJsonObject(response.text, 'backend build response') as typeof result;
+          runtimeConfig = this.parseJsonObject(response.text, 'runtime config') as unknown as RuntimeConfig;
         } catch {
-          return { success: false, tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens), message: 'Failed to parse backend generation response' };
+          return { success: false, tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens), message: 'Failed to parse runtime config response' };
         }
 
-        if (result.worker) {
-          await this.appEnv.WORKSPACES.put(`${prefix}/api/worker.js`, result.worker, {
-            httpMetadata: { contentType: 'application/javascript' },
-          });
-        }
-        if (result.schema) {
-          await this.appEnv.WORKSPACES.put(`${prefix}/api/schema.sql`, result.schema, {
-            httpMetadata: { contentType: 'text/plain' },
-          });
-        }
-        if (result.dataFallback) {
-          await this.appEnv.WORKSPACES.put(`${prefix}/data-fallback.js`, result.dataFallback, {
-            httpMetadata: { contentType: 'application/javascript' },
-          });
-        }
-        if (result.endpoints) {
-          await this.appEnv.WORKSPACES.put(`${prefix}/api/_endpoints.json`, JSON.stringify(result.endpoints), {
-            httpMetadata: { contentType: 'application/json' },
-          });
+        // Validate required fields
+        if (!runtimeConfig.tables?.length || !runtimeConfig.endpoints?.length) {
+          return { success: false, tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens), message: 'Runtime config missing tables or endpoints' };
         }
 
-        const endpointCount = result.endpoints?.length || 0;
-        this.broadcast('output', { content: `Generated backend API with ${endpointCount} endpoints and client-side data layer.` });
+        // Ensure appId matches
+        runtimeConfig.appId = this.state!.taskId;
+        runtimeConfig.version = 1;
+
+        // Store runtime config in R2
+        await this.appEnv.WORKSPACES.put(
+          `${prefix}/_runtime.json`,
+          JSON.stringify(runtimeConfig, null, 2),
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+
+        // Create tables in D1
+        const createStatements = generateCreateStatements(runtimeConfig);
+        for (const sql of createStatements) {
+          await this.appEnv.DB.prepare(sql).run();
+        }
+
+        // Seed data
+        if (runtimeConfig.seed?.length) {
+          for (const seedEntry of runtimeConfig.seed) {
+            const tableName = prefixTable(runtimeConfig.appId, seedEntry.table);
+            for (const row of seedEntry.rows) {
+              if (!row.id) row.id = crypto.randomUUID();
+              if (!row.created_at) row.created_at = new Date().toISOString();
+              if (!row.updated_at) row.updated_at = new Date().toISOString();
+              const keys = Object.keys(row);
+              const placeholders = keys.map(() => '?').join(', ');
+              const sql = `INSERT OR IGNORE INTO "${tableName}" (${keys.map(k => `"${k}"`).join(', ')}) VALUES (${placeholders})`;
+              await this.appEnv.DB.prepare(sql).bind(...keys.map(k => row[k] as string | number | null)).run();
+            }
+          }
+        }
+
+        const tableCount = runtimeConfig.tables.length;
+        const endpointCount = runtimeConfig.endpoints.length;
+        this.broadcast('output', { content: `Created ${tableCount} database table(s) with ${endpointCount} API endpoints and sample data.` });
 
         return {
           success: true,
           tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens),
-          message: `Backend: ${endpointCount} endpoints + localStorage fallback`,
+          message: `Backend: ${tableCount} tables, ${endpointCount} endpoints, data seeded`,
         };
       }
 
@@ -4566,8 +5883,9 @@ RULES:
 
         const manifestObj = await this.appEnv.WORKSPACES.get(`${preview.r2_prefix}/_manifest.json`);
         const manifest: Record<string, string> = manifestObj ? await manifestObj.json() : {};
-        const endpointsObj = await this.appEnv.WORKSPACES.get(`${preview.r2_prefix}/api/_endpoints.json`);
-        const endpoints = endpointsObj ? await endpointsObj.json() : [];
+        const runtimeObj = await this.appEnv.WORKSPACES.get(`${preview.r2_prefix}/_runtime.json`);
+        const runtimeConfig = runtimeObj ? await runtimeObj.json<RuntimeConfig>() : null;
+        const endpoints = runtimeConfig?.endpoints || [];
 
         const frontendCode = Object.entries(manifest)
           .filter(([p]) => p.endsWith('.js') || p.endsWith('.html'))
@@ -4586,7 +5904,7 @@ ${JSON.stringify(endpoints, null, 2)}
 Check:
 1. Every fetch() or API call in frontend has a matching backend endpoint
 2. Request/response shapes are compatible
-3. The data-fallback.js mirrors the backend API shape
+3. If the app has a backend API, the frontend uses fetch() to call the API endpoints (not localStorage)
 
 Return ONLY valid JSON:
 {"valid":true,"matched":[{"frontend":"fetch('/api/items')","backend":"GET /api/items"}],"missingBackend":[],"unusedBackend":[],"summary":"All API calls matched"}`,
@@ -4668,7 +5986,7 @@ RULES:
             httpMetadata: { contentType: 'application/json' },
           });
 
-          const previewUrl = `/preview/${vpId}/`;
+          const previewUrl = `https://preview.box.j--a.net/${vpId}/`;
           const now = new Date().toISOString();
           await this.appEnv.DB.prepare(
             `INSERT INTO previews (id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, variant_group, created_at, updated_at) VALUES (?, ?, ?, ?, 'live', 'static', 'index.html', ?, ?, '[]', ?, ?, ?, ?)`
@@ -4854,7 +6172,7 @@ Make it SPECIFIC to this application.`,
     maxTokens: number
   ): Promise<{ text: string; raw: ClaudeResponse }> {
     const data = await this.callAnthropic({
-      model: 'claude-sonnet-4-20250514',
+      model: 'claude-sonnet-4-6',
       max_tokens: maxTokens,
       messages: [{ role: 'user', content: prompt }],
     });
@@ -4864,7 +6182,7 @@ Make it SPECIFIC to this application.`,
 
   private async claudeWithSearch(prompt: string): Promise<ClaudeResponse> {
     return this.callAnthropic({
-      model: 'claude-sonnet-4-20250514',
+      model: 'claude-sonnet-4-6',
       max_tokens: 4096,
       tools: [{ type: 'web_search_20250305', name: 'web_search' }],
       messages: [{ role: 'user', content: prompt }],
@@ -4872,6 +6190,11 @@ Make it SPECIFIC to this application.`,
   }
 
   private async callAnthropic(payload: Record<string, unknown>): Promise<ClaudeResponse> {
+    // Token budget guard — abort if task has exceeded limit
+    if (this.state && this.state.tokensUsed >= TaskOrchestrator.MAX_TOKENS_PER_TASK) {
+      throw new Error(`Token budget exceeded (${this.state.tokensUsed}/${TaskOrchestrator.MAX_TOKENS_PER_TASK}). Task stopped to prevent runaway costs.`);
+    }
+
     await this.ensureAnthropicCircuitReady();
 
     const userSecret = await this.getProviderSecret('anthropic');
@@ -4884,15 +6207,35 @@ Make it SPECIFIC to this application.`,
     let lastError: Error | null = null;
 
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      const controller = new AbortController();
+      this.activeAbortControllers.add(controller);
+      const timeoutId = setTimeout(() => controller.abort(), 120_000);
       try {
+        const callStartMs = Date.now();
+        console.log('anthropic_fetch_start', {
+          taskId: this.state?.taskId,
+          model: payload.model,
+          maxTokens: payload.max_tokens,
+          attempt,
+          timestamp: new Date().toISOString(),
+        });
         const r = await fetch('https://api.anthropic.com/v1/messages', {
           method: 'POST',
+          signal: controller.signal,
           headers: {
             'Content-Type': 'application/json',
             'x-api-key': apiKey,
             'anthropic-version': '2023-06-01',
           },
           body: JSON.stringify(payload),
+        });
+        clearTimeout(timeoutId);
+        this.activeAbortControllers.delete(controller);
+        console.log('anthropic_fetch_done', {
+          taskId: this.state?.taskId,
+          status: r.status,
+          elapsedMs: Date.now() - callStartMs,
+          attempt,
         });
 
         if (!r.ok) {
@@ -4907,9 +6250,37 @@ Make it SPECIFIC to this application.`,
 
         const data = (await r.json()) as ClaudeResponse;
         await this.recordAnthropicCircuitSuccess();
+        // Track token usage for budget guard
+        if (this.state && data.usage) {
+          const callTokens = (data.usage.input_tokens || 0) + (data.usage.output_tokens || 0);
+          this.state.tokensUsed += callTokens;
+          console.log('anthropic_call_tokens', {
+            taskId: this.state.taskId,
+            model: payload.model,
+            callTokens,
+            totalTokens: this.state.tokensUsed,
+            budget: TaskOrchestrator.MAX_TOKENS_PER_TASK,
+          });
+        }
         return data;
       } catch (error) {
-        lastError = error instanceof Error ? error : new Error('Unknown Anthropic error');
+        clearTimeout(timeoutId);
+        this.activeAbortControllers.delete(controller);
+        const isAbort = error instanceof Error && error.name === 'AbortError';
+        lastError = isAbort
+          ? new Error('Anthropic API timeout after 120s (aborted)')
+          : error instanceof Error ? error : new Error('Unknown Anthropic error');
+        console.error('anthropic_call_error', {
+          taskId: this.state?.taskId,
+          model: payload.model,
+          attempt,
+          maxAttempts: attempts,
+          error: lastError.message,
+          isAbort,
+          maxTokens: payload.max_tokens,
+        });
+        // Don't retry on abort (timeout) — it won't help
+        if (isAbort) break;
         if (attempt < attempts) {
           await this.sleep(250 * attempt);
           continue;
@@ -4918,6 +6289,11 @@ Make it SPECIFIC to this application.`,
     }
 
     const finalError = lastError || new Error('Anthropic request failed');
+    console.error('anthropic_call_all_retries_failed', {
+      taskId: this.state?.taskId,
+      model: payload.model,
+      error: finalError.message,
+    });
     await this.recordAnthropicCircuitFailure(finalError.message);
     throw finalError;
   }
@@ -5315,6 +6691,11 @@ Make it SPECIFIC to this application.`,
       candidates.push(normalized.slice(firstBrace, lastBrace + 1));
     }
 
+    // Also try from first brace to end (for truncated responses where closing } is missing)
+    if (firstBrace >= 0) {
+      candidates.push(normalized.slice(firstBrace));
+    }
+
     for (const candidate of candidates) {
       if (!candidate) continue;
       try {
@@ -5323,11 +6704,87 @@ Make it SPECIFIC to this application.`,
           return parsed as Record<string, unknown>;
         }
       } catch {
-        // Try next candidate.
+        // Try to repair truncated JSON by closing open structures
+        const repaired = this.repairTruncatedJson(candidate);
+        if (repaired) {
+          try {
+            const parsed = JSON.parse(repaired);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              console.log('json_repair_success', { source, originalLen: candidate.length, repairedLen: repaired.length });
+              return parsed as Record<string, unknown>;
+            }
+          } catch {
+            // Repair didn't help, try next candidate.
+          }
+        }
       }
     }
 
     throw new Error(`Unable to parse JSON from ${source}`);
+  }
+
+  private repairTruncatedJson(text: string): string | null {
+    // Find the last complete value boundary (end of a string, number, true/false/null)
+    // Then close all open structures
+    let inString = false;
+    let escape = false;
+    const stack: string[] = [];
+    let lastSafeIdx = -1;
+
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (escape) { escape = false; continue; }
+      if (ch === '\\' && inString) { escape = true; continue; }
+      if (ch === '"') {
+        inString = !inString;
+        if (!inString) lastSafeIdx = i; // end of string
+        continue;
+      }
+      if (inString) continue;
+      if (ch === '{') stack.push('}');
+      else if (ch === '[') stack.push(']');
+      else if (ch === '}' || ch === ']') {
+        if (stack.length > 0 && stack[stack.length - 1] === ch) {
+          stack.pop();
+          lastSafeIdx = i;
+        }
+      } else if (ch === ',' || ch === ':') {
+        // These are separators, safe points
+      }
+    }
+
+    if (stack.length === 0) return null; // Already balanced, nothing to repair
+
+    // Truncate to last safe boundary if we're mid-string
+    let base = inString ? text.slice(0, lastSafeIdx + 1) : text;
+
+    // Remove any trailing comma or colon or incomplete key
+    base = base.replace(/[,:\s]+$/, '');
+    // If we ended mid-value after a key, remove the dangling key
+    base = base.replace(/,\s*"[^"]*"\s*:\s*$/, '');
+    base = base.replace(/,\s*"[^"]*"\s*$/, '');
+
+    // Re-count stack after truncation
+    const stack2: string[] = [];
+    let inStr2 = false;
+    let esc2 = false;
+    for (let i = 0; i < base.length; i++) {
+      const ch = base[i];
+      if (esc2) { esc2 = false; continue; }
+      if (ch === '\\' && inStr2) { esc2 = true; continue; }
+      if (ch === '"') { inStr2 = !inStr2; continue; }
+      if (inStr2) continue;
+      if (ch === '{') stack2.push('}');
+      else if (ch === '[') stack2.push(']');
+      else if (ch === '}' || ch === ']') {
+        if (stack2.length > 0) stack2.pop();
+      }
+    }
+
+    if (stack2.length === 0) return null;
+
+    // Close all open structures
+    return base + stack2.reverse().join('');
   }
 
   private context(): string {

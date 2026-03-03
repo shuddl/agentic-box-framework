@@ -26,6 +26,7 @@ export function useStreamToChat(projectId: string | null) {
   const setConnected = useStore((s) => s.setConnected);
   const upsertHumanTask = useStore((s) => s.upsertHumanTask);
   const setActiveTheme = useStore((s) => s.setActiveTheme);
+  const projectExists = useStore((s) => s.projects.some((p) => p.id === projectId));
 
   // Track the current progress message so steps can update it
   const progressMsgIdRef = useRef<string | null>(null);
@@ -34,10 +35,17 @@ export function useStreamToChat(projectId: string | null) {
   useEffect(() => {
     if (!projectId) return;
 
+    // Guard: don't connect SSE until the project exists in the store.
+    // This prevents the race condition where SSE fires events before
+    // the projects array is hydrated from the API.
+    if (!projectExists) return;
+
+    let mounted = true;
     setConnected(true);
 
     const cleanup = streamGoal(projectId, {
       onStatus: (data) => {
+        if (!mounted) return;
         const statusMap: Record<string, string> = {
           queued: 'queued',
           planning: 'planning',
@@ -67,6 +75,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onPlan: (data) => {
+        if (!mounted) return;
         const msgId = makeId();
         progressMsgIdRef.current = msgId;
         const steps: BuildStep[] = data.plan.steps.map((s, i) => ({
@@ -92,6 +101,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onStep: (data) => {
+        if (!mounted) return;
         const msgId = progressMsgIdRef.current;
         if (msgId && stepsRef.current.length > 0) {
           const stepIdx = (data.stepNumber ?? 1) - 1;
@@ -116,8 +126,11 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onPreview: (data) => {
+        if (!mounted) return;
         setPreviewUrl(data.previewUrl);
         setPreviewLoading(true);
+        const version = (data as { version?: number }).version ?? 1;
+        useStore.getState().setBuildVersion(version);
         updateProject(projectId, { previewUrl: data.previewUrl });
 
         addMessage(projectId, {
@@ -132,6 +145,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onHumanTask: (data) => {
+        if (!mounted) return;
         const task = {
           id: data.id,
           goalId: data.goalId || projectId,
@@ -159,6 +173,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onCheckpoint: (data) => {
+        if (!mounted) return;
         updateProject(projectId, {
           checkpointState: data.status as any,
           pendingCommentCount: data.pendingCommentCount,
@@ -176,6 +191,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onArtifact: (data) => {
+        if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -187,6 +203,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onComplete: (data) => {
+        if (!mounted) return;
         // Mark all remaining steps as completed
         const msgId = progressMsgIdRef.current;
         if (msgId && stepsRef.current.length > 0) {
@@ -201,12 +218,15 @@ export function useStreamToChat(projectId: string | null) {
           id: makeId(),
           projectId,
           type: 'assistant',
-          content: `Done. ${data.totalTokens ? `Used ${Math.round(data.totalTokens / 1000)}K tokens.` : ''}`,
+          content: 'Your build is complete.',
+          hasPdf: true,
+          taskIdForPdf: projectId,
           timestamp: new Date().toISOString(),
         });
       },
 
       onError: (data) => {
+        if (!mounted) return;
         updateProject(projectId, { status: 'failed' });
 
         addMessage(projectId, {
@@ -219,6 +239,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onDemoStageReady: (data) => {
+        if (!mounted) return;
         if (data.previewUrl) {
           setPreviewUrl(data.previewUrl);
           setPreviewLoading(true);
@@ -227,6 +248,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onSecretsMissing: (data) => {
+        if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -237,6 +259,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onOutput: (data) => {
+        if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -247,24 +270,53 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onPreviewUpdated: (data) => {
+        if (!mounted) return;
         if (data.previewUrl) {
           const cacheBust = `${data.previewUrl}${data.previewUrl.includes('?') ? '&' : '?'}_t=${Date.now()}`;
           setPreviewUrl(cacheBust);
           setPreviewLoading(true);
+          // Use version from backend if available, otherwise increment
+          if (data.version) {
+            useStore.getState().setBuildVersion(data.version);
+          } else {
+            const currentV = useStore.getState().buildVersion ?? 1;
+            useStore.getState().setBuildVersion(currentV + 1);
+          }
         }
 
+        const version = data.version ?? useStore.getState().buildVersion;
         addMessage(projectId, {
           id: makeId(),
           projectId,
           type: 'version',
           content: data.explanation || 'Preview updated',
-          versionLabel: `Updated ${data.changedFiles?.length || 0} file(s)`,
+          versionLabel: version ? `v${version}` : `Updated ${data.changedFiles?.length || 0} file(s)`,
+          previewUrl: data.previewUrl,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
+      onVersionRollback: (data) => {
+        if (!mounted) return;
+        useStore.getState().setBuildVersion(data.rolledBackTo);
+        if (data.previewUrl) {
+          const cacheBust = `${data.previewUrl}${data.previewUrl.includes('?') ? '&' : '?'}_t=${Date.now()}`;
+          setPreviewUrl(cacheBust);
+          setPreviewLoading(true);
+        }
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'version',
+          content: data.reason || `Rolled back to v${data.rolledBackTo}`,
+          versionLabel: `v${data.rolledBackTo} (restored)`,
           previewUrl: data.previewUrl,
           timestamp: new Date().toISOString(),
         });
       },
 
       onVariantsReady: (data) => {
+        if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -276,6 +328,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onIntakeQuestion: (data) => {
+        if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -291,11 +344,14 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onIntakePrdReview: (data) => {
+        if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,
           type: 'intake_prd_review',
-          content: data.summary,
+          content: data.summary ?? '',
+          // Consultative flow sends proposal; legacy pitch deck/PRD studio sends prd
+          intakeProposal: data.proposal as import('@/types').UserFacingProposal | undefined,
           intakePrd: data.prd as CanonicalPrd,
           intakePriceCents: data.priceCents,
           intakeIsSmartShortcut: data.isSmartShortcut,
@@ -304,7 +360,24 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
+      onBuildApprovalRequired: (data) => {
+        if (!mounted) return;
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'build_approval',
+          content: data.message,
+          buildApproval: {
+            message: data.message,
+            totalSteps: data.totalSteps,
+          },
+          approvalStatus: 'pending',
+          timestamp: new Date().toISOString(),
+        });
+      },
+
       onPhaseCheckpoint: (data) => {
+        if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -323,6 +396,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onThemeSelected: (data) => {
+        if (!mounted) return;
         if (data.philosophy) {
           setActiveTheme(data.philosophy as DesignPhilosophy);
           applyTheme(data.philosophy);
@@ -330,6 +404,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onDeckOutlineReady: (data) => {
+        if (!mounted) return;
         useStore.getState().setActiveModule('pitch_deck');
         addMessage(projectId, {
           id: makeId(),
@@ -346,6 +421,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onDeckResearchReady: (data) => {
+        if (!mounted) return;
         const totalCitations = data.research.reduce((sum, r) => sum + r.citations.length, 0);
         addMessage(projectId, {
           id: makeId(),
@@ -357,6 +433,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onDeckSlideDraft: (data) => {
+        if (!mounted) return;
         const setDeckSlides = useStore.getState().setDeckSlides;
         const updateDeckSlide = useStore.getState().updateDeckSlide;
         const current = useStore.getState().deckSlides;
@@ -368,6 +445,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onDeckDesignLint: (data) => {
+        if (!mounted) return;
         const content = data.requiresInput
           ? `Design lint found issues that need your input:\n${data.warnings.map((w) => `- ${w}`).join('\n')}`
           : `Design lint passed.${data.fixesApplied.length > 0 ? ` Auto-fixes applied: ${data.fixesApplied.join(', ')}` : ''}`;
@@ -382,6 +460,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onExportProgress: (data) => {
+        if (!mounted) return;
         if (data.percent >= 100) {
           addMessage(projectId, {
             id: makeId(),
@@ -395,6 +474,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onPdfReady: (data) => {
+        if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -407,6 +487,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onNarrativeConflicts: (data) => {
+        if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -417,6 +498,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onInvestorReportCard: (data) => {
+        if (!mounted) return;
         const slideLines = data.slideRatings.map(
           (r: { slide: string; credibility: number; issue: string; recommendation: string }) =>
             `| ${r.slide} | ${r.credibility}/100 | ${r.issue} | ${r.recommendation} |`
@@ -443,6 +525,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onPrdOutlineReady: (data) => {
+        if (!mounted) return;
         useStore.getState().setActiveModule('prd_studio');
         addMessage(projectId, {
           id: makeId(),
@@ -459,6 +542,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onPrdDraftReady: (data) => {
+        if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -470,6 +554,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onScopeRisksReady: (data) => {
+        if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -480,6 +565,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onPricingReady: (data) => {
+        if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -490,6 +576,8 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onFunnelDiagnosisReady: (data) => {
+        if (!mounted) return;
+        useStore.getState().setActiveModule('growth_lab');
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -500,6 +588,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onExperimentPlanReady: (data) => {
+        if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -511,6 +600,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onInstrumentationTasksReady: (data) => {
+        if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -521,6 +611,8 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onRunbookReady: (data) => {
+        if (!mounted) return;
+        useStore.getState().setActiveModule('deploy_operate');
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -532,6 +624,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onDeployPlanReady: (data) => {
+        if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -542,6 +635,7 @@ export function useStreamToChat(projectId: string | null) {
       },
 
       onOpsChecksReady: (data) => {
+        if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -553,10 +647,11 @@ export function useStreamToChat(projectId: string | null) {
     });
 
     return () => {
+      mounted = false;
       cleanup();
       setConnected(false);
       progressMsgIdRef.current = null;
       stepsRef.current = [];
     };
-  }, [projectId, addMessage, updateMessage, updateProject, setPreviewUrl, setPreviewLoading, setConnected, upsertHumanTask, setActiveTheme]);
+  }, [projectId, projectExists, addMessage, updateMessage, updateProject, setPreviewUrl, setPreviewLoading, setConnected, upsertHumanTask, setActiveTheme]);
 }

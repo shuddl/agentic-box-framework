@@ -26,7 +26,16 @@
       "Bash(npx tsc:*)",
       "Bash(npm install)",
       "Bash(git add:*)",
-      "Bash(git commit:*)"
+      "Bash(git commit:*)",
+      "Bash(git worktree add .worktrees/payment-pitch-deck -b feature/payment-pitch-deck)",
+      "Bash(node --test tests/*.test.mjs)",
+      "Bash(npm install stripe@^17.0.0)",
+      "Bash(echo \"EXIT_CODE: $?\")",
+      "Bash(wrangler --version)",
+      "Bash(./node_modules/.bin/wrangler deploy --env production)",
+      "Bash(npm install wrangler@latest)",
+      "Bash(dig preview.box.j--a.net +short)",
+      "Bash(npx vitest run)"
     ]
   }
 }

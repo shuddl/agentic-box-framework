@@ -25,20 +25,20 @@ const STATUS_BG = {
 const STATUS_ICONS = {
   pass: (
     <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-      <circle cx="6" cy="6" r="5" stroke="currentColor" strokeWidth="1.2" />
-      <path d="M3.5 6.5L5 8L8.5 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+      <rect x="1" y="1" width="10" height="10" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M3.5 6.5L5 8L8.5 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="square" />
     </svg>
   ),
   warn: (
     <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-      <circle cx="6" cy="6" r="5" stroke="currentColor" strokeWidth="1.2" />
-      <path d="M6 4v3M6 8.5h.01" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <rect x="1" y="1" width="10" height="10" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M6 4v3M6 8.5h.01" stroke="currentColor" strokeWidth="1.4" strokeLinecap="square" />
     </svg>
   ),
   fail: (
     <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-      <circle cx="6" cy="6" r="5" stroke="currentColor" strokeWidth="1.2" />
-      <path d="M4 4l4 4M8 4l-4 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <rect x="1" y="1" width="10" height="10" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M4 4l4 4M8 4l-4 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="square" />
     </svg>
   ),
 };
@@ -47,21 +47,20 @@ export default function PhaseCheckpoint({ checkpoint, onApprove, onRevise, isSub
   const [revising, setRevising] = useState(false);
   const [feedback, setFeedback] = useState('');
 
-  const overallBg = STATUS_BG[checkpoint.overallStatus];
   const overallColor = STATUS_COLORS[checkpoint.overallStatus];
   const canApprove = checkpoint.overallStatus !== 'fail';
 
   return (
-    <div className="animate-intake-card-enter w-full max-w-[520px] rounded-2xl border border-[var(--border)] bg-[var(--bg-secondary)] overflow-hidden">
+    <div className="animate-intake-card-enter w-full max-w-[520px] border-2 border-[var(--border)] bg-[var(--bg-secondary)] overflow-hidden">
       {/* Header */}
-      <div className={`flex items-center justify-between border-b border-[var(--border)] px-4 py-3`}>
+      <div className="flex items-center justify-between border-b-2 border-[var(--border)] px-4 py-3">
         <div className="flex items-center gap-2">
           <span className={`${overallColor}`}>{STATUS_ICONS[checkpoint.overallStatus]}</span>
-          <span className="text-xs font-medium text-[var(--text-secondary)]">
+          <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)]">
             Phase {checkpoint.phase}: {checkpoint.phaseName}
           </span>
         </div>
-        <span className={`text-xs font-semibold uppercase tracking-wider ${overallColor}`}>
+        <span className={`font-mono text-[10px] font-semibold uppercase tracking-[0.2em] ${overallColor}`}>
           {checkpoint.overallStatus === 'pass' ? 'Passed' : checkpoint.overallStatus === 'warn' ? 'Review' : 'Failed'}
         </span>
       </div>
@@ -72,13 +71,13 @@ export default function PhaseCheckpoint({ checkpoint, onApprove, onRevise, isSub
           {checkpoint.criteria.map((c, i) => (
             <div
               key={i}
-              className={`flex items-start gap-2.5 rounded-xl border px-3 py-2.5 ${STATUS_BG[c.status]}`}
+              className={`flex items-start gap-2.5 border-2 px-3 py-2.5 ${STATUS_BG[c.status]}`}
             >
               <span className={`shrink-0 mt-0.5 ${STATUS_COLORS[c.status]}`}>{STATUS_ICONS[c.status]}</span>
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-medium text-[var(--text-primary)] leading-snug">{c.criterion}</p>
                 {c.detail && (
-                  <p className="mt-0.5 text-xs text-[var(--text-secondary)] leading-relaxed">{c.detail}</p>
+                  <p className="mt-0.5 font-mono text-[10px] text-[var(--text-secondary)] leading-relaxed">{c.detail}</p>
                 )}
               </div>
             </div>
@@ -91,12 +90,12 @@ export default function PhaseCheckpoint({ checkpoint, onApprove, onRevise, isSub
             href={checkpoint.previewUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-1.5 text-xs text-[var(--accent)] hover:underline"
+            className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--accent)] hover:underline"
           >
             <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
-              <path d="M2 6h8M6 2l4 4-4 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M2 6h8M6 2l4 4-4 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="square" />
             </svg>
-            View current preview
+            View preview
           </a>
         )}
 
@@ -108,7 +107,7 @@ export default function PhaseCheckpoint({ checkpoint, onApprove, onRevise, isSub
             onChange={(e) => setFeedback(e.target.value)}
             placeholder="What needs to be fixed or improved?"
             autoFocus
-            className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--bg-tertiary)] px-3 py-2.5 text-sm text-[var(--text-primary)] placeholder-[var(--text-tertiary)] outline-none focus:border-[var(--accent)] transition-colors"
+            className="w-full resize-none border-2 border-[var(--border)] bg-[var(--bg-tertiary)] px-3 py-2.5 text-sm text-[var(--text-primary)] placeholder-[var(--text-tertiary)] outline-none focus:border-[var(--accent)] transition-colors"
           />
         )}
 
@@ -119,14 +118,14 @@ export default function PhaseCheckpoint({ checkpoint, onApprove, onRevise, isSub
               <button
                 onClick={() => onApprove()}
                 disabled={!canApprove || isSubmitting}
-                className="flex-1 rounded-xl bg-[var(--accent)] py-2.5 text-sm font-medium text-white transition-all hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+                className="flex-1 border-2 border-[var(--border-strong)] bg-[var(--accent)] py-2.5 font-mono text-xs uppercase tracking-[0.15em] text-white transition-all hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                {isSubmitting ? 'Processing...' : 'Approve phase →'}
+                {isSubmitting ? 'Processing...' : 'Approve phase'}
               </button>
               <button
                 onClick={() => setRevising(true)}
                 disabled={isSubmitting}
-                className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm text-[var(--text-secondary)] transition-all hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                className="border-2 border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 font-mono text-xs uppercase tracking-[0.15em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
               >
                 Request fixes
               </button>
@@ -136,13 +135,13 @@ export default function PhaseCheckpoint({ checkpoint, onApprove, onRevise, isSub
               <button
                 onClick={() => { if (feedback.trim()) onRevise(feedback.trim()); }}
                 disabled={!feedback.trim() || isSubmitting}
-                className="flex-1 rounded-xl bg-[var(--accent)] py-2.5 text-sm font-medium text-white transition-all hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+                className="flex-1 border-2 border-[var(--border-strong)] bg-[var(--accent)] py-2.5 font-mono text-xs uppercase tracking-[0.15em] text-white transition-all hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {isSubmitting ? 'Sending...' : 'Send fixes'}
               </button>
               <button
                 onClick={() => { setRevising(false); setFeedback(''); }}
-                className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm text-[var(--text-secondary)] transition-all hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
+                className="border-2 border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 font-mono text-xs uppercase tracking-[0.15em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
               >
                 Cancel
               </button>
