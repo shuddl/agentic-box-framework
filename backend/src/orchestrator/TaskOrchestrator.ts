@@ -5941,7 +5941,17 @@ RULES:
           runtimeConfig.llm = { prompts: [] };
         }
 
-        // Log which M4 primitives were activated
+        // Inject payments config if classification includes commerce/payments integration
+        const hasPayments = detectedIntegrations.some(i => i.type === 'payments' || i.type === 'ecommerce');
+        if (hasPayments && !runtimeConfig.payments) {
+          runtimeConfig.payments = {
+            enabled: true,
+            secretRef: 'stripe_secret_key',
+            products: [],
+          };
+        }
+
+        // Log which M4/M5 primitives were activated
         const m4Active = [
           runtimeConfig.jobs?.length ? `jobs(${runtimeConfig.jobs.length})` : null,
           runtimeConfig.email ? 'email' : null,
