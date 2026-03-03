@@ -28,6 +28,7 @@ export interface AppEnv {
   GEMINI_API_KEY?: string;
   RELEASE_OWNER?: string;
   ROLLBACK_OWNER?: string;
+  RESEND_API_KEY?: string;
 }
 
 export function parseAllowedOrigins(raw: string | undefined): string[] {

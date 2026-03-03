@@ -30,7 +30,7 @@ tag = "v1"
 new_classes = ["TaskOrchestrator"]
 
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["*/5 * * * *", "0 9 * * 1"]
 
 [vars]
 ENVIRONMENT = "production"
@@ -57,6 +57,7 @@ ROLLBACK_OWNER = "spencer@prettygood.work"
 # Add STRIPE_PUBLISHABLE_KEY via: wrangler secret put STRIPE_PUBLISHABLE_KEY
 # Add STRIPE_WEBHOOK_SECRET via: wrangler secret put STRIPE_WEBHOOK_SECRET
 # Add GEMINI_API_KEY via: wrangler secret put GEMINI_API_KEY
+# Add RESEND_API_KEY via: wrangler secret put RESEND_API_KEY
 
 # Browser Rendering API (for PDF export)
 # Note: Browser Rendering requires a paid Workers plan

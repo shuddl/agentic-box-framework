@@ -1523,6 +1523,20 @@ export async function getTaskErrors(taskId: string) {
   return request<{ errors: AppError[] }>(`/api/tasks/${encodeURIComponent(taskId)}/errors`);
 }
 
+export interface AutoFixEntry {
+  id: string;
+  task_id: string;
+  app_id: string;
+  errors_found: number;
+  fix_applied: number;
+  analysis: string;
+  created_at: string;
+}
+
+export async function getAutoFixHistory(taskId: string) {
+  return request<{ fixes: AutoFixEntry[] }>(`/api/tasks/${encodeURIComponent(taskId)}/auto-fix-history`);
+}
+
 // ── Logo / Image generation (Design Director Middleware) ──
 export interface LogoGenerateResponse {
   image: string; // base64
