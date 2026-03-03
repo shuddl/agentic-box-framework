@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { useStore } from '@/store';
 import { streamGoal } from '@/lib/api';
-import type { BuildStep, ChatMessage, DesignPhilosophy, IntakeQuestion, CanonicalPrd } from '@/types';
+import type { BuildStep, ChatMessage, DesignPhilosophy, CanonicalPrd } from '@/types';
 
 function makeId() {
   return `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -325,22 +325,6 @@ export function useStreamToChat(projectId: string | null) {
           variants: data.variants,
           timestamp: new Date().toISOString(),
         });
-      },
-
-      onIntakeQuestion: (data) => {
-        if (!mounted) return;
-        addMessage(projectId, {
-          id: makeId(),
-          projectId,
-          type: 'intake_question',
-          content: data.progress || '',
-          intakeQuestions: data.questions as IntakeQuestion[],
-          intakeRound: data.round,
-          intakeTotalRounds: data.totalRounds,
-          approvalStatus: 'pending',
-          timestamp: new Date().toISOString(),
-        });
-        updateProject(projectId, { status: 'planning' as any });
       },
 
       onIntakePrdReview: (data) => {

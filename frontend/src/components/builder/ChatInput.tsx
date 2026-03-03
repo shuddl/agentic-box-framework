@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useCallback } from 'react';
-import { getGhostText, getTemplates } from '@/lib/suggestions';
+import { getGhostText } from '@/lib/suggestions';
 import type { GoalType } from '@/types';
 
 interface ChatInputProps {
@@ -43,7 +43,6 @@ export default function ChatInput({
 
   const [goalType, setGoalType] = useState<GoalType>('build');
   const [planMode, setPlanMode] = useState(false);
-  const [showActions, setShowActions] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const ghostText = showGhostText ? getGhostText(input) : '';
@@ -128,45 +127,6 @@ export default function ChatInput({
         {/* Bottom toolbar */}
         <div className="flex items-center justify-between border-t border-[var(--border)] px-2 py-1.5">
           <div className="flex items-center gap-1">
-            {/* [+] Action button */}
-            <div className="relative">
-              <button
-                onClick={() => setShowActions(!showActions)}
-                className="flex h-7 w-7 items-center justify-center border border-[var(--border)] text-[var(--text-secondary)] transition-all hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] active:scale-95"
-                aria-label="Actions menu"
-              >
-                <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-                  <path d="M7 3v8M3 7h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
-                </svg>
-              </button>
-
-              {/* Template picker dropdown */}
-              {showActions && (
-                <div
-                  className="absolute bottom-full left-0 mb-1 w-72 max-h-80 overflow-y-auto border-2 border-[var(--border-strong)] bg-[var(--bg-primary)] py-1 z-50 animate-message-enter"
-                  data-testid="template-picker"
-                >
-                  <div className="px-3 py-2 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)] border-b border-[var(--border)]">
-                    Templates
-                  </div>
-                  {getTemplates().map((t) => (
-                    <button
-                      key={t.id}
-                      onClick={() => {
-                        setInput(t.prompt);
-                        setShowActions(false);
-                        textareaRef.current?.focus();
-                      }}
-                      className="flex w-full flex-col gap-0.5 px-3 py-2 text-left transition-colors hover:bg-[var(--bg-hover)]"
-                    >
-                      <span className="text-xs font-medium text-[var(--text-primary)]">{t.label}</span>
-                      <span className="text-[10px] text-[var(--text-tertiary)] leading-tight">{t.description}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
             {/* Plan toggle */}
             <button
               onClick={() => setPlanMode(!planMode)}

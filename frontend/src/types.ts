@@ -140,19 +140,6 @@ export interface IntakeOption {
   previewHtml?: string;
 }
 
-export interface IntakeQuestion {
-  id: string;
-  question: string;
-  type: 'single_choice' | 'multi_choice' | 'freeform' | 'philosophy';
-  required: boolean;
-  options?: IntakeOption[];
-}
-
-export interface IntakeAnswer {
-  questionId: string;
-  selectedOption: string;
-  freeformNote?: string;
-}
 
 export interface PrdPage {
   name: string;
@@ -229,7 +216,6 @@ export type ChatMessageType =
   | 'version'
   | 'error'
   | 'variants'
-  | 'intake_question'
   | 'intake_prd_review'
   | 'build_approval'
   | 'phase_checkpoint';
@@ -261,9 +247,6 @@ export interface ChatMessage {
   previewUrl?: string;
   variants?: VariantInfo[];
   // Intake fields
-  intakeQuestions?: IntakeQuestion[];
-  intakeRound?: number;
-  intakeTotalRounds?: number;
   intakePrd?: CanonicalPrd;
   intakeProposal?: UserFacingProposal;
   intakePriceCents?: number;

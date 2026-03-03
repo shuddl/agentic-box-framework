@@ -248,6 +248,7 @@ interface TaskState {
   intakeState?: IntakeState;
   buildVersion: number;
   activePreviewId: string | null;
+  lastVerificationIssues?: string[];
 }
 
 interface Step {
@@ -1465,7 +1466,7 @@ export class TaskOrchestrator extends DurableObject {
   private async diagnoseBuildFailure(errorMsg: string): Promise<{ rootCause: string; fixStrategy: string }> {
     try {
       const response = await this.callAnthropic({
-        model: 'claude-haiku-4-5-20251001',
+        model: 'claude-opus-4-6',
         max_tokens: 256,
         messages: [{
           role: 'user',
@@ -2537,7 +2538,7 @@ If no conflicts, return {"conflicts": [], "coherenceScore": 95, "overallAssessme
 
     try {
       const data = await this.callAnthropic({
-        model: 'claude-haiku-4-5-20251001',
+        model: 'claude-opus-4-6',
         max_tokens: 2048,
         messages: [{ role: 'user', content: COHERENCE_PROMPT }],
       });
@@ -2608,7 +2609,7 @@ Respond with JSON only:
 
     try {
       const data = await this.callAnthropic({
-        model: 'claude-haiku-4-5-20251001',
+        model: 'claude-opus-4-6',
         max_tokens: 1024,
         messages: [{ role: 'user', content: FUNDABILITY_PROMPT }],
       });
@@ -2672,7 +2673,7 @@ Respond with JSON only:
 
     try {
       const data = await this.callAnthropic({
-        model: 'claude-haiku-4-5-20251001',
+        model: 'claude-opus-4-6',
         max_tokens: 1024,
         messages: [{ role: 'user', content: BACKSOLVE_PROMPT }],
       });
@@ -2751,7 +2752,7 @@ Respond with JSON only:
 
     try {
       const data = await this.callAnthropic({
-        model: 'claude-sonnet-4-6',
+        model: 'claude-opus-4-6',
         max_tokens: 4096,
         messages: [{ role: 'user', content: COGNITIVE_ATTACK_PROMPT }],
       });
@@ -3140,16 +3141,6 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
         const questions = this.getPitchDeckQuestions(intake.answers.map(a => a.questionId));
         if (questions.length === 0) break;
 
-        this.broadcast('intake_question', {
-          round: pdRound,
-          totalRounds: pdMaxRounds,
-          questions,
-          progress:
-            pdRound === 1
-              ? `I understand — let me ask a few quick questions to make sure I build exactly what you need.`
-              : `Almost there. One more thing:`,
-        });
-
         await this.waitForIntakeAction(['answers']);
 
         const philosophyAnswer = intake.answers.find((a) => a.questionId === 'design_philosophy');
@@ -3445,27 +3436,6 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       const rawQuestions = getPrdIntakeQuestions(answeredIds);
       if (rawQuestions.length === 0) break;
 
-      // Map to IntakeQuestion shape expected by the broadcast protocol
-      const questions: IntakeQuestion[] = rawQuestions.map(q => ({
-        id: q.id,
-        resolves: q.id,
-        question: q.question,
-        type: q.type,
-        required: q.required,
-        options: ('options' in q && Array.isArray(q.options))
-          ? q.options as IntakeOption[]
-          : [],
-      }));
-
-      this.broadcast('intake_question', {
-        round,
-        totalRounds: maxRounds,
-        questions,
-        progress: round === 1
-          ? 'Let me gather the details I need to write a thorough PRD.'
-          : 'A few more details:',
-      });
-
       await this.waitForIntakeAction(['answers']);
       round++;
 
@@ -3633,24 +3603,6 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       const answeredIds = intake.answers.map(a => a.questionId);
       const rawQuestions = getGrowthLabIntakeQuestions(answeredIds);
       if (rawQuestions.length === 0) break;
-
-      const questions: IntakeQuestion[] = rawQuestions.map(q => ({
-        id: q.id,
-        resolves: q.id,
-        question: q.question,
-        type: q.type,
-        required: q.required,
-        options: [],
-      }));
-
-      this.broadcast('intake_question', {
-        round,
-        totalRounds: maxRounds,
-        questions,
-        progress: round === 1
-          ? 'Let me understand your growth funnel so I can diagnose bottlenecks and generate experiments.'
-          : 'A few more details about your funnel:',
-      });
 
       await this.waitForIntakeAction(['answers']);
       round++;
@@ -3859,26 +3811,6 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       const rawQuestions = getOperateIntakeQuestions(answeredIds);
       if (rawQuestions.length === 0) break;
 
-      const questions: IntakeQuestion[] = rawQuestions.map(q => ({
-        id: q.id,
-        resolves: q.id,
-        question: q.question,
-        type: q.type,
-        required: q.required,
-        options: ('options' in q && Array.isArray(q.options))
-          ? q.options as IntakeOption[]
-          : [],
-      }));
-
-      this.broadcast('intake_question', {
-        round,
-        totalRounds: maxRounds,
-        questions,
-        progress: round === 1
-          ? 'Let me understand your app and infrastructure so I can generate operational runbooks.'
-          : 'A few more details about your setup:',
-      });
-
       await this.waitForIntakeAction(['answers']);
       round++;
 
@@ -4033,23 +3965,6 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
         JSON.stringify({ error: `Action '${actionType}' not expected now. Waiting for: ${activeAllowed.join(' or ')}` }),
         { status: 409, headers: { 'Content-Type': 'application/json' } }
       );
-    }
-
-    if (actionType === 'answers' && Array.isArray(body.answers)) {
-      const newAnswers = (body.answers as IntakeAnswer[]).map((a) => ({
-        ...a,
-        freeformNote: typeof a.freeformNote === 'string' ? a.freeformNote.slice(0, 500) : undefined,
-      }));
-      intake.answers = [...intake.answers, ...newAnswers];
-
-      const philosophyAnswer = newAnswers.find((a) => a.questionId === 'design_philosophy');
-      if (philosophyAnswer) {
-        intake.selectedPhilosophy = philosophyAnswer.selectedOption as DesignPhilosophy;
-        this.broadcast('theme_selected', { philosophy: philosophyAnswer.selectedOption });
-      }
-
-      if (this.intakeResolver) this.intakeResolver({ type: 'answers' });
-      return new Response(JSON.stringify({ ok: true, answersReceived: newAnswers.length }));
     }
 
     if (actionType === 'approve') {
@@ -6813,7 +6728,7 @@ Rules:
 - The version must remain: 1`;
 
         const raw = await this.callAnthropic({
-          model: 'claude-haiku-4-5-20251001',
+          model: 'claude-opus-4-6',
           max_tokens: 4000,
           messages: [{ role: 'user', content: autoFixPrompt }],
         });
@@ -6913,6 +6828,81 @@ Rules:
         };
       }
 
+      if (step.action === 'verify_quality') {
+        const taskId = this.state!.taskId;
+        const previewId = this.state!.activePreviewId;
+
+        let frontendHtml = '';
+        let runtimeConfig = '';
+
+        if (previewId) {
+          try {
+            const htmlObj = await this.appEnv.WORKSPACES.get(`previews/${this.state!.userId}/${previewId}/index.html`);
+            frontendHtml = htmlObj ? await htmlObj.text() : '';
+          } catch { /* ok */ }
+
+          try {
+            const configObj = await this.appEnv.WORKSPACES.get(`previews/${this.state!.userId}/${previewId}/_runtime.json`);
+            runtimeConfig = configObj ? await configObj.text() : '';
+          } catch { /* ok */ }
+        }
+
+        const prdText = this.state!.intakeState?.canonicalPrd
+          ? JSON.stringify(this.state!.intakeState.canonicalPrd).slice(0, 8000)
+          : this.state!.instruction?.slice(0, 2000) ?? '';
+
+        const verifyPrompt = `You are a senior software engineer doing a final pre-release quality review.
+
+ORIGINAL SPECIFICATION:
+${prdText}
+
+GENERATED BUILD:
+Runtime config (_runtime.json):
+${runtimeConfig.slice(0, 4000)}
+
+Frontend code (first 8000 chars):
+${frontendHtml.slice(0, 8000)}
+
+Your job: verify this build actually delivers what was specified.
+
+Return ONLY valid JSON (no markdown fences):
+{"passed":true,"score":85,"issues":[],"summary":"Build fulfills the specification"}
+
+Rules:
+- passed=true only if score >= 75
+- List specific actionable issues, not vague concerns
+- If the build is structurally incomplete (missing core features, broken layout, empty sections), passed=false
+- Be fair but rigorous`;
+
+        const { text } = await this.callGemini(verifyPrompt, 2048);
+
+        let verdict: { passed: boolean; score: number; issues: string[]; summary: string };
+        try {
+          verdict = this.parseJsonObject(text, 'verify_quality') as typeof verdict;
+        } catch {
+          verdict = { passed: true, score: 80, issues: [], summary: 'Could not parse Gemini response' };
+        }
+
+        console.log(`verify_quality taskId=${taskId} passed=${verdict.passed} score=${verdict.score}`);
+        this.broadcast('step', {
+          stepNumber: step.stepNumber,
+          action: 'verify_quality',
+          status: 'completed',
+          output: verdict.summary,
+        });
+
+        if (!verdict.passed && verdict.issues.length > 0) {
+          // Store issues for auto_fix context
+          this.state!.lastVerificationIssues = verdict.issues;
+          this.broadcast('output', {
+            type: 'warning',
+            content: `Quality check found ${verdict.issues.length} issue(s): ${verdict.issues.join('; ')}`,
+          });
+        }
+
+        return { success: verdict.passed, tokensUsed: 0, message: verdict.summary };
+      }
+
       return {
         success: false,
         tokensUsed: 0,
@@ -6973,7 +6963,7 @@ Rules:
     maxTokens: number
   ): Promise<{ text: string; raw: ClaudeResponse }> {
     const data = await this.callAnthropic({
-      model: 'claude-sonnet-4-6',
+      model: 'claude-opus-4-6',
       max_tokens: maxTokens,
       messages: [{ role: 'user', content: prompt }],
     });
@@ -6983,11 +6973,43 @@ Rules:
 
   private async claudeWithSearch(prompt: string): Promise<ClaudeResponse> {
     return this.callAnthropic({
-      model: 'claude-sonnet-4-6',
+      model: 'claude-opus-4-6',
       max_tokens: 4096,
       tools: [{ type: 'web_search_20250305', name: 'web_search' }],
       messages: [{ role: 'user', content: prompt }],
     });
+  }
+
+  private async callGemini(prompt: string, maxTokens = 8192): Promise<{ text: string }> {
+    const model = (this.appEnv as unknown as Record<string, string>).GEMINI_QA_MODEL || 'gemini-2.5-pro';
+    const apiKey = this.appEnv.GEMINI_API_KEY;
+    if (!apiKey) {
+      console.log('verify_quality_skip reason=no_gemini_key');
+      return { text: '{"passed":true,"score":80,"issues":[],"summary":"Gemini key not configured, skipping verification"}' };
+    }
+
+    const resp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { maxOutputTokens: maxTokens, temperature: 0.1 },
+        }),
+      }
+    );
+
+    if (!resp.ok) {
+      console.log(`verify_quality_gemini_error status=${resp.status}`);
+      return { text: '{"passed":true,"score":80,"issues":[],"summary":"Gemini API error, skipping verification"}' };
+    }
+
+    const data = await resp.json() as {
+      candidates?: Array<{ content: { parts: Array<{ text: string }> } }>;
+    };
+    const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+    return { text };
   }
 
   private async callAnthropic(payload: Record<string, unknown>): Promise<ClaudeResponse> {

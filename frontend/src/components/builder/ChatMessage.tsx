@@ -1,8 +1,7 @@
 'use client';
 
-import type { ChatMessage as ChatMessageType, IntakeAnswer } from '@/types';
+import type { ChatMessage as ChatMessageType } from '@/types';
 import BuildProgress from './BuildProgress';
-import IntakeQuestionCard from './intake/IntakeQuestionCard';
 import IntakePrdReview from './intake/IntakePrdReview';
 import PhaseCheckpoint from './intake/PhaseCheckpoint';
 import StripeWrapper from './StripeWrapper';
@@ -52,16 +51,6 @@ export default function ChatMessage({ message }: ChatMessageProps) {
       updateMessage(message.projectId, message.id, { approvalStatus: 'approved' });
     } catch {
       setApproving(false);
-    }
-  };
-
-  const handleIntakeAnswers = async (answers: IntakeAnswer[]) => {
-    setIntakeSubmitting(true);
-    try {
-      await sendIntakeAction(message.projectId, { type: 'answers', answers });
-      updateMessage(message.projectId, message.id, { approvalStatus: 'approved' });
-    } catch {} finally {
-      setIntakeSubmitting(false);
     }
   };
 
@@ -232,22 +221,6 @@ export default function ChatMessage({ message }: ChatMessageProps) {
             </button>
           ))}
         </div>
-      </div>
-    );
-  }
-
-  // Intake: questions
-  if (message.type === 'intake_question' && message.intakeQuestions && message.approvalStatus !== 'approved') {
-    return (
-      <div className="animate-message-enter flex justify-start">
-        <IntakeQuestionCard
-          questions={message.intakeQuestions}
-          round={message.intakeRound ?? 1}
-          totalRounds={message.intakeTotalRounds ?? 1}
-          progress={message.content || undefined}
-          onSubmit={handleIntakeAnswers}
-          isSubmitting={intakeSubmitting}
-        />
       </div>
     );
   }
