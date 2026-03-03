@@ -5626,23 +5626,27 @@ ${runtimeConfig?.externalApis?.length
 ${runtimeConfig?.payments?.enabled
   ? `PAYMENTS (Stripe):
 - This app accepts payments via Stripe Checkout
-- To start a payment: POST /api/_payments/create-checkout with { productId, successUrl, cancelUrl }
-- The response contains a { url } — redirect the user to that URL to complete payment
+- To start a payment: POST /api/_payments/create-checkout with { productId, customerEmail }
+  Example: fetch('/api/_payments/create-checkout', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ productId: 'product-id', customerEmail: userEmail }) })
+- The response contains a { url } — redirect the user to that URL: window.location.href = data.url
 - Available products: ${JSON.stringify(runtimeConfig.payments.products.map(p => ({ id: p.id, name: p.name, price: '$' + (p.priceCents / 100).toFixed(2), mode: p.mode })))}
-- Add a "Buy" or "Subscribe" button for each product
-- Show a payment success page when user returns to successUrl
+- Add a "Buy" or "Subscribe" button for each product that collects email then calls create-checkout
+- Show a "Payment successful" message when the URL contains ?payment=success
 - List past transactions with: GET /api/_payments/transactions
 `
   : ''}
 ${runtimeConfig?.realtime?.channels?.length
   ? `REAL-TIME UPDATES:
 - This app has live data updates via WebSocket
-- Connect: const ws = new WebSocket(\`wss://\${location.host}/\${previewId}/ws?channel=CHANNEL_ID\`);
+- The preview ID for this build is: ${previewId}
+- Connect using this exact pattern (note: previewId is a fixed string, not a variable):
+  const ws = new WebSocket(\`wss://\${location.host}/${previewId}/ws?channel=CHANNEL_ID\`);
+- Replace CHANNEL_ID with the actual channel id from the list below
 - Available channels: ${JSON.stringify(runtimeConfig.realtime.channels.map(c => ({ id: c.id, table: c.table, events: c.events })))}
-- On message: ws.onmessage = (e) => { const event = JSON.parse(e.data); /* { type, table, data } */ }
-- Auto-refresh the relevant list/table when a real-time event arrives
-- Show a connection status indicator (green dot = connected, red = disconnected)
-- Reconnect automatically on disconnect with exponential backoff
+- On message: ws.onmessage = (e) => { const event = JSON.parse(e.data); /* { type, table, data } */ refresh the list }
+- Auto-refresh the relevant list/table when a real-time event arrives for its table
+- Show a connection status indicator (green dot = connected, red dot = disconnected) in the UI
+- Reconnect automatically on disconnect with exponential backoff (start at 1s, max 30s)
 `
   : ''}
 UI REQUIREMENTS:
@@ -5898,14 +5902,15 @@ RULES:
 - If the app integrates with external services (weather, CRM, payment data, social APIs):
   Add "externalApis": [{ "id": "weather", "baseUrl": "https://api.openweathermap.org", "authType": "api_key", "authHeader": "X-API-Key", "secretRef": "weather_api_key", "endpoints": [{ "id": "current", "method": "GET", "url": "/data/2.5/weather?q={{city}}" }] }]
   The frontend calls POST /api/_proxy/{apiId}/{endpointId} and the runtime proxies the request using the stored secret.
-- If the app needs to accept payments (sell products, subscriptions, donations):
-  Add "payments": { "enabled": true, "secretRef": "stripe_secret_key", "products": [{ "id": "basic", "name": "Basic Plan", "priceCents": 2900, "mode": "subscription" }] }
-  Frontend calls POST /api/_payments/create-checkout with { productId, successUrl, cancelUrl } to get a Stripe Checkout URL.
-  Add POST /api/_payments/webhook as a Stripe webhook endpoint. User's Stripe key is stored securely — never exposed to frontend.
-- If the app has data that should update in real-time (dashboards, chat, collaborative tools):
-  Add "realtime": { "channels": [{ "id": "live-feed", "table": "items", "events": ["create", "update"] }] }
-  Frontend connects: const ws = new WebSocket(\`wss://{host}/{previewId}/ws?channel=live-feed\`);
-  Changes to the table are automatically broadcast to all connected WebSocket clients.`;
+- If the app description mentions payments, checkout, subscriptions, pricing, donations, selling products, or billing:
+  ALWAYS include "payments": { "enabled": true, "secretRef": "stripe_secret_key", "products": [{ "id": "product-id", "name": "Product Name", "priceCents": 2900, "mode": "payment" }] }
+  Include one product entry per purchasable item or plan. Use mode "subscription" for recurring plans, "payment" for one-time purchases.
+  Frontend calls POST /api/_payments/create-checkout with { productId, customerEmail } to get a Stripe Checkout URL then redirects to it.
+  User's Stripe key is stored securely via secretRef — it is NEVER exposed to the frontend.
+- If the app description mentions live updates, notifications, real-time data, chat, collaborative editing, dashboards that refresh, or activity feeds:
+  ALWAYS include "realtime": { "channels": [{ "id": "channel-id", "table": "relevant_table", "events": ["create", "update", "delete"] }] }
+  Use one channel per table that needs live updates. The preview-worker broadcasts D1 write events to all WebSocket subscribers.
+  WebSocket URL pattern: wss://{host}/{previewId}/ws?channel={channel-id}`;
 
         const response = await this.claude(backendPrompt, 8000);
         let runtimeConfig: RuntimeConfig;
@@ -6396,6 +6401,154 @@ Make it SPECIFIC to this application.`,
           tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens),
           message: 'Generated operational runbook',
           artifact,
+        };
+      }
+
+      if (step.action === 'auto_fix') {
+        // Assumption: the task's preview/appId is derived from the most recent preview row for this task.
+        // If no preview exists (no build_backend ran yet), skip gracefully.
+        const taskId = this.state!.taskId;
+        const userId = this.state!.userId;
+
+        const preview = await this.appEnv.DB.prepare(
+          'SELECT id, r2_prefix FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
+        )
+          .bind(taskId)
+          .first<{ id: string; r2_prefix: string }>();
+
+        if (!preview) {
+          console.log(`auto_fix taskId=${taskId} no_preview_found`);
+          return {
+            success: true,
+            tokensUsed: 0,
+            message: 'Auto-fix skipped: no app preview found for this task',
+          };
+        }
+
+        // Derive appId from the r2_prefix: previews/{userId}/{previewId} → previewId
+        const previewId = preview.id;
+        const r2Prefix = preview.r2_prefix;
+
+        // Load the runtime config so we know the appId and current schema
+        const runtimeObj = await this.appEnv.WORKSPACES.get(`${r2Prefix}/_runtime.json`);
+        if (!runtimeObj) {
+          console.log(`auto_fix taskId=${taskId} no_runtime_config_found`);
+          return {
+            success: true,
+            tokensUsed: 0,
+            message: 'Auto-fix skipped: no runtime config found (build_backend not yet run)',
+          };
+        }
+
+        const runtimeConfig = await runtimeObj.json<RuntimeConfig>();
+        const appId = runtimeConfig.appId;
+
+        // Ensure the errors table exists before querying it (it may not exist on older apps)
+        await this.appEnv.DB.prepare(
+          `CREATE TABLE IF NOT EXISTS "${appId}_errors" (
+            id TEXT PRIMARY KEY,
+            path TEXT NOT NULL,
+            method TEXT NOT NULL,
+            message TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+          )`
+        ).run();
+
+        // Read the last 20 errors from the per-app errors table
+        const errorsResult = await this.appEnv.DB.prepare(
+          `SELECT id, path, method, message, created_at FROM "${appId}_errors" ORDER BY created_at DESC LIMIT 20`
+        ).all<{ id: string; path: string; method: string; message: string; created_at: string }>();
+
+        const errors = errorsResult.results ?? [];
+
+        if (errors.length === 0) {
+          console.log(`auto_fix taskId=${taskId} no_errors_found`);
+          this.broadcast('output', { content: 'Auto-fix: no recent errors found. App appears healthy.' });
+          return {
+            success: true,
+            tokensUsed: 0,
+            message: 'Auto-fix skipped: no recent errors in error log',
+          };
+        }
+
+        // Call Claude (haiku for cost efficiency) to analyze errors and suggest a fixed runtime config
+        const errorLines = errors
+          .map(e => `[${e.created_at}] ${e.method} ${e.path}: ${e.message}`)
+          .join('\n');
+
+        const autoFixPrompt = `You are an expert backend developer reviewing API errors for an application.
+
+CURRENT RUNTIME CONFIG (_runtime.json):
+${JSON.stringify(runtimeConfig, null, 2)}
+
+RECENT ERRORS (last ${errors.length}):
+${errorLines}
+
+Analyze the errors and identify the root cause. If the errors indicate a bug in the runtime config (wrong table name, missing column, wrong endpoint path, missing endpoint, etc.), produce a corrected config.
+
+Respond ONLY with JSON (no markdown, no backticks):
+{
+  "analysis": "One sentence describing the root cause",
+  "fixedConfig": <corrected full _runtime.json object, or null if no config change is needed>
+}
+
+Rules:
+- Only change what is broken. Do NOT restructure the entire config.
+- If errors are transient (network, auth, user error) that cannot be fixed by config changes, return fixedConfig: null.
+- The appId must remain exactly: "${appId}"
+- The version must remain: 1`;
+
+        const raw = await this.callAnthropic({
+          model: 'claude-haiku-4-5-20251001',
+          max_tokens: 4000,
+          messages: [{ role: 'user', content: autoFixPrompt }],
+        });
+
+        const responseText = this.extractText(raw);
+        const tokensUsed = this.resolveTokens(raw, step.estimatedTokens);
+
+        let analysis = 'Auto-fix analysis complete';
+        let fixedConfig: RuntimeConfig | null = null;
+
+        try {
+          const parsed = this.parseJsonObject(responseText, 'auto_fix response') as {
+            analysis?: string;
+            fixedConfig?: RuntimeConfig | null;
+          };
+          analysis = parsed.analysis || analysis;
+          fixedConfig = parsed.fixedConfig ?? null;
+        } catch {
+          console.log(`auto_fix taskId=${taskId} json_parse_error`);
+          return {
+            success: true,
+            tokensUsed,
+            message: `Auto-fix analysis: ${analysis} (could not parse fix details)`,
+          };
+        }
+
+        if (fixedConfig) {
+          // Enforce invariants: appId and version must not drift
+          fixedConfig.appId = appId;
+          fixedConfig.version = 1;
+
+          // Persist the corrected runtime config back to R2
+          await this.appEnv.WORKSPACES.put(
+            `${r2Prefix}/_runtime.json`,
+            JSON.stringify(fixedConfig, null, 2),
+            { httpMetadata: { contentType: 'application/json' } }
+          );
+
+          console.log(`auto_fix taskId=${taskId} appId=${appId} applied_fix=true`);
+          this.broadcast('output', { content: `Auto-fix applied: ${analysis}` });
+        } else {
+          console.log(`auto_fix taskId=${taskId} appId=${appId} applied_fix=false analysis="${analysis}"`);
+          this.broadcast('output', { content: `Auto-fix: ${analysis} (no config change needed)` });
+        }
+
+        return {
+          success: true,
+          tokensUsed,
+          message: fixedConfig ? `Auto-fix applied: ${analysis}` : `Auto-fix: ${analysis}`,
         };
       }
 
