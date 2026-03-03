@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { useStore } from '@/store';
-import type { ActiveModule } from '@/store';
 import { rollbackVersion } from '@/lib/api';
 import { SignInButton, SignedIn, SignedOut, UserButton } from '@clerk/nextjs';
 

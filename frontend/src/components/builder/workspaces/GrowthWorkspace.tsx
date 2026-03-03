@@ -35,7 +35,6 @@ export default function GrowthWorkspace({
   funnelStages,
   biggestDropOff,
   experiments,
-  onLogResult,
 }: GrowthWorkspaceProps) {
   const [selectedExp, setSelectedExp] = useState<number>(0);
   const [analytics, setAnalytics] = useState<TaskAnalytics | null>(null);

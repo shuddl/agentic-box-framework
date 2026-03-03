@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { useStore } from '@/store';
 import { streamGoal } from '@/lib/api';
-import type { BuildStep, ChatMessage, DesignPhilosophy, CanonicalPrd } from '@/types';
+import type { BuildStep, GoalStatus, CheckpointState, HumanTaskPriority, DesignPhilosophy, CanonicalPrd } from '@/types';
 
 function makeId() {
   return `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -58,9 +58,9 @@ export function useStreamToChat(projectId: string | null) {
         };
         const mapped = statusMap[data.status] ?? data.status;
         updateProject(projectId, {
-          status: mapped as any,
+          status: mapped as GoalStatus,
           ...(data.totalSteps ? { totalSteps: data.totalSteps } : {}),
-          ...(data.checkpointState ? { checkpointState: data.checkpointState as any } : {}),
+          ...(data.checkpointState ? { checkpointState: data.checkpointState as CheckpointState } : {}),
         });
 
         if (data.message) {
@@ -154,7 +154,7 @@ export function useStreamToChat(projectId: string | null) {
           reason: data.reason || '',
           context: data.context || '',
           afterCompletion: data.afterCompletion || '',
-          priority: (data.priority || 'medium') as any,
+          priority: (data.priority || 'medium') as HumanTaskPriority,
           timeSensitive: data.timeSensitive ?? false,
           status: 'pending' as const,
           createdAt: data.createdAt || new Date().toISOString(),
@@ -175,7 +175,7 @@ export function useStreamToChat(projectId: string | null) {
       onCheckpoint: (data) => {
         if (!mounted) return;
         updateProject(projectId, {
-          checkpointState: data.status as any,
+          checkpointState: data.status as CheckpointState,
           pendingCommentCount: data.pendingCommentCount,
         });
 
@@ -202,7 +202,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onComplete: (data) => {
+      onComplete: () => {
         if (!mounted) return;
         // Mark all remaining steps as completed
         const msgId = progressMsgIdRef.current;
@@ -535,7 +535,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onPrdDraftReady: (data) => {
+      onPrdDraftReady: () => {
         if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
@@ -604,7 +604,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onRunbookReady: (data) => {
+      onRunbookReady: () => {
         if (!mounted) return;
         useStore.getState().setActiveModule('deploy_operate');
         addMessage(projectId, {

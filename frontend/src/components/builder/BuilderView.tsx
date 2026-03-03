@@ -14,7 +14,6 @@ import GrowthWorkspace from './workspaces/GrowthWorkspace';
 import OperateWorkspace from './workspaces/OperateWorkspace';
 import ImageGenerator from './workspaces/ImageGenerator';
 import CustomDomainSettings from './CustomDomainSettings';
-import type { ChatMessage } from '@/types';
 
 interface BuilderViewProps {
   clerkEnabled: boolean;

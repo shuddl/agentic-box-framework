@@ -10,7 +10,7 @@ interface PrdWorkspaceProps {
   evaluatorScores: Record<string, { pass: boolean; issues: string[]; score?: number }>;
 }
 
-export default function PrdWorkspace({ prdMarkdown, taskId, evaluatorScores }: PrdWorkspaceProps) {
+export default function PrdWorkspace({ prdMarkdown, evaluatorScores }: PrdWorkspaceProps) {
   const [activeSection, setActiveSection] = useState(0);
   const setSelectedProject = useStore((s) => s.setSelectedProject);
 

@@ -74,9 +74,9 @@ export default function IntakePrdReview({
             <p className="text-sm leading-relaxed text-[var(--text-primary)]">{proposal.theIdea}</p>
           </section>
 
-          {/* Who It's For */}
+          {/* Who It&apos;s For */}
           <section className="space-y-1.5">
-            <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">Who It's For</div>
+            <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">Who It&apos;s For</div>
             <p className="text-sm leading-relaxed text-[var(--text-secondary)]">{proposal.whoItsFor}</p>
           </section>
 
@@ -142,10 +142,10 @@ export default function IntakePrdReview({
             </section>
           )}
 
-          {/* What's Not Included */}
+          {/* What&apos;s Not Included */}
           {proposal.notIncluded.length > 0 && (
             <section className="space-y-1.5">
-              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">What's Not Included</div>
+              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">What&apos;s Not Included</div>
               <ul className="space-y-1">
                 {proposal.notIncluded.map((n, i) => (
                   <li key={i} className="text-sm text-[var(--text-secondary)]">
@@ -156,10 +156,10 @@ export default function IntakePrdReview({
             </section>
           )}
 
-          {/* How We'll Build It */}
+          {/* How We&apos;ll Build It */}
           {proposal.howWeWillBuildIt.length > 0 && (
             <section className="space-y-1.5">
-              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">How We'll Build It</div>
+              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">How We&apos;ll Build It</div>
               <ol className="space-y-2">
                 {proposal.howWeWillBuildIt.map((phase, i) => (
                   <li key={i} className="flex gap-3 text-sm">

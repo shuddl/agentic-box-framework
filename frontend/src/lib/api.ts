@@ -1315,7 +1315,7 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
         for (const part of parts) {
           if (closed) break;
           let currentEvent = 'message';
-          let dataLines: string[] = [];
+          const dataLines: string[] = [];
 
           for (const line of part.split('\n')) {
             if (line.startsWith('event:')) {

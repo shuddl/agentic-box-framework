@@ -7,6 +7,13 @@ import ChatInput from '@/components/builder/ChatInput';
 import ProjectCard from './ProjectCard';
 import TopBar from '@/components/builder/TopBar';
 import type { Goal, GoalType, GoalStatus } from '@/types';
+
+type RawTaskItem = {
+  id?: string; title?: string; instruction?: string; goal_type?: string;
+  status?: string; total_steps?: number; current_step_number?: number;
+  current_step?: string; preview_url?: string; checkpoint_state?: string;
+  created_at?: string; updated_at?: string;
+};
 import { SignInButton, useAuth } from '@clerk/nextjs';
 
 interface HomeViewProps {
@@ -100,19 +107,19 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
       try {
         const { tasks: list } = await listGoals(50);
         if (cancelled) return;
-        const mapped: Goal[] = list.map((item: any) => ({
-          id: item.id,
+        const mapped: Goal[] = list.map((item: RawTaskItem) => ({
+          id: item.id ?? '',
           title: item.title || item.instruction?.slice(0, 60) || 'Untitled',
           description: item.instruction || '',
           type: (item.goal_type as GoalType) || 'build',
-          status: mapTaskStatusToGoalStatus(item.status),
+          status: mapTaskStatusToGoalStatus(item.status ?? ''),
           progress: item.total_steps
             ? Math.round(((item.current_step_number ?? 0) / item.total_steps) * 100)
             : 0,
           currentStep: item.current_step || '',
           totalSteps: item.total_steps,
           previewUrl: item.preview_url,
-          checkpointState: item.checkpoint_state,
+          checkpointState: item.checkpoint_state as import('@/types').CheckpointState | undefined,
           createdAt: item.created_at || new Date().toISOString(),
           updatedAt: item.updated_at || new Date().toISOString(),
         }));
@@ -120,7 +127,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
       } catch (err: unknown) {
         // Non-auth errors: projects stay empty (network hiccup, etc.)
         // Auth errors: surface to user so they know sign-in is needed
-        const isAuth = err instanceof Error && 'status' in err && (err as any).status === 401;
+        const isAuth = err instanceof Error && 'status' in err && (err as { status?: number }).status === 401;
         if (!cancelled && isAuth) setCreateError('Session expired. Please sign in again.');
       } finally {
         if (!cancelled) setIsLoading(false);
@@ -170,7 +177,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
       });
       setSelectedProject(newProject.id);
     } catch (err: unknown) {
-      const isAuth = err instanceof Error && 'status' in err && (err as any).status === 401;
+      const isAuth = err instanceof Error && 'status' in err && (err as { status?: number }).status === 401;
       setCreateError(
         isAuth
           ? 'Sign in required to create a project.'
