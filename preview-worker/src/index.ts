@@ -122,7 +122,7 @@ export default {
       return handleApiRequest(request, env, previewId, apiPath);
     }
 
-    const filePath = pathParts.slice(1).join('/') || 'index.html';
+    let filePath = pathParts.slice(1).join('/') || 'index.html';
 
     // Resolve R2 prefix via index mapping
     const indexObj = await env.BUCKET.get(`previews/_index/${previewId}.json`);
@@ -141,6 +141,7 @@ export default {
     // SPA fallback: if path has no extension and file not found, serve index.html
     if (!obj && !filePath.includes('.')) {
       obj = await env.BUCKET.get(`${prefix}/index.html`);
+      if (obj) filePath = 'index.html'; // Fix MIME type for base tag injection
     }
 
     if (!obj) {
@@ -151,6 +152,23 @@ export default {
     }
 
     const contentType = getMimeType(filePath);
+
+    // Inject <base href> into HTML files so relative URLs (fetch('/api/...'), <link href="/styles.css">)
+    // resolve correctly within the /{previewId}/ path prefix
+    if (contentType.startsWith('text/html')) {
+      let html = await obj.text();
+      // Insert <base> tag right after <head> (or <head ...attributes>)
+      html = html.replace(/<head([^>]*)>/i, `<head$1><base href="/${previewId}/">`);
+      return new Response(html, {
+        status: 200,
+        headers: {
+          'Content-Type': contentType,
+          'Cache-Control': 'public, max-age=10, s-maxage=60, stale-while-revalidate=3600',
+          ...securityHeaders(),
+        },
+      });
+    }
+
     return new Response(obj.body, {
       status: 200,
       headers: {

@@ -143,6 +143,14 @@ interface UserFacingProposal {
   addOnMonthlyCents?: number;
   basePriceCents?: number;
   totalMonthlyCents?: number;
+  // Build plan fields — structured artifact from Round 2 discovery
+  workflowBefore?: string;
+  workflowAfter?: string;
+  dataSources?: string[];
+  coreFeatures?: string[];
+  risks?: Array<{ risk: string; mitigation: string }>;
+  mvpScope?: string;
+  nextSteps?: string[];
 }
 
 interface PitchDeckVariant {
@@ -1975,33 +1983,51 @@ RULES:
           .join('\n')}`
       : '';
 
+    // Round guidance: extract AI-specific discovery, not generic personas.
+    // Round 1: problem + people + current workflow + failure points
+    // Round 2: data/integrations + constraints + desired outcome + buying context
     const roundGuidance = round === 1
-      ? 'Round 1: Focus on the PROBLEM and the PEOPLE. What pain does this solve? Who experiences it? How do they deal with it today?'
-      : 'Round 2: Focus on CONTEXT and GOALS. Is this for personal use, a team, or customers? What does success look like? Any constraints?';
+      ? `Round 1: Understand the PROBLEM and the WORK.
+- What manual or repetitive process do they want to improve?
+- How is it done today — what tools, what steps, how often?
+- What breaks, slows down, or fails in the current approach?
+Do NOT ask about their job title, industry role, or persona (e.g. don't ask "are you a broker or shipper"). Ask about what they DO and what hurts.`
+      : `Round 2: Understand CONTEXT and REQUIREMENTS.
+- What data or tools are involved (spreadsheets, CRM, email, APIs)?
+- What systems or services would the solution need to connect with?
+- What does "done well" look like — speed, accuracy, volume?
+- Any constraints: budget range, timeline, compliance, team size?`;
 
     const response = await this.claude(
-      `You are a product consultant helping someone figure out what to build. Ask discovery questions — not build questions.
+      `You are a product consultant helping someone build an AI-powered solution.
+Your job is to understand what to automate, what data flows are involved, and what a successful outcome looks like.
+Ask discovery questions — NOT build questions, and NOT persona/identity questions.
 
 USER'S IDEA: "${instruction}"
 ${answeredContext}
 
 ${roundGuidance}
 
-Generate 2-3 short, plain-English questions. Do NOT ask about:
+Generate 2-3 short, plain-English questions. Each question must help you understand ONE of these:
+- The manual work or pain they want to automate
+- Who does this work today, how often, and how long it takes
+- What tools, data sources, or systems are involved
+- What "done well" looks like for this task
+- Any constraints (budget, compliance, timeline, team size)
+
+Do NOT ask about:
 - Design style or visual preferences
-- Technical features (auth, payments, APIs)
-- Database or storage needs
-- Deployment or hosting
+- Technical implementation details (auth, payments, APIs, databases)
+- Their job title, role, or industry persona
+- Generic business information
 
-DO ask about:
-- The problem being solved
-- Who the users are and what they need
-- How they currently handle this pain
-- Business model (personal tool vs. product for others)
-- What success looks like
-- Any constraints or priorities
+IMPORTANT:
+- Use plain, friendly language. Assume the user is non-technical.
+- Offer specific answer choices when possible.
+- When offering single_choice options, make them concrete and specific to the user's domain — NOT generic like "Yes/No" or "Small/Medium/Large".
 
-IMPORTANT: Assume the user is non-technical. Use plain, friendly language.
+Example: If someone says "I want to automate outreach", good options might be:
+- "Email sequences to leads" / "Cold calls with a script" / "RFP responses" / "Social media messages"
 
 Respond ONLY with a JSON array (no markdown):
 [
@@ -2010,13 +2036,16 @@ Respond ONLY with a JSON array (no markdown):
     "resolves": "what this helps us understand",
     "question": "Plain English question?",
     "isPhilosophyQuestion": false,
-    "type": "freeform",
-    "options": []
+    "type": "single_choice",
+    "options": [
+      { "id": "option_id", "label": "Short Label", "description": "What this means" }
+    ]
   }
 ]
 
-For questions where options make sense, use type "single_choice" and include 2-4 options.
-For open-ended questions, use type "freeform" with empty options array.
+For questions where concrete options make sense, use type "single_choice" with 3-5 specific options.
+For open-ended questions that need nuanced answers, use type "freeform" with empty options array.
+Prefer single_choice over freeform — it's faster for the user and gives us cleaner signal.
 Never include a design_philosophy question here.`,
       1200
     );
@@ -2093,13 +2122,14 @@ Respond with ONLY the message text — no JSON, no markdown, no quotes around it
       .join('\n');
 
     const response = await this.claude(
-      `You are writing a clear, friendly project proposal for a non-technical founder.
+      `You are writing a clear, friendly build plan for a non-technical founder.
+This is a structured artifact they can review — it doubles as the project brief.
 
 THEIR IDEA: "${instruction}"
 WHAT THEY TOLD US:
 ${answeredContext || '(no additional context provided)'}
 
-Generate a proposal with these exact sections. Write in plain English — no code, no technical terms, no jargon.
+Generate a build plan with these exact sections. Write in plain English — no code, no technical terms, no jargon.
 Every feature in "whatItDoes" must start with "You can" or "Your users can".
 Every phase in "howWeWillBuildIt" must describe an OUTCOME the user can see or use, not a technical step.
 
@@ -2108,21 +2138,36 @@ Respond ONLY with valid JSON (no markdown):
   "productName": "2-4 word name, title case",
   "theIdea": "One paragraph (3-5 sentences): what this is, the problem it solves, and who it is for. Plain language, no jargon.",
   "whoItsFor": "1-2 sentences describing the person who will use this and what situation they are in.",
+  "workflowBefore": "1-2 sentences: how they do this work today without the tool.",
+  "workflowAfter": "1-2 sentences: how it works once the tool is built.",
   "whatItDoes": [
     "You can do X",
     "Your users can do Y",
     "You can track Z"
   ],
+  "coreFeatures": [
+    "Short name of a core capability the tool will have"
+  ],
+  "dataSources": [
+    "Specific data source or system the tool connects to"
+  ],
   "notIncluded": [
     { "item": "Name of thing not included", "reason": "Brief plain-language reason why" }
   ],
-  "howWeWillBuildIt": [
-    "First, you will have a working home page and the core layout — you can see and navigate the whole app.",
-    "Then, the main workflow will be live — you can actually use the core feature.",
-    "Next, your data will save between sessions so nothing gets lost.",
-    "Finally, we will polish the details — smooth animations, clean edges, and any last tweaks."
+  "risks": [
+    { "risk": "Something that could go wrong or be hard", "mitigation": "How we handle it" }
   ],
+  "howWeWillBuildIt": [
+    "First, you will have a working home page and the core layout.",
+    "Then, the main workflow will be live.",
+    "Next, your data will save between sessions.",
+    "Finally, we will polish the details."
+  ],
+  "mvpScope": "One sentence defining the minimum version we build first.",
   "whatSuccessLooksLike": "One sentence: what does 'done' mean for this project in plain language.",
+  "nextSteps": [
+    "What happens after the build is approved — plain English"
+  ],
   "ourAssumptions": [
     "Plain English assumption we made to fill a gap"
   ]
@@ -2131,11 +2176,16 @@ Respond ONLY with valid JSON (no markdown):
 RULES:
 - productName: 2-4 words, title case
 - whatItDoes: 4-8 items, all starting with "You can" or "Your users can"
+- coreFeatures: 3-6 short capability names
+- dataSources: 1-4 data sources or "None identified" if not applicable
 - notIncluded: 2-4 items that set realistic expectations
+- risks: 2-3 risks with mitigations
 - howWeWillBuildIt: 3-5 phases described as outcomes
+- mvpScope: One sentence defining the first version
+- nextSteps: 2-3 items
 - ourAssumptions: 2-4 things inferred from context that the user should confirm
 - NEVER mention: HTML, CSS, JavaScript, API, database, localStorage, component, endpoint, deploy, server`,
-      2500
+      3000
     );
 
     const raw = this.parseJsonObject(response.text, 'user-facing proposal') as Record<string, unknown>;
@@ -2150,6 +2200,14 @@ RULES:
       whatSuccessLooksLike: (raw.whatSuccessLooksLike as string) || '',
       ourAssumptions: (raw.ourAssumptions as string[]) || [],
       priceCents,
+      // Build plan fields
+      workflowBefore: (raw.workflowBefore as string) || undefined,
+      workflowAfter: (raw.workflowAfter as string) || undefined,
+      dataSources: (raw.dataSources as string[]) || undefined,
+      coreFeatures: (raw.coreFeatures as string[]) || undefined,
+      risks: (raw.risks as Array<{ risk: string; mitigation: string }>) || undefined,
+      mvpScope: (raw.mvpScope as string) || undefined,
+      nextSteps: (raw.nextSteps as string[]) || undefined,
     };
 
     // Inject integration line items from classification (gated by feature flag)
@@ -5371,8 +5429,15 @@ Return:
       }
 
       if (step.action === 'build_frontend') {
-        // Reuse previewId from build_backend if it already ran, otherwise create new
-        const previewId = this.state!.activePreviewId || `prev_${crypto.randomUUID().slice(0, 12)}`;
+        // Reuse previewId: from memory (same DO activation) → from D1 (after hibernation) → new UUID (first build)
+        let previewId = this.state!.activePreviewId;
+        if (!previewId) {
+          const existingPreview = await this.appEnv.DB.prepare(
+            'SELECT id FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
+          ).bind(this.state!.taskId).first<{ id: string }>();
+          previewId = existingPreview?.id || `prev_${crypto.randomUUID().slice(0, 12)}`;
+          this.state!.activePreviewId = previewId;
+        }
         const r2Prefix = `previews/${this.state!.userId}/${previewId}`;
         this.broadcast('status', {
           status: 'building',
@@ -5398,6 +5463,25 @@ ${Object.entries(DESIGN_TOKENS[philosophy] || {})
 SIGNATURE EFFECTS: ${PHILOSOPHY_INSTRUCTIONS[philosophy] || ''}
 `
           : '';
+
+        // Look up brand kit (logo + colors) from R2 if user uploaded/generated one
+        let brandKitBlock = '';
+        try {
+          const brandKitList = await this.appEnv.WORKSPACES.list({ prefix: `brand-kits/${this.state!.taskId}/` });
+          const logoObj = brandKitList.objects.find(o => o.key.match(/logo-\d+\.\w+$/));
+          if (logoObj) {
+            const logoPublicUrl = `/${logoObj.key}`;
+            brandKitBlock = `
+BRAND KIT (user-provided logo — MUST integrate):
+- Logo URL: ${logoPublicUrl}
+- Add <img src="${logoPublicUrl}" alt="Logo" class="app-logo"> in the header/nav
+- Add <link rel="icon" href="${logoPublicUrl}"> in the <head>
+- Size the logo appropriately (32-48px height in nav, larger on landing/hero sections)
+`;
+          }
+        } catch {
+          // Brand kit lookup is non-critical — continue without it
+        }
 
         const prd = this.state!.intakeState?.canonicalPrd;
         const prdJson = prd ? JSON.stringify({
@@ -5452,7 +5536,7 @@ ${pagesSpec}
 ORIGINAL REQUEST: ${this.state!.instruction}
 BUILD STEP: ${step.description}
 ${designTokenBlock}
-
+${brandKitBlock}
 ARCHITECTURE REQUIREMENTS:
 1. Single-page application with hash-based routing (window.location.hash)
 2. Every page listed above MUST be implemented as a navigable view
@@ -5467,7 +5551,8 @@ ${runtimeConfig
 ${runtimeConfig
   ? `DATA LAYER (MANDATORY):
 - This app has a real backend API. ALL data operations go through fetch() calls.
-- API base URL: "" (same origin — just use "/api/...")
+- API base URL: use relative paths like fetch('/api/tablename') — a <base> tag handles URL resolution automatically
+- NEVER use localStorage for any data. ALL state must go through the API.
 - Available endpoints:
 ${runtimeConfig.endpoints.map(ep => `  ${ep.method} ${ep.path} — ${ep.operation} on "${ep.table}"`).join('\n')}
 
