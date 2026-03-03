@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { validateTablePrefix } from './index';
 
 // Mock R2 bucket
 function mockBucket(files: Record<string, string>) {
@@ -56,13 +57,11 @@ describe('preview-worker base tag injection', () => {
 
 describe('table prefix enforcement', () => {
   it('accepts tables with correct appId prefix', () => {
-    const { validateTablePrefix } = require('./index');
     expect(validateTablePrefix('app123', 'app123_clients')).toBe(true);
     expect(validateTablePrefix('app123', 'app123_orders')).toBe(true);
   });
 
   it('rejects tables without correct appId prefix', () => {
-    const { validateTablePrefix } = require('./index');
     expect(validateTablePrefix('app123', 'app456_clients')).toBe(false);
     expect(validateTablePrefix('app123', 'tasks')).toBe(false);
     expect(validateTablePrefix('app123', 'users')).toBe(false);
