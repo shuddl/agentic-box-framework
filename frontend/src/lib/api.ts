@@ -938,5 +938,27 @@ export async function removeCustomDomain(
   });
 }
 
+// --- App Users API (Task 9: Control Panel) ---
+// Returns users who have signed up in the app deployed for a given task.
+// Returns an empty array on any error so callers can degrade gracefully.
+
+export interface AppUser {
+  id: string;
+  email: string;
+  role: string;
+  display_name: string | null;
+  created_at: string;
+}
+
+export async function getAppUsers(taskId: string): Promise<AppUser[]> {
+  try {
+    const d = await request<{ users: AppUser[] }>(`/api/tasks/${encodeURIComponent(taskId)}/users`);
+    return d.users ?? [];
+  } catch {
+    return [];
+  }
+}
+
+
 export { API_BASE };
 export { USER_ID };

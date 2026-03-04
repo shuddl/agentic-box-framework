@@ -1,9 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useStore } from '@/store';
-import { rollbackVersion } from '@/lib/api';
+import { rollbackVersion, getSecretStatus } from '@/lib/api';
+import type { SecretStatusItem } from '@/lib/api';
 import { SignInButton, SignedIn, SignedOut, UserButton } from '@clerk/nextjs';
+import { CollaborationModal } from '@features/collaboration/frontend';
+// M2.1 / M6 — Email notification settings (Wave 2B)
+import EmailSettings from '@features/email/frontend/EmailSettings';
 
 interface TopBarProps {
   projectTitle?: string;
@@ -22,6 +26,35 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
   const mobilePane = useStore((s) => s.mobilePane);
   const setMobilePane = useStore((s) => s.setMobilePane);
   const [rollingBack, setRollingBack] = useState(false);
+  const [showCollab, setShowCollab] = useState(false);
+  // Settings dropdown (email notifications panel — Wave 2B M6)
+  const [showSettings, setShowSettings] = useState(false);
+  const settingsRef = useRef<HTMLDivElement>(null);
+  // Tracks whether any API keys required for building are missing.
+  // Loaded once on mount so we can warn the user before they hit a build error.
+  // Assumption: secrets are global (not per-project) so we load once regardless
+  // of which project is selected.
+  const [missingSecrets, setMissingSecrets] = useState<SecretStatusItem[]>([]);
+
+  useEffect(() => {
+    getSecretStatus()
+      .then(({ secrets }) => {
+        setMissingSecrets(secrets.filter((s) => !s.configured));
+      })
+      .catch(() => {}); // Non-critical — missing secrets are also surfaced via SSE
+  }, []);
+
+  // Close settings dropdown when clicking outside
+  useEffect(() => {
+    if (!showSettings) return;
+    function handleClickOutside(e: MouseEvent) {
+      if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
+        setShowSettings(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showSettings]);
 
   const handleRollback = async () => {
     if (!selectedProjectId || rollingBack || !buildVersion || buildVersion <= 1) return;
@@ -78,13 +111,21 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
             )}
           </>
         ) : (
-          <div className="flex items-center gap-3">
-            <div className="flex h-6 w-6 items-center justify-center border-2 border-[var(--accent)]">
-              <span className="font-mono text-[10px] font-bold text-[var(--accent)]">A</span>
-            </div>
-            <span className="font-mono text-[11px] uppercase tracking-[0.2em] text-[var(--text-primary)]">
-              AgentBox
-            </span>
+          <div className="flex items-center gap-4">
+            <a href="/" className="flex items-center gap-3">
+              <div className="flex h-6 w-6 items-center justify-center border-2 border-[var(--accent)]">
+                <span className="font-mono text-[10px] font-bold text-[var(--accent)]">A</span>
+              </div>
+              <span className="font-mono text-[11px] uppercase tracking-[0.2em] text-[var(--text-primary)]">
+                AgentBox
+              </span>
+            </a>
+            <a href="/templates" className="font-mono text-[11px] uppercase tracking-[0.2em] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors">
+              Templates
+            </a>
+            <a href="/team" className="font-mono text-[11px] uppercase tracking-[0.2em] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors">
+              Team
+            </a>
           </div>
         )}
       </div>
@@ -168,6 +209,45 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
                 </svg>
                 Image
               </button>
+
+              {/* Task 10: Specialist agents toggle */}
+              <button
+                onClick={() => setActiveModule(activeModule === 'agents' ? 'default' : 'agents')}
+                className={`
+                  flex items-center gap-1.5 px-3 py-1 font-mono text-[10px] uppercase tracking-[0.15em] border-y border-r transition-all
+                  ${activeModule === 'agents'
+                    ? 'border-[var(--border-strong)] bg-[var(--accent)] text-white'
+                    : 'border-[var(--border)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }
+                `}
+                title="Specialist Agents"
+              >
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                  <path d="M5 1L6.5 4H10L7 6L8.5 9.5L5 7.5L1.5 9.5L3 6L0 4H3.5L5 1Z" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" fill="none" />
+                </svg>
+                Agents
+              </button>
+
+              {/* Task 9: Control panel toggle */}
+              <button
+                onClick={() => setActiveModule(activeModule === 'control_panel' ? 'default' : 'control_panel')}
+                className={`
+                  flex items-center gap-1.5 px-3 py-1 font-mono text-[10px] uppercase tracking-[0.15em] border-y border-r transition-all
+                  ${activeModule === 'control_panel'
+                    ? 'border-[var(--border-strong)] bg-[var(--accent)] text-white'
+                    : 'border-[var(--border)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }
+                `}
+                title="App Control Panel"
+              >
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                  <rect x="0.5" y="0.5" width="9" height="9" rx="0.5" stroke="currentColor" strokeWidth="1" />
+                  <path d="M0.5 3.5h9" stroke="currentColor" strokeWidth="1" />
+                  <circle cx="2.5" cy="2" r="0.7" fill="currentColor" />
+                  <circle cx="4.5" cy="2" r="0.7" fill="currentColor" />
+                </svg>
+                Panel
+              </button>
             </div>
           </>
         )}
@@ -175,6 +255,53 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
 
       {/* Right */}
       <div className="flex items-center gap-3">
+        {selectedProjectId && (
+          <button
+            onClick={() => setShowCollab(true)}
+            className="flex items-center gap-1.5 border border-[var(--border)] px-3 py-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] active:scale-95"
+            aria-label="Share project"
+          >
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+              <circle cx="8" cy="2" r="1.5" stroke="currentColor" strokeWidth="1" />
+              <circle cx="2" cy="5" r="1.5" stroke="currentColor" strokeWidth="1" />
+              <circle cx="8" cy="8" r="1.5" stroke="currentColor" strokeWidth="1" />
+              <path d="M3.4 4.3L6.6 2.7M3.4 5.7L6.6 7.3" stroke="currentColor" strokeWidth="0.9" />
+            </svg>
+            Share
+          </button>
+        )}
+
+        {/* Settings dropdown — email notifications (Wave 2B M6) */}
+        <div ref={settingsRef} className="relative">
+          <button
+            onClick={() => setShowSettings((v) => !v)}
+            className={`flex h-7 w-7 items-center justify-center border transition-all active:scale-95 ${
+              showSettings
+                ? 'border-[var(--border-strong)] text-[var(--text-primary)] bg-[var(--bg-hover)]'
+                : 'border-[var(--border)] text-[var(--text-tertiary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+            }`}
+            aria-label="Settings"
+            title="Notification settings"
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+              <circle cx="6" cy="6" r="2" stroke="currentColor" strokeWidth="1" />
+              <path d="M6 1v1.5M6 9.5V11M1 6h1.5M9.5 6H11M2.4 2.4l1.1 1.1M8.5 8.5l1.1 1.1M9.6 2.4L8.5 3.5M3.5 8.5L2.4 9.6" stroke="currentColor" strokeWidth="1" strokeLinecap="square" />
+            </svg>
+          </button>
+
+          {showSettings && (
+            <div className="absolute right-0 top-full z-50 mt-1 w-72 border border-[var(--border)] bg-[#111]">
+              <div className="border-b border-[var(--border)] px-3 py-2">
+                <span className="font-mono text-[9px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">
+                  Settings
+                </span>
+              </div>
+              <div className="p-2">
+                <EmailSettings />
+              </div>
+            </div>
+          )}
+        </div>
         {selectedProjectId && previewUrl && (
           <a
             href={previewUrl}
@@ -206,6 +333,14 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
         {/* Red status indicator */}
         <div className="h-2.5 w-2.5 bg-[var(--accent)] animate-pulse-dot" />
       </div>
+
+      {/* Collaboration modal — rendered outside the flex row so it overlays the full viewport */}
+      {showCollab && selectedProjectId && (
+        <CollaborationModal
+          taskId={selectedProjectId}
+          onClose={() => setShowCollab(false)}
+        />
+      )}
     </header>
   );
 }

@@ -13,7 +13,7 @@ export interface DeckSlideSpec {
   lintIssues: string[];
 }
 
-export type ActiveModule = 'default' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate' | 'image_generator';
+export type ActiveModule = 'default' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate' | 'image_generator' | 'agents' | 'control_panel';
 
 interface BuilderState {
   // Hydration state — false until loadProjects() has resolved

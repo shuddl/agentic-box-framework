@@ -13,6 +13,8 @@ import PrdWorkspace from './workspaces/PrdWorkspace';
 import GrowthWorkspace from './workspaces/GrowthWorkspace';
 import OperateWorkspace from './workspaces/OperateWorkspace';
 import ImageGenerator from './workspaces/ImageGenerator';
+import SpecialistAgentsPanel from './workspaces/SpecialistAgentsPanel';
+import ControlPanel from './ControlPanel';
 import CustomDomainSettings from './CustomDomainSettings';
 
 interface BuilderViewProps {
@@ -25,8 +27,11 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
   const projects = useStore((s) => s.projects);
   const addMessage = useStore((s) => s.addMessage);
   const activeModule = useStore((s) => s.activeModule);
+  const setActiveModule = useStore((s) => s.setActiveModule);
   const deckSlides = useStore((s) => s.deckSlides);
   const mobilePane = useStore((s) => s.mobilePane);
+  const previewUrl = useStore((s) => s.previewUrl);
+  const buildVersion = useStore((s) => s.buildVersion);
   const project = projects.find((p) => p.id === selectedProjectId);
 
   const { ratio, containerRef, onMouseDown } = useSplitPane();
@@ -85,6 +90,17 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
     [selectedProjectId, addMessage, project?.status],
   );
 
+  // Task 10: Activating a specialist agent sends its prompt as a chat message
+  // and immediately returns to the default (preview) module so the user can
+  // watch the response stream.
+  const handleAgentActivate = useCallback(
+    async (prompt: string) => {
+      await handleSend(prompt);
+      setActiveModule('default');
+    },
+    [handleSend, setActiveModule],
+  );
+
   const handleSlideAction = useCallback(
     (slideIndex: number, action: string) => {
       if (!selectedProjectId) return;
@@ -111,6 +127,18 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
     }
     if (activeModule === 'image_generator') {
       return <ImageGenerator />;
+    }
+    if (activeModule === 'agents') {
+      return <SpecialistAgentsPanel onActivate={handleAgentActivate} />;
+    }
+    if (activeModule === 'control_panel' && selectedProjectId) {
+      return (
+        <ControlPanel
+          taskId={selectedProjectId}
+          publishedUrl={previewUrl ?? null}
+          buildVersion={buildVersion}
+        />
+      );
     }
     return <PreviewPane />;
   };
