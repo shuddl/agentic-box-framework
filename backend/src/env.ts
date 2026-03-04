@@ -33,7 +33,9 @@ export interface AppEnv {
   RELEASE_OWNER?: string;
   ROLLBACK_OWNER?: string;
   RESEND_API_KEY?: string;
-  // Platform admin — set to your Clerk user ID (user_xxxxx) to restrict /api/admin/* access
+  // Platform admin — comma-separated list of Clerk user IDs (user_xxxxx) with admin access
+  ADMIN_USER_IDS?: string;
+  // Legacy single-user fallback (deprecated, use ADMIN_USER_IDS)
   ADMIN_USER_ID?: string;
 }
 
