@@ -37,6 +37,8 @@ export interface AppEnv {
   ADMIN_USER_IDS?: string;
   // Legacy single-user fallback (deprecated, use ADMIN_USER_IDS)
   ADMIN_USER_ID?: string;
+  // M9.1 — AppRuntime Durable Object for per-app background job execution
+  APP_RUNTIME?: DurableObjectNamespace;
 }
 
 export function parseAllowedOrigins(raw: string | undefined): string[] {

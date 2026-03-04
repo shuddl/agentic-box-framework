@@ -670,8 +670,12 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     if (closed) return;
 
     if (eventName === 'complete') {
-      handlers.onComplete?.(parseEventData(rawData, { status: 'completed', totalTokens: 0, duration: 0 }));
-      close();
+      const completeData = parseEventData(rawData, { status: 'completed', totalTokens: 0, duration: 0 });
+      if (remember('complete', completeData)) {
+        handlers.onComplete?.(completeData);
+      }
+      // Keep SSE alive — do not close. Iterative updates (preview_updated, output)
+      // must stream through after a build completes. Cleanup happens on unmount.
       return;
     }
     if (eventName === 'error') {
@@ -761,8 +765,9 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
   const scheduleReconnect = () => {
     if (closed) return;
     reconnectAttempt += 1;
-    const baseDelay = Math.min(5000, 300 * 2 ** reconnectAttempt);
-    const jitter = Math.floor(Math.random() * 250);
+    // Start at 200ms, max 8s. Previous 300ms*2^n meant 600/1200/2400/5000ms delays.
+    const baseDelay = Math.min(8000, 200 * 2 ** reconnectAttempt);
+    const jitter = Math.floor(Math.random() * 100);
     reconnectTimer = setTimeout(connect, baseDelay + jitter);
   };
 
@@ -981,6 +986,98 @@ export async function publishProject(taskId: string): Promise<{ publishedUrl: st
     { method: 'POST' }
   );
   return { publishedUrl: d.publishedUrl ?? null };
+}
+
+// ---- M9.2 — Automation Agents (background scheduled jobs) ----
+// These are distinct from AI Consultant agents. They are scheduled jobs
+// stored in _runtime.json on R2, executed by the AppRuntime Durable Object.
+
+export interface AgentJobStep {
+  type: string;
+  model?: string;
+  prompt?: string;
+  output?: string;
+  to?: string;
+  subject?: string;
+  body?: string;
+  [key: string]: unknown;
+}
+
+export interface AgentJob {
+  id: string;
+  label: string;
+  schedule: string;
+  enabled: boolean;
+  disabled?: boolean;
+  steps: AgentJobStep[];
+}
+
+export async function listAutomationAgents(taskId: string): Promise<AgentJob[]> {
+  try {
+    const d = await request<{ agents: AgentJob[] }>(
+      `/api/tasks/${encodeURIComponent(taskId)}/automation-agents`
+    );
+    return d.agents ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function previewAutomationAgent(
+  taskId: string,
+  description: string
+): Promise<{ config: AgentJob; plainEnglish: string }> {
+  return request<{ config: AgentJob; plainEnglish: string }>(
+    `/api/tasks/${encodeURIComponent(taskId)}/automation-agents/preview`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ description }),
+    }
+  );
+}
+
+export async function createAutomationAgent(
+  taskId: string,
+  description: string
+): Promise<{ agent: AgentJob }> {
+  return request<{ agent: AgentJob }>(
+    `/api/tasks/${encodeURIComponent(taskId)}/automation-agents`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ description }),
+    }
+  );
+}
+
+export async function toggleAutomationAgent(
+  taskId: string,
+  jobId: string,
+  enabled: boolean
+): Promise<{ agent: AgentJob }> {
+  return request<{ agent: AgentJob }>(
+    `/api/tasks/${encodeURIComponent(taskId)}/automation-agents/${encodeURIComponent(jobId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    }
+  );
+}
+
+export async function deleteAutomationAgent(taskId: string, jobId: string): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/api/tasks/${encodeURIComponent(taskId)}/automation-agents/${encodeURIComponent(jobId)}`,
+    { method: 'DELETE' }
+  );
+}
+
+export async function runAutomationAgent(
+  taskId: string,
+  jobId: string
+): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(
+    `/api/tasks/${encodeURIComponent(taskId)}/automation-agents/${encodeURIComponent(jobId)}/run`,
+    { method: 'POST' }
+  );
 }
 
 export { API_BASE };

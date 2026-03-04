@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { useStore } from '@/store';
 import { useSplitPane } from '@/hooks/useSplitPane';
 import { useStreamToChat } from '@/hooks/useStreamToChat';
@@ -14,6 +14,7 @@ import GrowthWorkspace from './workspaces/GrowthWorkspace';
 import OperateWorkspace from './workspaces/OperateWorkspace';
 import ImageGenerator from './workspaces/ImageGenerator';
 import SpecialistAgentsPanel from './workspaces/SpecialistAgentsPanel';
+import AgentsPanel from './workspaces/AgentsPanel';
 import ControlPanel from './ControlPanel';
 import CustomDomainSettings from './CustomDomainSettings';
 
@@ -33,6 +34,9 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
   const previewUrl = useStore((s) => s.previewUrl);
   const buildVersion = useStore((s) => s.buildVersion);
   const project = projects.find((p) => p.id === selectedProjectId);
+
+  // M9.2 — tab state for the agents module (AI Consultants vs Automation Agents)
+  const [agentsTab, setAgentsTab] = useState<'consultants' | 'automation'>('consultants');
 
   const { ratio, containerRef, onMouseDown } = useSplitPane();
 
@@ -129,7 +133,41 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
       return <ImageGenerator />;
     }
     if (activeModule === 'agents') {
-      return <SpecialistAgentsPanel onActivate={handleAgentActivate} />;
+      return (
+        <div className="flex flex-col h-full">
+          {/* Tab bar */}
+          <div className="flex border-b border-[var(--border)] px-4 shrink-0">
+            <button
+              onClick={() => setAgentsTab('consultants')}
+              className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
+                agentsTab === 'consultants'
+                  ? 'border-[#22c55e] text-[var(--text-primary)]'
+                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              AI Consultants
+            </button>
+            <button
+              onClick={() => setAgentsTab('automation')}
+              className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
+                agentsTab === 'automation'
+                  ? 'border-[#22c55e] text-[var(--text-primary)]'
+                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              Automation Agents
+            </button>
+          </div>
+          {/* Tab content */}
+          <div className="flex-1 overflow-hidden">
+            {agentsTab === 'consultants' ? (
+              <SpecialistAgentsPanel onActivate={handleAgentActivate} />
+            ) : (
+              selectedProjectId && <AgentsPanel taskId={selectedProjectId} />
+            )}
+          </div>
+        </div>
+      );
     }
     if (activeModule === 'control_panel' && selectedProjectId) {
       return (

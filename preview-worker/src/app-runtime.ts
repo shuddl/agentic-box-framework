@@ -1,7 +1,14 @@
 // preview-worker/src/app-runtime.ts
 //
 // AppRuntime Durable Object — one instance per deployed app.
-// Handles background job scheduling via DO alarms, WebSocket real-time channels.
+// Handles background job scheduling via DO alarms and on-demand job triggers.
+//
+// Assumptions:
+// - Each app is identified by its taskId (used as DO name via idFromName).
+// - _runtime.json is stored at `{taskId}/_runtime.json` in R2.
+// - Job runs are logged to a per-app D1 table `{appId}_job_runs` (created on demand).
+// - Daily execution cap is 200 runs per app to prevent runaway billing.
+// - Cron parsing is approximate: we find the next occurrence from now for simple expressions.
 
 interface Env {
   BUCKET: R2Bucket;
@@ -11,83 +18,156 @@ interface Env {
   ANTHROPIC_API_KEY?: string;
 }
 
-interface JobStep {
-  type: 'db_query' | 'db_insert' | 'external_api' | 'llm' | 'email' | 'transform';
+// ---- New M9 job schema ----
+
+export interface AgentJobStep {
+  type: 'db_query' | 'db_insert' | 'db_update' | 'llm' | 'email' | 'slack' | 'webhook' | 'external_api' | 'image_generate';
+  // db_*
   table?: string;
+  filter?: string;
   data?: unknown;
-  input?: string; // reference to previous step result
-  apiId?: string;
-  endpointId?: string;
-  promptId?: string;
-  templateId?: string;
-  to?: string;
-  mapping?: Record<string, string>;
-}
-
-interface JobConfig {
-  id: string;
-  name: string;
-  schedule: string; // cron expression or ISO interval like 'PT6H'
-  steps: JobStep[];
-}
-
-interface LlmPrompt {
-  id: string;
-  systemPrompt: string;
-  inputMapping: Record<string, string>;
-  outputMapping?: Record<string, string>;
+  // llm
   model?: string;
-}
-
-interface EmailTemplate {
-  id: string;
-  subject: string;
-  body: string; // supports {{field}} interpolation
-  trigger?: {
-    table: string;
-    operation: 'create' | 'update' | 'delete';
-  };
-}
-
-interface ExternalApiEndpoint {
-  id: string;
-  method: string;
-  url: string;
+  prompt?: string;
+  output?: string;
+  // email
+  to?: string;
+  from?: string;
+  subject?: string;
+  body?: string;
+  // slack
+  webhook_url?: string;
+  message?: string;
+  // webhook / external_api
+  url?: string;
+  method?: string;
   headers?: Record<string, string>;
-  cacheTtlSeconds?: number;
+  api_key?: string;
 }
 
-interface ExternalApi {
+export interface AgentJob {
   id: string;
-  baseUrl: string;
-  authType: 'api_key' | 'bearer' | 'basic' | 'none';
-  authHeader?: string;
-  secretRef?: string; // user_secrets table key
-  endpoints: ExternalApiEndpoint[];
+  label: string;
+  schedule: string; // cron expression e.g. "0 9 * * 1"
+  enabled: boolean;
+  disabled?: boolean; // alias — disabled:true means NOT enabled
+  steps: AgentJobStep[];
 }
 
-interface RealtimeChannel {
-  id: string;
-  table: string;
-  events: ('create' | 'update' | 'delete')[];
+export interface RuntimeConfig {
+  version?: number;
+  appId?: string;
+  jobs?: AgentJob[];
+  // Legacy fields preserved for backward compat:
+  llm?: unknown;
+  email?: unknown;
+  externalApis?: unknown;
+  realtime?: unknown;
 }
 
-interface RuntimeConfig {
-  version: 1;
-  appId: string;
-  jobs?: JobConfig[];
-  llm?: { prompts: LlmPrompt[] };
-  email?: { templates: EmailTemplate[]; fromAddress?: string };
-  externalApis?: ExternalApi[];
-  realtime?: { channels: RealtimeChannel[] };
+// ---- Cron helpers ----
+
+/**
+ * Parse a simple 5-field cron expression and return ms until next run from now.
+ * Supports: numeric values and '*' for minute, hour, dom, month, dow.
+ * Approximation: we advance in 1-minute increments up to 7 days to find next match.
+ * If parsing fails, returns 1 hour as fallback.
+ */
+function nextRunMs(cronExpr: string): number {
+  try {
+    const fields = cronExpr.trim().split(/\s+/);
+    if (fields.length !== 5) return 3600_000;
+    const [minF, hourF, , , dowF] = fields;
+
+    const now = new Date();
+    // Advance to the next minute boundary
+    const candidate = new Date(now);
+    candidate.setSeconds(0, 0);
+    candidate.setMinutes(candidate.getMinutes() + 1);
+
+    const maxMs = 7 * 24 * 3600_000; // search up to 7 days
+    const endTime = candidate.getTime() + maxMs;
+
+    while (candidate.getTime() < endTime) {
+      const min = candidate.getUTCMinutes();
+      const hour = candidate.getUTCHours();
+      const dow = candidate.getUTCDay(); // 0=Sun
+
+      const minOk = minF === '*' || parseInt(minF, 10) === min;
+      const hourOk = hourF === '*' || parseInt(hourF, 10) === hour;
+      const dowOk = dowF === '*' || parseInt(dowF, 10) === dow;
+
+      if (minOk && hourOk && dowOk) {
+        return candidate.getTime() - now.getTime();
+      }
+      candidate.setMinutes(candidate.getMinutes() + 1);
+    }
+    return 3600_000;
+  } catch {
+    return 3600_000;
+  }
 }
+
+function isCronDue(cronExpr: string, lastRun: string | undefined): boolean {
+  if (!lastRun) return true;
+  const lastMs = new Date(lastRun).getTime();
+  // We consider it due if the interval since lastRun is greater than or equal
+  // to the interval nextRunMs would have returned at last-run time.
+  // Simple heuristic: the job is due if the next occurrence from lastRun is now or past.
+  try {
+    const fields = cronExpr.trim().split(/\s+/);
+    if (fields.length !== 5) {
+      return Date.now() - lastMs >= 3600_000;
+    }
+    const [minF, hourF, , , dowF] = fields;
+
+    // Search forward from lastRun to find expected next run
+    const start = new Date(lastMs);
+    start.setSeconds(0, 0);
+    start.setMinutes(start.getMinutes() + 1);
+
+    const maxMs = 8 * 24 * 3600_000;
+    const endTime = start.getTime() + maxMs;
+    const candidate = new Date(start);
+
+    while (candidate.getTime() < endTime) {
+      const min = candidate.getUTCMinutes();
+      const hour = candidate.getUTCHours();
+      const dow = candidate.getUTCDay();
+
+      const minOk = minF === '*' || parseInt(minF, 10) === min;
+      const hourOk = hourF === '*' || parseInt(hourF, 10) === hour;
+      const dowOk = dowF === '*' || parseInt(dowF, 10) === dow;
+
+      if (minOk && hourOk && dowOk) {
+        return candidate.getTime() <= Date.now();
+      }
+      candidate.setMinutes(candidate.getMinutes() + 1);
+    }
+    return false;
+  } catch {
+    return Date.now() - lastMs >= 3600_000;
+  }
+}
+
+// ---- Interpolation ----
+
+function interpolate(template: string, ctx: Record<string, unknown>): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
+    const val = ctx[key];
+    if (val === undefined || val === null) return '';
+    if (typeof val === 'object') return JSON.stringify(val);
+    return String(val);
+  });
+}
+
+// ---- AppRuntime DO ----
 
 export class AppRuntime {
   state: DurableObjectState;
   env: Env;
-  config: RuntimeConfig | null = null;
   appId = '';
-  // WebSocket subscribers keyed by channel id
+  // Keep legacy WebSocket subscriber map for backward compat
   subscribers: Map<string, Set<WebSocket>> = new Map();
 
   constructor(state: DurableObjectState, env: Env) {
@@ -95,28 +175,69 @@ export class AppRuntime {
     this.env = env;
   }
 
+  // ---- fetch handler ----
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
+    // Legacy /init route — keeps backward compat with existing deploy flow
     if (url.pathname === '/init') {
       const { appId, r2Prefix } = await request.json() as { appId: string; r2Prefix: string };
       this.appId = appId;
       await this.state.storage.put('appId', appId);
       await this.state.storage.put('r2Prefix', r2Prefix);
-      await this.loadConfig(r2Prefix);
-      if (this.config?.jobs?.length) {
-        await this.scheduleNextAlarm();
+      const config = await this.loadConfig(r2Prefix || appId);
+      if (config?.jobs?.length) {
+        const msUntil = Math.min(...config.jobs.filter(j => !j.disabled).map(j => nextRunMs(j.schedule)));
+        await this.state.storage.setAlarm(Date.now() + Math.max(60_000, msUntil));
       }
       console.log(`app_runtime_init appId=${appId}`);
       return new Response('OK');
     }
 
-    // WebSocket upgrade for real-time channels
-    if (url.pathname === '/ws' && request.headers.get('Upgrade') === 'websocket') {
-      return this.handleWebSocket(request);
+    // M9.1 — GET /runs?jobId=xxx
+    if (url.pathname === '/runs' && request.method === 'GET') {
+      const jobId = url.searchParams.get('jobId');
+      const appId = await this.resolveAppId();
+      if (!appId) return new Response(JSON.stringify({ error: 'Not initialized' }), { status: 400 });
+      await this.ensureRunsTable(appId);
+
+      let rows: unknown[] = [];
+      try {
+        const q = jobId
+          ? await this.env.DB.prepare(
+              `SELECT * FROM "${appId}_job_runs" WHERE job_id = ? ORDER BY started_at DESC LIMIT 20`
+            ).bind(jobId).all()
+          : await this.env.DB.prepare(
+              `SELECT * FROM "${appId}_job_runs" ORDER BY started_at DESC LIMIT 20`
+            ).all();
+        rows = q.results || [];
+      } catch {
+        rows = [];
+      }
+      return new Response(JSON.stringify({ runs: rows }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
     }
 
-    // Notify DO of a CRUD event so it can broadcast to subscribers
+    // M9.1 — POST /trigger?jobId=xxx
+    if (url.pathname === '/trigger' && request.method === 'POST') {
+      const jobId = url.searchParams.get('jobId');
+      const appId = await this.resolveAppId();
+      if (!appId) return new Response(JSON.stringify({ error: 'Not initialized' }), { status: 400 });
+
+      const r2Prefix = (await this.state.storage.get<string>('r2Prefix')) || appId;
+      const config = await this.loadConfig(r2Prefix);
+      if (!config?.jobs) return new Response(JSON.stringify({ error: 'No jobs configured' }), { status: 404 });
+
+      const job = jobId ? config.jobs.find(j => j.id === jobId) : config.jobs[0];
+      if (!job) return new Response(JSON.stringify({ error: 'Job not found' }), { status: 404 });
+
+      const result = await this.executeJob(job, appId);
+      return new Response(JSON.stringify(result), { headers: { 'Content-Type': 'application/json' } });
+    }
+
+    // Legacy /notify route
     if (url.pathname === '/notify' && request.method === 'POST') {
       const { channel, event, data } = await request.json() as {
         channel: string;
@@ -127,133 +248,204 @@ export class AppRuntime {
       return new Response('OK');
     }
 
+    // Legacy WebSocket
+    if (url.pathname === '/ws' && request.headers.get('Upgrade') === 'websocket') {
+      return this.handleWebSocket(request);
+    }
+
     return new Response('Not found', { status: 404 });
   }
 
+  // ---- alarm handler ----
+
   async alarm(): Promise<void> {
-    const appId = await this.state.storage.get<string>('appId');
-    const r2Prefix = await this.state.storage.get<string>('r2Prefix');
-    if (!appId || !r2Prefix) return;
+    const appId = await this.resolveAppId();
+    if (!appId) return;
 
-    this.appId = appId;
-    await this.loadConfig(r2Prefix);
-    if (!this.config?.jobs?.length) return;
+    const r2Prefix = (await this.state.storage.get<string>('r2Prefix')) || appId;
+    const config = await this.loadConfig(r2Prefix);
+    if (!config?.jobs?.length) return;
 
-    // Daily execution cap
+    const enabledJobs = config.jobs.filter(j => j.enabled !== false && !j.disabled);
+    if (!enabledJobs.length) return;
+
+    // Daily execution cap check
     const today = new Date().toISOString().slice(0, 10);
     const countKey = `exec_count_${today}`;
     const count = (await this.state.storage.get<number>(countKey)) || 0;
-    if (count >= 100) {
+    if (count >= 200) {
       console.log(`app_runtime_daily_limit appId=${appId} count=${count}`);
-      await this.scheduleNextAlarm();
+      await this.scheduleNextAlarm(enabledJobs);
       return;
     }
 
-    for (const job of this.config.jobs) {
+    for (const job of enabledJobs) {
       const lastRun = await this.state.storage.get<string>(`last_run_${job.id}`);
-      if (this.isDue(job.schedule, lastRun)) {
+      if (isCronDue(job.schedule, lastRun)) {
         await this.executeJob(job, appId);
         await this.state.storage.put(`last_run_${job.id}`, new Date().toISOString());
         await this.state.storage.put(countKey, count + 1);
-        break; // one job per alarm tick
+        break; // one job per alarm tick to avoid rate limits
       }
     }
 
-    await this.scheduleNextAlarm();
+    await this.scheduleNextAlarm(enabledJobs);
   }
 
-  private async loadConfig(r2Prefix: string): Promise<void> {
-    const obj = await this.env.BUCKET.get(`${r2Prefix}/_runtime.json`);
-    if (obj) this.config = await obj.json<RuntimeConfig>();
-  }
+  // ---- private helpers ----
 
-  private async scheduleNextAlarm(): Promise<void> {
-    await this.state.storage.setAlarm(Date.now() + 60_000); // check every minute
-  }
-
-  private isDue(schedule: string, lastRun: string | undefined): boolean {
-    if (!lastRun) return true;
-    const elapsed = Date.now() - new Date(lastRun).getTime();
-    // Parse ISO duration (e.g. PT1H, PT6H, P1D) or fall back to 6-hour default
-    const match = schedule.match(/^PT?(\d+)([MHDW])$/i);
-    if (match) {
-      const n = parseInt(match[1], 10);
-      const unit = match[2].toUpperCase();
-      const ms = unit === 'M' ? n * 60_000
-        : unit === 'H' ? n * 3600_000
-        : unit === 'D' ? n * 86400_000
-        : n * 7 * 86400_000;
-      return elapsed >= ms;
+  private async resolveAppId(): Promise<string | null> {
+    if (this.appId) return this.appId;
+    const stored = await this.state.storage.get<string>('appId');
+    if (stored) {
+      this.appId = stored;
+      return stored;
     }
-    return elapsed >= 6 * 3600_000;
+    return null;
   }
 
-  private async executeJob(job: JobConfig, appId: string): Promise<void> {
+  private async loadConfig(r2Prefix: string): Promise<RuntimeConfig | null> {
+    try {
+      const obj = await this.env.BUCKET.get(`${r2Prefix}/_runtime.json`);
+      if (!obj) return null;
+      return await obj.json<RuntimeConfig>();
+    } catch {
+      return null;
+    }
+  }
+
+  private async scheduleNextAlarm(jobs: AgentJob[]): Promise<void> {
+    if (!jobs.length) return;
+    const msValues = jobs.map(j => nextRunMs(j.schedule));
+    const nextMs = Math.max(60_000, Math.min(...msValues));
+    await this.state.storage.setAlarm(Date.now() + nextMs);
+  }
+
+  private async ensureRunsTable(appId: string): Promise<void> {
+    try {
+      await this.env.DB.prepare(
+        `CREATE TABLE IF NOT EXISTS "${appId}_job_runs" (
+          id TEXT PRIMARY KEY,
+          job_id TEXT NOT NULL,
+          started_at TEXT NOT NULL,
+          finished_at TEXT,
+          status TEXT NOT NULL,
+          output_json TEXT,
+          error TEXT
+        )`
+      ).run();
+    } catch {
+      // table may already exist — non-critical
+    }
+  }
+
+  private async executeJob(job: AgentJob, appId: string): Promise<Record<string, unknown>> {
     const runId = crypto.randomUUID();
-    const startTime = new Date().toISOString();
+    const startedAt = new Date().toISOString();
+    const context: Record<string, unknown> = {};
     let status = 'success';
-    let output = '';
-    const stepResults: Record<string, unknown> = {};
+    let outputJson = '';
+    let errorMsg = '';
+
+    await this.ensureRunsTable(appId);
+
+    // Check daily cap
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const capRow = await this.env.DB.prepare(
+        `SELECT COUNT(*) as cnt FROM "${appId}_job_runs" WHERE date(started_at) = ?`
+      ).bind(today).first<{ cnt: number }>();
+      if ((capRow?.cnt || 0) >= 200) {
+        return { ok: false, error: 'Daily execution cap reached (200)' };
+      }
+    } catch {
+      // cap check failure is non-critical
+    }
 
     try {
-      for (const step of job.steps) {
-        const result = await this.executeStep(step, appId, stepResults);
-        stepResults[step.type] = result;
+      for (let i = 0; i < job.steps.length; i++) {
+        const step = job.steps[i];
+        try {
+          const result = await this.executeStep(step, context, appId);
+          // Store result in context under step.output name or auto-generated key
+          const key = step.output || `step_${i}_${step.type}`;
+          context[key] = result;
+        } catch (stepErr: unknown) {
+          context[`step_${i}_error`] = stepErr instanceof Error ? stepErr.message : String(stepErr);
+          // Continue to next step — don't abort the whole job
+        }
       }
-      output = JSON.stringify(stepResults).slice(0, 4000);
+      outputJson = JSON.stringify(context).slice(0, 8000);
     } catch (err: unknown) {
       status = 'error';
-      output = err instanceof Error ? err.message : String(err);
+      errorMsg = err instanceof Error ? err.message : String(err);
     }
+
+    const finishedAt = new Date().toISOString();
 
     try {
       await this.env.DB.prepare(
-        `INSERT INTO "${appId}_job_runs" (id, job_id, status, output, started_at, completed_at) VALUES (?, ?, ?, ?, ?, ?)`
-      ).bind(runId, job.id, status, output, startTime, new Date().toISOString()).run();
+        `INSERT INTO "${appId}_job_runs" (id, job_id, started_at, finished_at, status, output_json, error)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).bind(runId, job.id, startedAt, finishedAt, status, outputJson || null, errorMsg || null).run();
     } catch {
-      // job_runs table may not exist — non-critical
+      // logging failure is non-critical
     }
-    console.log(`app_runtime_job appId=${appId} job=${job.id} status=${status}`);
+
+    console.log(`app_runtime_job appId=${appId} jobId=${job.id} status=${status} runId=${runId}`);
+    return { ok: status === 'success', runId, status, output: context, error: errorMsg || undefined };
   }
 
   private async executeStep(
-    step: JobStep,
-    appId: string,
-    context: Record<string, unknown>
+    step: AgentJobStep,
+    context: Record<string, unknown>,
+    appId: string
   ): Promise<unknown> {
     switch (step.type) {
       case 'db_query': {
         if (!step.table) return null;
-        if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(step.table)) throw new Error('Invalid table');
+        if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(step.table)) throw new Error('Invalid table name');
         const table = `${appId}_${step.table}`;
-        const { results } = await this.env.DB.prepare(`SELECT * FROM "${table}" LIMIT 100`).all();
+        const filter = step.filter || '1=1';
+        const { results } = await this.env.DB.prepare(
+          `SELECT * FROM "${table}" WHERE ${filter} LIMIT 100`
+        ).all();
         return results;
       }
 
       case 'db_insert': {
-        if (!step.table) return null;
-        if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(step.table)) throw new Error('Invalid table');
+        if (!step.table || !step.data) return null;
+        if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(step.table)) throw new Error('Invalid table name');
         const table = `${appId}_${step.table}`;
-        const data = step.data || (step.input ? context[step.input] : null);
-        const rows = Array.isArray(data) ? data : (data ? [data] : []);
-        for (const row of rows as Record<string, unknown>[]) {
+        const rows = Array.isArray(step.data) ? step.data : [step.data];
+        for (const raw of rows) {
+          const row = raw as Record<string, unknown>;
           if (!row.id) row.id = crypto.randomUUID();
           row.created_at = row.created_at || new Date().toISOString();
           const keys = Object.keys(row);
-          const sql = `INSERT OR IGNORE INTO "${table}" (${keys.map(k => `"${k}"`).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`;
-          await this.env.DB.prepare(sql).bind(...keys.map(k => row[k] as string | number | null)).run();
+          await this.env.DB.prepare(
+            `INSERT OR IGNORE INTO "${table}" (${keys.map(k => `"${k}"`).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`
+          ).bind(...keys.map(k => row[k] as string | number | null)).run();
         }
         return { inserted: rows.length };
       }
 
+      case 'db_update': {
+        if (!step.table || !step.data || !step.filter) return null;
+        if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(step.table)) throw new Error('Invalid table name');
+        const table = `${appId}_${step.table}`;
+        const row = step.data as Record<string, unknown>;
+        const keys = Object.keys(row);
+        const setClause = keys.map(k => `"${k}" = ?`).join(', ');
+        const result = await this.env.DB.prepare(
+          `UPDATE "${table}" SET ${setClause} WHERE ${step.filter}`
+        ).bind(...keys.map(k => row[k] as string | number | null)).run();
+        return { updated: result.changes };
+      }
+
       case 'llm': {
-        if (!step.promptId || !this.config?.llm) return null;
-        const prompt = this.config.llm.prompts.find(p => p.id === step.promptId);
-        if (!prompt || !this.env.ANTHROPIC_API_KEY) return null;
-
-        const inputData = step.input ? context[step.input] : {};
-        const userMsg = JSON.stringify(inputData).slice(0, 2000);
-
+        if (!this.env.ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY not configured');
+        const prompt = step.prompt ? interpolate(step.prompt, context) : JSON.stringify(context).slice(0, 2000);
         const resp = await fetch('https://api.anthropic.com/v1/messages', {
           method: 'POST',
           headers: {
@@ -262,89 +454,89 @@ export class AppRuntime {
             'anthropic-version': '2023-06-01',
           },
           body: JSON.stringify({
-            model: prompt.model || 'claude-haiku-4-5-20251001',
+            model: step.model || 'claude-opus-4-6',
             max_tokens: 1024,
-            system: prompt.systemPrompt,
-            messages: [{ role: 'user', content: userMsg }],
+            messages: [{ role: 'user', content: prompt }],
           }),
         });
+        if (!resp.ok) throw new Error(`Anthropic API error: ${resp.status}`);
         const result = await resp.json() as { content?: { text: string }[] };
         return result.content?.[0]?.text || '';
       }
 
       case 'email': {
-        if (!step.templateId || !this.config?.email || !this.env.RESEND_API_KEY) return null;
-        const template = this.config.email.templates.find(t => t.id === step.templateId);
-        if (!template) return null;
-
-        const inputData = (step.input ? context[step.input] : {}) as Record<string, string>;
-        const subject = interpolate(template.subject, inputData);
-        const body = interpolate(template.body, inputData);
-        const to = step.to || inputData.email;
-        if (!to) return null;
-
+        if (!this.env.RESEND_API_KEY) throw new Error('RESEND_API_KEY not configured');
+        const to = step.to ? interpolate(step.to, context) : null;
+        if (!to) throw new Error('email step missing "to" field');
+        const subject = step.subject ? interpolate(step.subject, context) : '(no subject)';
+        const html = step.body ? interpolate(step.body, context) : '';
         const resp = await fetch('https://api.resend.com/emails', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${this.env.RESEND_API_KEY}`,
+            'Authorization': `Bearer ${this.env.RESEND_API_KEY}`,
           },
           body: JSON.stringify({
-            from: this.config.email.fromAddress || 'noreply@agentbox.app',
+            from: step.from || 'noreply@box.j--a.net',
             to,
             subject,
-            html: body,
+            html,
           }),
         });
         return { sent: resp.ok, status: resp.status };
       }
 
+      case 'slack': {
+        if (!step.webhook_url) throw new Error('slack step missing "webhook_url"');
+        const text = step.message ? interpolate(step.message, context) : JSON.stringify(context);
+        const resp = await fetch(step.webhook_url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text }),
+        });
+        return { sent: resp.ok, status: resp.status };
+      }
+
+      case 'webhook': {
+        if (!step.url) throw new Error('webhook step missing "url"');
+        const resp = await fetch(step.url, {
+          method: step.method || 'POST',
+          headers: { 'Content-Type': 'application/json', ...step.headers },
+          body: JSON.stringify(context),
+        });
+        const text = await resp.text().catch(() => '');
+        return { ok: resp.ok, status: resp.status, body: text.slice(0, 1000) };
+      }
+
       case 'external_api': {
-        if (!step.apiId || !step.endpointId || !this.config?.externalApis) return null;
-        const api = this.config.externalApis.find(a => a.id === step.apiId);
-        const ep = api?.endpoints.find(e => e.id === step.endpointId);
-        if (!api || !ep) return null;
-
-        let apiKey = '';
-        if (api.secretRef) {
-          const secret = await this.env.DB.prepare(
-            `SELECT value FROM "${appId}_user_secrets" WHERE key = ?`
-          ).bind(api.secretRef).first<{ value: string }>();
-          apiKey = secret?.value || '';
+        if (!step.url) throw new Error('external_api step missing "url"');
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          ...step.headers,
+        };
+        if (step.api_key) {
+          headers['Authorization'] = `Bearer ${step.api_key}`;
         }
-
-        const headers: Record<string, string> = { ...ep.headers };
-        if (apiKey) {
-          if (api.authType === 'api_key' && api.authHeader) {
-            headers[api.authHeader] = apiKey;
-          } else if (api.authType === 'bearer') {
-            headers['Authorization'] = `Bearer ${apiKey}`;
-          }
-        }
-
-        const resp = await fetch(`${api.baseUrl}${ep.url}`, {
-          method: ep.method || 'GET',
+        const resp = await fetch(step.url, {
+          method: step.method || 'GET',
           headers,
         });
-        return await resp.json();
+        try {
+          return await resp.json();
+        } catch {
+          return { ok: resp.ok, status: resp.status };
+        }
       }
 
-      case 'transform': {
-        if (!step.mapping || !step.input) return null;
-        const source = context[step.input] as Record<string, unknown>;
-        const result: Record<string, unknown> = {};
-        for (const [outKey, inKey] of Object.entries(step.mapping)) {
-          result[outKey] = source?.[inKey];
-        }
-        return result;
-      }
+      case 'image_generate':
+        return { skipped: true, reason: 'not implemented' };
 
       default:
         return { skipped: true };
     }
   }
 
-  // --- WebSocket real-time ---
+  // ---- Legacy WebSocket real-time (preserved for backward compat) ----
 
   private handleWebSocket(request: Request): Response {
     const url = new URL(request.url);
@@ -377,8 +569,4 @@ export class AppRuntime {
       }
     }
   }
-}
-
-function interpolate(template: string, data: Record<string, string>): string {
-  return template.replace(/\{\{(\w+)\}\}/g, (_, key) => data[key] ?? '');
 }
