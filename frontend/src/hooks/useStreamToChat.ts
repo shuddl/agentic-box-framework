@@ -26,6 +26,7 @@ export function useStreamToChat(projectId: string | null) {
   const setConnected = useStore((s) => s.setConnected);
   const upsertHumanTask = useStore((s) => s.upsertHumanTask);
   const setActiveTheme = useStore((s) => s.setActiveTheme);
+  const hydrated = useStore((s) => s.hydrated);
   const projectExists = useStore((s) => s.projects.some((p) => p.id === projectId));
 
   // Track the current progress message so steps can update it
@@ -35,10 +36,10 @@ export function useStreamToChat(projectId: string | null) {
   useEffect(() => {
     if (!projectId) return;
 
-    // Guard: don't connect SSE until the project exists in the store.
-    // This prevents the race condition where SSE fires events before
-    // the projects array is hydrated from the API.
-    if (!projectExists) return;
+    // Guard: don't open SSE until the store is fully hydrated AND the project
+    // exists in the store. Both conditions must be true to avoid the race where
+    // events arrive before project data is available, causing 299+ console errors.
+    if (!hydrated || !projectExists) return;
 
     let mounted = true;
     setConnected(true);
@@ -617,6 +618,27 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
+      onOperateComplete: (data) => {
+        if (!mounted) return;
+        useStore.getState().setOperateData({
+          runbookId: data.runbookId,
+          runbookMd: data.runbookMd,
+          checklist: data.checklist,
+          playbooks: data.playbooks,
+          slos: data.slos,
+          runbookUrl: data.runbookUrl,
+        });
+        useStore.getState().setActiveModule('deploy_operate');
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'version',
+          content: `Operations runbook generated — ${data.slos.length} SLOs, ${data.playbooks.length} playbooks`,
+          versionLabel: 'Runbook v1',
+          timestamp: new Date().toISOString(),
+        });
+      },
+
       onDeployPlanReady: (data) => {
         if (!mounted) return;
         addMessage(projectId, {
@@ -647,5 +669,5 @@ export function useStreamToChat(projectId: string | null) {
       progressMsgIdRef.current = null;
       stepsRef.current = [];
     };
-  }, [projectId, projectExists, addMessage, updateMessage, updateProject, setPreviewUrl, setPreviewLoading, setConnected, upsertHumanTask, setActiveTheme]);
+  }, [projectId, hydrated, projectExists, addMessage, updateMessage, updateProject, setPreviewUrl, setPreviewLoading, setConnected, upsertHumanTask, setActiveTheme]);
 }

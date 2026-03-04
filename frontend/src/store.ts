@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Goal, HumanTask, ChatMessage, DesignPhilosophy, ConsultantState } from './types';
+import type { Goal, HumanTask, ChatMessage, DesignPhilosophy, ConsultantState, OperateData, GrowthData } from './types';
 
 export interface DeckSlideSpec {
   index: number;
@@ -16,6 +16,9 @@ export interface DeckSlideSpec {
 export type ActiveModule = 'default' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate' | 'image_generator';
 
 interface BuilderState {
+  // Hydration state — false until loadProjects() has resolved
+  hydrated: boolean;
+
   // View state
   selectedProjectId: string | null;
   previewMode: 'preview' | 'code';
@@ -45,6 +48,15 @@ interface BuilderState {
 
   // Consultant discovery state
   consultantState: ConsultantState | null;
+
+  // Operate workspace data
+  operateData: OperateData | null;
+
+  // Growth workspace data
+  growthData: GrowthData | null;
+
+  // Actions: hydration
+  setHydrated: (hydrated: boolean) => void;
 
   // Actions: view
   setSelectedProject: (id: string | null) => void;
@@ -78,9 +90,14 @@ interface BuilderState {
   setActiveModule: (module: ActiveModule) => void;
   setDeckSlides: (slides: DeckSlideSpec[]) => void;
   updateDeckSlide: (index: number, slide: Partial<DeckSlideSpec>) => void;
+
+  // Actions: operate & growth workspace data
+  setOperateData: (data: OperateData) => void;
+  setGrowthData: (data: GrowthData) => void;
 }
 
 export const useStore = create<BuilderState>((set) => ({
+  hydrated: false,
   selectedProjectId: null,
   previewMode: 'preview',
   mobilePane: 'chat',
@@ -95,6 +112,10 @@ export const useStore = create<BuilderState>((set) => ({
   buildVersion: null,
   consultantState: null,
   deckSlides: [],
+  operateData: null,
+  growthData: null,
+
+  setHydrated: (hydrated) => set({ hydrated }),
 
   setSelectedProject: (id) => set({ selectedProjectId: id, previewUrl: null, previewLoading: false, buildVersion: null }),
   setPreviewMode: (mode) => set({ previewMode: mode }),
@@ -162,4 +183,7 @@ export const useStore = create<BuilderState>((set) => ({
         i === index ? { ...slide, ...partial } : slide,
       ),
     })),
+
+  setOperateData: (data) => set({ operateData: data }),
+  setGrowthData: (data) => set({ growthData: data }),
 }));

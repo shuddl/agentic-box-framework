@@ -20,6 +20,7 @@ interface BuilderViewProps {
 }
 
 export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
+  const hydrated = useStore((s) => s.hydrated);
   const selectedProjectId = useStore((s) => s.selectedProjectId);
   const projects = useStore((s) => s.projects);
   const addMessage = useStore((s) => s.addMessage);
@@ -31,6 +32,23 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
   const { ratio, containerRef, onMouseDown } = useSplitPane();
 
   useStreamToChat(selectedProjectId);
+
+  // Guard: don't render the full split-pane layout until the store has loaded
+  // projects from the API. This prevents the cascade of 299 console errors caused
+  // by SSE and child components trying to read project data before it exists.
+  if (!hydrated) {
+    return (
+      <div className="flex h-screen flex-col">
+        <TopBar projectTitle={undefined} clerkEnabled={clerkEnabled} />
+        <div className="flex flex-1 items-center justify-center bg-[var(--bg-primary)]">
+          <div className="flex flex-col items-center gap-3">
+            <div className="h-8 w-8 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" />
+            <span className="text-sm text-[var(--text-muted)]">Loading your projects...</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const isActive = project && !['completed', 'failed'].includes(project.status);
 
@@ -84,10 +102,12 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
       return <PrdWorkspace prdMarkdown="" taskId={selectedProjectId} evaluatorScores={{}} />;
     }
     if (activeModule === 'growth_lab' && selectedProjectId) {
-      return <GrowthWorkspace taskId={selectedProjectId} funnelStages={[]} biggestDropOff="" experiments={[]} onLogResult={() => {}} />;
+      // GrowthWorkspace is self-fetching from the growth API — no props needed beyond taskId.
+      return <GrowthWorkspace taskId={selectedProjectId} />;
     }
     if (activeModule === 'deploy_operate' && selectedProjectId) {
-      return <OperateWorkspace taskId={selectedProjectId} slos={[]} checklist={[]} playbooks={[]} />;
+      // OperateWorkspace is self-fetching from the operate API — no props needed beyond taskId.
+      return <OperateWorkspace taskId={selectedProjectId} />;
     }
     if (activeModule === 'image_generator') {
       return <ImageGenerator />;

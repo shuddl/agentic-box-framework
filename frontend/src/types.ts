@@ -270,6 +270,57 @@ export interface ConsultantState {
   turnCount: number;
 }
 
+// === Operate workspace types ===
+
+export interface SLO {
+  metric: string;
+  target: number;
+  unit: string;
+}
+export interface ChecklistItem {
+  phase: string;
+  description: string;
+  command?: string;
+}
+export interface Playbook {
+  scenario: string;
+  detect: string;
+  mitigate: string;
+}
+export interface OperateData {
+  runbookId: string;
+  runbookMd: string;
+  checklist: ChecklistItem[];
+  playbooks: Playbook[];
+  slos: SLO[];
+  runbookUrl?: string;
+}
+
+// === Growth workspace types ===
+
+export interface GrowthExperiment {
+  title: string;
+  hypothesis: string;
+  primaryMetric: string;
+  targetValue: string;
+  baselineValue: string;
+  impact: number;
+  confidence: number;
+  ease: number;
+  iceScore: number;
+  status: string;
+}
+export interface FunnelStage {
+  stage: string;
+  value: string;
+  dropOffPct: number;
+}
+export interface GrowthData {
+  experiments: GrowthExperiment[];
+  funnelStages: FunnelStage[];
+  biggestDropOff: string;
+}
+
 // === Custom Domain types ===
 
 export type CustomDomainStatus = 'pending_verification' | 'verified' | 'failed';

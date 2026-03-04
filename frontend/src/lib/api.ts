@@ -564,6 +564,14 @@ interface StreamHandlers {
   onExperimentPlanReady?: (data: { experiments: Array<{ title: string; hypothesis: string; primaryMetric: string; targetValue: string; baselineValue: string; impact: number; confidence: number; ease: number; iceScore: number; status: string }> }) => void;
   onInstrumentationTasksReady?: (data: { tasks: Array<{ id: string; description: string; priority: string }> }) => void;
   onRunbookReady?: (data: { runbookUrl: string; sections: string[] }) => void;
+  onOperateComplete?: (data: {
+    runbookId: string;
+    runbookMd: string;
+    checklist: Array<{ phase: string; description: string; command?: string }>;
+    playbooks: Array<{ scenario: string; detect: string; mitigate: string }>;
+    slos: Array<{ metric: string; target: number; unit: string }>;
+    runbookUrl?: string;
+  }) => void;
   onDeployPlanReady?: (data: { checklist: Array<{ phase: string; description: string; command?: string; verifyCommand?: string }> }) => void;
   onOpsChecksReady?: (data: { playbooks: Array<{ scenario: string; detect: string; diagnose: string; mitigate: string; escalate: string; postIncident: string }>; slos: Array<{ metric: string; target: number; unit: string; window: string }> }) => void;
 }
@@ -643,6 +651,7 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     experiment_plan_ready: { key: 'onExperimentPlanReady', fallback: { experiments: [] }, dedup: true },
     instrumentation_tasks_ready: { key: 'onInstrumentationTasksReady', fallback: { tasks: [] }, dedup: true },
     runbook_ready: { key: 'onRunbookReady', fallback: { runbookUrl: '', sections: [] }, dedup: true },
+    operate_complete: { key: 'onOperateComplete', fallback: { runbookId: '', runbookMd: '', checklist: [], playbooks: [], slos: [] }, dedup: true },
     deploy_plan_ready: { key: 'onDeployPlanReady', fallback: { checklist: [] }, dedup: true },
     ops_checks_ready: { key: 'onOpsChecksReady', fallback: { playbooks: [], slos: [] }, dedup: true },
   };
