@@ -550,8 +550,13 @@ export class TaskOrchestrator extends DurableObject {
       }), { headers: { 'Content-Type': 'application/json' } });
     }
     if (path === '/iterate' && request.method === 'POST') {
-      const { comment } = (await request.json()) as { comment: string };
-      await this.handleIterativeUpdate(comment);
+      // Accept both new contract { taskId, instruction } and legacy { comment }
+      const body = (await request.json()) as { taskId?: string; instruction?: string; comment?: string };
+      const instruction = body.instruction || body.comment || '';
+      if (!instruction) {
+        return new Response(JSON.stringify({ error: 'instruction is required' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
+      await this.handleIterativeUpdate(instruction);
       return new Response(JSON.stringify({ ok: true }), { headers: { 'Content-Type': 'application/json' } });
     }
     if (path === '/rollback' && request.method === 'POST') {
@@ -4719,7 +4724,7 @@ Create a plan with 5-12 concrete steps using these actions:
 - generate_brand_assets: Generate brand/logo asset kit and usage guidance
 - mobile_release: Prepare app-store publication plans and release assets
 - write_file: Create output file (spreadsheet or document)
-- build_backend: Generate declarative runtime config (_runtime.json) with database tables, API endpoints, and seed data — creates D1 tables automatically
+- build_backend: Generate declarative runtime config (_runtime.json) with: tables (D1 CRUD), endpoints (REST API), auth (email/password sessions), fileStorage (R2 uploads), email (Resend templates), jobs (cron background tasks), llm (Anthropic proxied calls), externalApis (third-party API integration), payments (Stripe checkout + webhooks), realtime (WebSocket channels) — creates D1 tables automatically
 - build_frontend: Generate a complete multi-file frontend application (HTML/CSS/JS) with a live preview
 - validate_parity: Validate that all frontend API calls match backend endpoints (FE/BE parity check)
 - generate_variants: Generate 3 landing page variants with different strategies (growth engine)
@@ -5884,7 +5889,7 @@ FILE STRUCTURE — generate AT LEAST these files:
 - Additional page-specific .js files if the app has 4+ pages
 
 Respond ONLY with JSON (no markdown, no backticks, no explanation):
-{"framework":"vanilla","files":[{"path":"index.html","content":"..."},{"path":"styles.css","content":"..."},{"path":"data.js","content":"..."},{"path":"app.js","content":"..."}]}
+{"framework":"vanilla","title":"App Name","description":"One sentence describing the app.","files":[{"path":"index.html","content":"..."},{"path":"styles.css","content":"..."},{"path":"data.js","content":"..."},{"path":"app.js","content":"..."}]}
 
 CRITICAL RULES:
 1. Every file must contain COMPLETE, WORKING code — no placeholders, no "// TODO", no "..."
@@ -5901,7 +5906,7 @@ CRITICAL RULES:
 
         const response = await this.claude(frontendPrompt, 16000);
 
-        let parsed: { framework?: string; files?: Array<{ path: string; content: string }> };
+        let parsed: { framework?: string; title?: string; description?: string; files?: Array<{ path: string; content: string }> };
 
         // Pitch deck responses use ===FILE:filename=== delimited format
         if (this.state?.intakeState?.classification?.buildType === 'pitch_deck' && response.text.includes('===FILE:')) {
@@ -5924,7 +5929,7 @@ CRITICAL RULES:
 APP: ${prd?.productName || 'Web App'} — ${prd?.oneLiner || step.description}
 Respond with ONLY a valid JSON object — no markdown, no backticks, no explanation before or after the JSON.
 The JSON must have this exact shape:
-{"framework":"vanilla","files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"body{...}"},{"path":"data.js","content":"${runtimeConfig ? '// fetch API CRUD...' : '// localStorage CRUD...'}"},{"path":"app.js","content":"// routing and UI logic..."}]}
+{"framework":"vanilla","title":"${prd?.productName || 'Web App'}","description":"${prd?.oneLiner || step.description}","files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"body{...}"},{"path":"data.js","content":"${runtimeConfig ? '// fetch API CRUD...' : '// localStorage CRUD...'}"},{"path":"app.js","content":"// routing and UI logic..."}]}
 CRITICAL: Every file content must be complete working code. ${runtimeConfig ? 'Data layer uses fetch() API calls to /api/ endpoints.' : 'Data layer uses localStorage.'} App uses hash routing. ${runtimeConfig ? '' : 'Include 3-5 seed records.'}`,
               16000
             );
@@ -5969,6 +5974,27 @@ CRITICAL: Every file content must be complete working code. ${runtimeConfig ? 'D
           { httpMetadata: { contentType: 'application/json' } }
         );
 
+        // Store structured manifest for multi-file preview support (M1.1)
+        const structuredManifestKey = `${r2Prefix}/_structured_manifest.json`;
+        const structuredManifest = {
+          // Each entry includes path + mimeType so the preview worker can set correct Content-Type
+          // without an extra R2 HEAD request per file.
+          files: fileManifest.map((f) => ({ path: f.path, mimeType: f.mimeType })),
+          entryFile: parsed.framework === 'pitch_deck' ? 'slide-1.html' : 'index.html',
+          taskId: this.state!.taskId,
+          title: parsed.title || prd?.productName || '',
+          description: parsed.description || prd?.oneLiner || '',
+          generatedAt: new Date().toISOString(),
+          framework: parsed.framework || 'vanilla',
+          fileCount: fileManifest.length,
+        };
+        await this.appEnv.WORKSPACES.put(
+          structuredManifestKey,
+          JSON.stringify(structuredManifest),
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+        console.log('build_structured_manifest_saved', { taskId: this.state!.taskId, previewId, fileCount: fileManifest.length });
+
         // Increment build version and save checkpoint snapshot to R2
         this.state!.buildVersion += 1;
         this.state!.activePreviewId = previewId;
@@ -5981,9 +6007,10 @@ CRITICAL: Every file content must be complete working code. ${runtimeConfig ? 'D
         console.log('build_checkpoint_saved', { taskId: this.state!.taskId, version, previewId, fileCount: fileManifest.length });
 
         const previewUrl = `https://preview.box.j--a.net/${previewId}/`;
+        const manifestUrl = structuredManifestKey;
         const now = new Date().toISOString();
         await this.appEnv.DB.prepare(
-          `INSERT INTO previews (id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, created_at, updated_at) VALUES (?, ?, ?, ?, 'live', ?, 'index.html', ?, ?, '[]', ?, ?, ?)`
+          `INSERT INTO previews (id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, manifest_url, file_count, created_at, updated_at) VALUES (?, ?, ?, ?, 'live', ?, 'index.html', ?, ?, '[]', ?, ?, ?, ?, ?)`
         )
           .bind(
             previewId,
@@ -5994,6 +6021,8 @@ CRITICAL: Every file content must be complete working code. ${runtimeConfig ? 'D
             r2Prefix,
             previewUrl,
             JSON.stringify(fileManifest),
+            manifestUrl,
+            fileManifest.length,
             now,
             now
           )
@@ -6020,7 +6049,7 @@ CRITICAL: Every file content must be complete working code. ${runtimeConfig ? 'D
           ).run();
         }
 
-        this.broadcast('preview', { previewId, previewUrl, status: 'live', files: fileManifest.map((f) => f.path), version });
+        this.broadcast('preview', { previewId, previewUrl, status: 'live', files: fileManifest.map((f) => f.path), version, manifestUrl });
         this.broadcast('demo_stage_ready', {
           stage: 'deliver_preview',
           status: 'ready',
