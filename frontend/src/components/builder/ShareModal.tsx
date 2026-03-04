@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { createShareLink } from '@/lib/api';
+import { createShareLink, exportProject } from '@/lib/api';
 
 interface ShareModalProps {
   taskId: string;
@@ -16,6 +16,7 @@ export default function ShareModal({ taskId, module, onClose, onPublished }: Sha
   const [downloadable, setDownloadable] = useState(true);
   const [expiresIn, setExpiresIn] = useState<'never' | '7d' | '30d'>('never');
   const [publishing, setPublishing] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const handlePublish = async () => {
     setPublishing(true);
@@ -64,6 +65,37 @@ export default function ShareModal({ taskId, module, onClose, onPublished }: Sha
               <option value="30d">30 days</option>
             </select>
           </label>
+        </div>
+
+        {/* Agency Delivery — Export */}
+        <div className="border-t border-[var(--border)] pt-4 mt-4">
+          <div className="text-xs font-medium text-[var(--text-primary)] mb-1">Agency Delivery</div>
+          <div className="text-xs text-[var(--text-secondary)] mb-3">
+            Export your app files and config for client handoff or self-hosting.
+          </div>
+          <button
+            onClick={async () => {
+              setExporting(true);
+              try {
+                const data = await exportProject(taskId);
+                const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `export-${taskId.slice(0, 8)}.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+              } catch {
+                // Non-critical — silently ignore; user can retry
+              } finally {
+                setExporting(false);
+              }
+            }}
+            disabled={exporting}
+            className="text-xs px-3 py-1.5 border-2 border-[var(--border)] hover:border-[var(--accent)] disabled:opacity-40 transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          >
+            {exporting ? 'Preparing...' : 'Download export.json'}
+          </button>
         </div>
 
         <div className="mt-6 flex gap-3">

@@ -960,5 +960,17 @@ export async function getAppUsers(taskId: string): Promise<AppUser[]> {
 }
 
 
+// --- Agency Delivery (Task 6) ---
+// Returns the export manifest for a built app so it can be handed off to a client.
+export async function exportProject(taskId: string): Promise<{
+  files: Record<string, string>;
+  runtimeConfig: unknown;
+  exportedAt: string;
+}> {
+  return request<{ files: Record<string, string>; runtimeConfig: unknown; exportedAt: string }>(
+    `/api/tasks/${encodeURIComponent(taskId)}/export`
+  );
+}
+
 export { API_BASE };
 export { USER_ID };

@@ -14,6 +14,13 @@ import {
 } from './routes/custom-domains';
 // Platform admin dashboard routes
 import { handleAdmin } from './routes/admin';
+// M7 — Admin control system
+import {
+  isAdmin,
+  getAdminStats,
+  listAdminUsers,
+  listAdminTasks,
+} from '../../features/admin/backend/admin-service';
 // M2.1 — Email preference service (Wave 2B)
 import { getUserPreferences, updatePreferences } from '../../features/email/backend/email-service';
 // M2.2 / M5 — Background job queue (Wave 2B)
@@ -22,6 +29,8 @@ import { listJobs, getJobStats, processNextBatch } from '../../features/jobs/bac
 import { listExperiments, updateExperimentStatus, getExperimentAdKit } from '../../features/growth/backend/routes';
 // M5 — Operate runbook (Wave 3B)
 import { getRunbook, triggerRunbookGeneration } from '../../features/operate/backend/routes';
+// M6.1 — Marketplace listings + installs (Wave 4B)
+import { listListings, getListing, installListing, getUserInstalls } from '../../features/marketplace/backend/routes';
 // M3 — Subscription plans (Free / Pro / Team)
 import {
   getOrCreateSubscription,
@@ -217,6 +226,26 @@ export default {
         const taskId = path.split('/')[3];
         return handleGetAnalyticsSummary(request, taskId, env, requestContext);
       }
+      // GET /api/tasks/:id/export — returns export manifest for agency delivery
+      if (path.match(/^\/api\/tasks\/[\w-]+\/export$/) && request.method === 'GET') {
+        const taskId = path.split('/')[3];
+        const task = await env.DB.prepare('SELECT id FROM tasks WHERE id = ? AND user_id = ?')
+          .bind(taskId, requestContext.userId).first<{ id: string }>();
+        if (!task) return json(request, env, { error: 'Not found' }, 404);
+
+        const preview = await env.DB.prepare(
+          'SELECT r2_prefix FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
+        ).bind(taskId).first<{ r2_prefix: string }>();
+        if (!preview) return json(request, env, { error: 'No build found' }, 404);
+
+        const manifestObj = await env.WORKSPACES.get(`${preview.r2_prefix}/_manifest.json`);
+        const manifest = manifestObj ? await manifestObj.json<Record<string, string>>() : {};
+        const runtimeObj = await env.WORKSPACES.get(`${preview.r2_prefix}/_runtime.json`);
+        const runtimeConfig = runtimeObj ? await runtimeObj.json<unknown>() : null;
+
+        console.log(`task_export taskId=${taskId} prefix=${preview.r2_prefix} fileCount=${Object.keys(manifest).length}`);
+        return json(request, env, { files: manifest, runtimeConfig, exportedAt: new Date().toISOString() });
+      }
       if (path.match(/^\/api\/tasks\/[\w-]+\/errors$/) && request.method === 'GET') {
         const taskId = path.split('/')[3];
         return handleGetTaskErrors(request, taskId, env, requestContext);
@@ -334,6 +363,31 @@ export default {
         return handleGetTaskCosts(request, path.split('/')[3], env, requestContext);
       }
 
+      // POST /api/tasks/:id/publish — marks the app as published and returns its preview URL
+      // Assumption: "published" means the app is ready to share publicly. We reuse the existing
+      // preview_url from the previews table as the permanent share link (the preview IS the live URL).
+      if (path.match(/^\/api\/tasks\/[\w-]+\/publish$/) && request.method === 'POST') {
+        const taskId = path.split('/')[3];
+
+        const task = await env.DB.prepare(
+          'SELECT id, status FROM tasks WHERE id = ? AND user_id = ?'
+        ).bind(taskId, requestContext.userId).first<{ id: string; status: string }>();
+        if (!task) return json(request, env, { error: 'Not found' }, 404);
+
+        const now = new Date().toISOString();
+        await env.DB.prepare(
+          'UPDATE tasks SET status = ?, published_at = ? WHERE id = ?'
+        ).bind('published', now, taskId).run();
+
+        const preview = await env.DB.prepare(
+          'SELECT preview_url FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
+        ).bind(taskId).first<{ preview_url: string }>();
+
+        const publishedUrl = preview?.preview_url ?? null;
+        console.log(`task_published taskId=${taskId} url=${publishedUrl}`);
+        return json(request, env, { success: true, publishedUrl });
+      }
+
       if (path === '/api/human-tasks' && request.method === 'GET') {
         return handleListHumanTasks(request, env, requestContext);
       }
@@ -436,19 +490,86 @@ export default {
       }
 
       // -----------------------------------------------------------------------
-      // M2.2 — Job queue admin routes (Wave 2B)
-      // Assumption: auth-only for now; admin role check is deferred to M7.
+      // M2.2 / M7 — Job queue admin routes (Wave 2B, admin-gated in M7)
+      // All /api/admin/* routes require ADMIN_USER_IDS membership.
+      // Falls back to legacy ADMIN_USER_ID single-user check if ADMIN_USER_IDS unset.
       // -----------------------------------------------------------------------
       if (path === '/api/admin/jobs' && request.method === 'GET') {
+        const adminOk = env.ADMIN_USER_IDS
+          ? isAdmin(env, requestContext.userId)
+          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        if (!adminOk) {
+          console.log('admin_jobs_forbidden', { userId: requestContext.userId });
+          return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
+        }
         const limit = parseInt(url.searchParams.get('limit') ?? '50', 10);
         const jobs = await listJobs(env.DB as any, { limit });
         console.log('admin_jobs_list', { userId: requestContext.userId, limit, count: jobs.length });
         return json(request, env, { jobs });
       }
       if (path === '/api/admin/jobs/stats' && request.method === 'GET') {
+        const adminOk = env.ADMIN_USER_IDS
+          ? isAdmin(env, requestContext.userId)
+          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        if (!adminOk) {
+          console.log('admin_jobs_stats_forbidden', { userId: requestContext.userId });
+          return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
+        }
         const stats = await getJobStats(env.DB as any);
         console.log('admin_jobs_stats', { userId: requestContext.userId, stats });
         return json(request, env, stats);
+      }
+
+      // -----------------------------------------------------------------------
+      // M7 — Admin dashboard data routes
+      // All require ADMIN_USER_IDS membership (or legacy ADMIN_USER_ID).
+      // -----------------------------------------------------------------------
+
+      // GET /api/admin/stats — platform aggregate metrics
+      if (path === '/api/admin/stats' && request.method === 'GET') {
+        const adminOk = env.ADMIN_USER_IDS
+          ? isAdmin(env, requestContext.userId)
+          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        if (!adminOk) {
+          console.log('admin_stats_forbidden', { userId: requestContext.userId });
+          return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
+        }
+        const stats = await getAdminStats(env.DB as any);
+        console.log('admin_stats_get', { userId: requestContext.userId, stats });
+        return json(request, env, stats);
+      }
+
+      // GET /api/admin/users?limit=20&offset=0 — paginated user list
+      if (path === '/api/admin/users' && request.method === 'GET') {
+        const adminOk = env.ADMIN_USER_IDS
+          ? isAdmin(env, requestContext.userId)
+          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        if (!adminOk) {
+          console.log('admin_users_forbidden', { userId: requestContext.userId });
+          return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
+        }
+        const limit = Math.min(parseInt(url.searchParams.get('limit') ?? '20', 10), 100);
+        const offset = parseInt(url.searchParams.get('offset') ?? '0', 10);
+        const result = await listAdminUsers(env.DB as any, { limit, offset });
+        console.log('admin_users_list', { userId: requestContext.userId, limit, offset, total: result.total });
+        return json(request, env, result);
+      }
+
+      // GET /api/admin/tasks?limit=20&offset=0&status=<optional> — paginated task list
+      if (path === '/api/admin/tasks' && request.method === 'GET') {
+        const adminOk = env.ADMIN_USER_IDS
+          ? isAdmin(env, requestContext.userId)
+          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        if (!adminOk) {
+          console.log('admin_tasks_forbidden', { userId: requestContext.userId });
+          return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
+        }
+        const limit = Math.min(parseInt(url.searchParams.get('limit') ?? '20', 10), 100);
+        const offset = parseInt(url.searchParams.get('offset') ?? '0', 10);
+        const status = url.searchParams.get('status') ?? undefined;
+        const result = await listAdminTasks(env.DB as any, { limit, offset, status });
+        console.log('admin_tasks_list', { userId: requestContext.userId, limit, offset, status, total: result.total });
+        return json(request, env, result);
       }
 
       // -----------------------------------------------------------------------
@@ -568,15 +689,59 @@ export default {
       }
 
       // -----------------------------------------------------------------------
-      // Platform admin — /api/admin/* (requires ADMIN_USER_ID match when set)
+      // M6.1 — Marketplace (Wave 4B)
+      // -----------------------------------------------------------------------
+
+      // GET /api/marketplace/listings  ?category=&q=&limit=&offset=
+      if (path === '/api/marketplace/listings' && request.method === 'GET') {
+        const category = url.searchParams.get('category') ?? undefined;
+        const q = url.searchParams.get('q') ?? undefined;
+        const limit = parseInt(url.searchParams.get('limit') ?? '', 10) || 20;
+        const offset = parseInt(url.searchParams.get('offset') ?? '', 10) || 0;
+        const result = await listListings(env.DB as any, { category, q, limit, offset });
+        console.log('marketplace_listings_list', { userId: requestContext.userId, category, q, limit, offset, total: result.total });
+        return json(request, env, result);
+      }
+
+      // GET /api/marketplace/installed
+      if (path === '/api/marketplace/installed' && request.method === 'GET') {
+        const listings = await getUserInstalls(env.DB as any, requestContext.userId);
+        console.log('marketplace_installed_list', { userId: requestContext.userId, count: listings.length });
+        return json(request, env, { listings });
+      }
+
+      // GET /api/marketplace/listings/:slug
+      if (path.match(/^\/api\/marketplace\/listings\/[^/]+$/) && request.method === 'GET') {
+        const slug = path.split('/')[4];
+        const listing = await getListing(env.DB as any, slug);
+        if (!listing) {
+          return json(request, env, { error: 'Listing not found' }, 404);
+        }
+        console.log('marketplace_listing_get', { userId: requestContext.userId, slug, id: listing.id });
+        return json(request, env, { listing });
+      }
+
+      // POST /api/marketplace/listings/:id/install
+      if (path.match(/^\/api\/marketplace\/listings\/[^/]+\/install$/) && request.method === 'POST') {
+        const listingId = path.split('/')[4];
+        const result = await installListing(env.DB as any, listingId, requestContext.userId);
+        console.log('marketplace_listing_install', { userId: requestContext.userId, listingId, alreadyInstalled: result.alreadyInstalled });
+        return json(request, env, { installed: true, alreadyInstalled: result.alreadyInstalled });
+      }
+
+      // -----------------------------------------------------------------------
+      // Platform admin — /api/admin/* catch-all (legacy handleAdmin router)
+      // M7: Now enforces ADMIN_USER_IDS check for all remaining /api/admin/* paths.
       // -----------------------------------------------------------------------
       if (path.startsWith('/api/admin')) {
-        const adminId = env.ADMIN_USER_ID;
-        if (adminId && requestContext.userId !== adminId) {
-          console.log(`admin_request_forbidden userId=${requestContext.userId} path=${path}`);
-          return json(request, env, { error: 'Forbidden' }, 403);
+        const adminOk = env.ADMIN_USER_IDS
+          ? isAdmin(env, requestContext.userId)
+          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        if (!adminOk) {
+          console.log('admin_request_forbidden', { userId: requestContext.userId, path });
+          return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
         }
-        console.log(`admin_request userId=${requestContext.userId} path=${path}`);
+        console.log('admin_request', { userId: requestContext.userId, path });
         return withCors(request, env, await handleAdmin(request, env, path));
       }
 
