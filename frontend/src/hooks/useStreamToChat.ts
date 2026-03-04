@@ -584,13 +584,28 @@ export function useStreamToChat(projectId: string | null) {
 
       onExperimentPlanReady: (data) => {
         if (!mounted) return;
+        useStore.getState().setGrowthData({
+          experiments: data.experiments ?? [],
+          funnelStages: [],
+          biggestDropOff: '',
+        });
+        useStore.getState().setActiveModule('growth_lab');
         addMessage(projectId, {
           id: makeId(),
           projectId,
           type: 'version',
-          content: `Generated ${data.experiments.length} growth experiments`,
-          versionLabel: `${data.experiments.length} experiments`,
+          content: `Generated ${(data.experiments ?? []).length} growth experiments`,
+          versionLabel: `${(data.experiments ?? []).length} experiments`,
           timestamp: new Date().toISOString(),
+        });
+      },
+
+      onGrowthLabComplete: (data) => {
+        if (!mounted) return;
+        useStore.getState().setGrowthData({
+          experiments: data.experiments,
+          funnelStages: data.funnelStages,
+          biggestDropOff: data.biggestDropOff,
         });
       },
 

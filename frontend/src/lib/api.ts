@@ -562,6 +562,15 @@ interface StreamHandlers {
   onPricingReady?: (data: { estimatedCostCents: number }) => void;
   onFunnelDiagnosisReady?: (data: { funnelStages: Array<{ stage: string; value: string; dropOffPct: number }>; biggestDropOff: string; diagnosis: string }) => void;
   onExperimentPlanReady?: (data: { experiments: Array<{ title: string; hypothesis: string; primaryMetric: string; targetValue: string; baselineValue: string; impact: number; confidence: number; ease: number; iceScore: number; status: string }> }) => void;
+  onGrowthLabComplete?: (data: {
+    funnelStages: Array<{ stage: string; value: string; dropOffPct: number }>;
+    biggestDropOff: string;
+    experiments: Array<{
+      title: string; hypothesis: string; primaryMetric: string; targetValue: string;
+      baselineValue: string; impact: number; confidence: number; ease: number;
+      iceScore: number; status: string;
+    }>;
+  }) => void;
   onInstrumentationTasksReady?: (data: { tasks: Array<{ id: string; description: string; priority: string }> }) => void;
   onRunbookReady?: (data: { runbookUrl: string; sections: string[] }) => void;
   onOperateComplete?: (data: {
@@ -649,6 +658,7 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     pricing_ready: { key: 'onPricingReady', fallback: { estimatedCostCents: 0 }, dedup: true },
     funnel_diagnosis_ready: { key: 'onFunnelDiagnosisReady', fallback: { funnelStages: [], biggestDropOff: '', diagnosis: '' }, dedup: true },
     experiment_plan_ready: { key: 'onExperimentPlanReady', fallback: { experiments: [] }, dedup: true },
+    growth_lab_complete: { key: 'onGrowthLabComplete', fallback: { funnelStages: [], biggestDropOff: '', experiments: [] }, dedup: true },
     instrumentation_tasks_ready: { key: 'onInstrumentationTasksReady', fallback: { tasks: [] }, dedup: true },
     runbook_ready: { key: 'onRunbookReady', fallback: { runbookUrl: '', sections: [] }, dedup: true },
     operate_complete: { key: 'onOperateComplete', fallback: { runbookId: '', runbookMd: '', checklist: [], playbooks: [], slos: [] }, dedup: true },
