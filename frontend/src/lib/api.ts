@@ -972,5 +972,16 @@ export async function exportProject(taskId: string): Promise<{
   );
 }
 
+// Task 4: Publish flow — marks a project as published and returns the permanent live URL.
+// Assumption: the existing preview_url IS the live URL; publish simply sets status=published
+// and records published_at so the frontend can show the "Published" state permanently.
+export async function publishProject(taskId: string): Promise<{ publishedUrl: string | null }> {
+  const d = await request<{ success: boolean; publishedUrl: string | null }>(
+    `/api/tasks/${encodeURIComponent(taskId)}/publish`,
+    { method: 'POST' }
+  );
+  return { publishedUrl: d.publishedUrl ?? null };
+}
+
 export { API_BASE };
 export { USER_ID };

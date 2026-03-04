@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useStore } from '@/store';
-import { rollbackVersion, getSecretStatus } from '@/lib/api';
+import { rollbackVersion, getSecretStatus, publishProject } from '@/lib/api';
 import type { SecretStatusItem } from '@/lib/api';
 import { SignInButton, SignedIn, SignedOut, UserButton } from '@clerk/nextjs';
 import { CollaborationModal } from '@features/collaboration/frontend';
@@ -25,6 +25,11 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
   const buildVersion = useStore((s) => s.buildVersion);
   const mobilePane = useStore((s) => s.mobilePane);
   const setMobilePane = useStore((s) => s.setMobilePane);
+  // Task 4: look up the selected project to read its status for publish state
+  const projects = useStore((s) => s.projects);
+  const updateProject = useStore((s) => s.updateProject);
+  const project = selectedProjectId ? projects.find((p) => p.id === selectedProjectId) ?? null : null;
+
   const [rollingBack, setRollingBack] = useState(false);
   const [showCollab, setShowCollab] = useState(false);
   // Settings dropdown (email notifications panel — Wave 2B M6)
@@ -35,6 +40,8 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
   // Assumption: secrets are global (not per-project) so we load once regardless
   // of which project is selected.
   const [missingSecrets, setMissingSecrets] = useState<SecretStatusItem[]>([]);
+  // Task 4: publish flow state
+  const [publishing, setPublishing] = useState(false);
 
   useEffect(() => {
     getSecretStatus()
@@ -70,6 +77,31 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
       setRollingBack(false);
     }
   };
+
+  // Task 4: publish handler — calls the backend publish endpoint and updates store
+  // Assumption: after a successful publish, the preview_url IS the permanent live URL.
+  // We update the project status in the store so the UI immediately shows "Published" state.
+  const handlePublish = async () => {
+    if (!selectedProjectId || publishing) return;
+    setPublishing(true);
+    try {
+      const { publishedUrl } = await publishProject(selectedProjectId);
+      if (publishedUrl) {
+        useStore.getState().setPreviewUrl(publishedUrl);
+      }
+      // Mark project as published in local store so the button flips immediately
+      updateProject(selectedProjectId, { status: 'published' });
+    } catch {
+      // Publish error — silently degrade; user can retry
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const isPublished = project?.status === 'published';
+  // The live URL after publishing is either the URL returned from the API (stored in previewUrl)
+  // or the project's own previewUrl field if it was published in a prior session
+  const liveUrl = previewUrl ?? project?.previewUrl ?? null;
 
   return (
     <header className="flex h-11 shrink-0 items-center justify-between border-b-2 border-[var(--border-strong)] bg-[var(--bg-primary)] px-4">
@@ -271,6 +303,60 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
           </button>
         )}
 
+        {/* Task 4: Publish flow
+            - Not yet published + has a preview URL: show Publish button that calls the API
+            - Already published: show "Published" pill that copies the live URL on click
+            - No preview URL yet (app not built): omit the button entirely
+        */}
+        {selectedProjectId && !isPublished && liveUrl && (
+          <button
+            onClick={handlePublish}
+            disabled={publishing}
+            className="flex items-center gap-1.5 border-2 border-[var(--border-strong)] px-3 py-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-primary)] transition-all hover:bg-[var(--text-primary)] hover:text-[var(--bg-primary)] active:scale-95 disabled:opacity-40"
+            title="Publish app and get a shareable link"
+          >
+            {publishing ? (
+              'Publishing...'
+            ) : (
+              <>
+                Publish
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                  <path d="M5 7V1M2 4l3-3 3 3M1 9h8" stroke="currentColor" strokeWidth="1" strokeLinecap="square" />
+                </svg>
+              </>
+            )}
+          </button>
+        )}
+        {selectedProjectId && isPublished && (
+          <div className="flex items-center gap-1">
+            {/* Copy URL button */}
+            <button
+              onClick={() => liveUrl && navigator.clipboard.writeText(liveUrl).catch(() => {})}
+              className="flex items-center gap-1.5 border border-[var(--accent)] px-3 py-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--accent)] transition-all hover:bg-[var(--accent)]/10 active:scale-95"
+              title={liveUrl ? `Copy: ${liveUrl}` : 'No live URL available'}
+            >
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                <path d="M4 1H1v8h8V6M6 1h3v3M5 5L9 1" stroke="currentColor" strokeWidth="1" strokeLinecap="square" />
+              </svg>
+              Published
+            </button>
+            {/* Open live URL */}
+            {liveUrl && (
+              <a
+                href={liveUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex h-7 w-7 items-center justify-center border border-[var(--accent)] text-[var(--accent)] transition-all hover:bg-[var(--accent)]/10 active:scale-95"
+                title="Open live app"
+              >
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                  <path d="M3 7L7 3M7 3H4M7 3v3" stroke="currentColor" strokeWidth="1" strokeLinecap="square" />
+                </svg>
+              </a>
+            )}
+          </div>
+        )}
+
         {/* Settings dropdown — email notifications (Wave 2B M6) */}
         <div ref={settingsRef} className="relative">
           <button
@@ -302,19 +388,6 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
             </div>
           )}
         </div>
-        {selectedProjectId && previewUrl && (
-          <a
-            href={previewUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="group flex items-center gap-1.5 border-2 border-[var(--border-strong)] px-3 py-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-primary)] transition-all hover:bg-[var(--text-primary)] hover:text-[var(--bg-primary)] active:scale-95"
-          >
-            Publish
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5">
-              <path d="M3 7L7 3M7 3H4M7 3v3" stroke="currentColor" strokeWidth="1" strokeLinecap="square" />
-            </svg>
-          </a>
-        )}
         {clerkEnabled && (
           <>
             <SignedOut>
