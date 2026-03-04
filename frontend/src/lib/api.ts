@@ -1,25 +1,5 @@
 import { API_BASE } from '@/lib/api-base';
-import { STAGE2_ROUTE_MAP } from '@/lib/stage2-contracts';
 import type { CustomDomainConfig } from '@/types';
-import type {
-  CreatePublishRequest,
-  CreatePublishResponse,
-  CreateRenderRequest,
-  CreateRenderResponse,
-  CreateStudioSessionRequest,
-  CreateStudioSessionResponse,
-  PublishResponse,
-  RenderAssetDownloadResponse,
-  RenderResponse,
-  SaveStudioConfigRequest,
-  SaveStudioConfigResponse,
-  ShopifyConnectStartResponse,
-  ShopifyConnectionResponse,
-  ShopifyProductsResponse,
-  ShopifyProductSummary,
-  Stage2ErrorPayload,
-  StudioSessionModelResponse,
-} from '@/lib/stage2-contracts';
 
 const USER_ID = process.env.NEXT_PUBLIC_DEV_USER_ID || 'owner';
 const CLERK_AUTH_ENABLED = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
@@ -208,143 +188,6 @@ export interface GoalListItem {
   completedAt: string | null;
 }
 
-export interface TaskAgent {
-  id: string;
-  taskId: string;
-  userId: string;
-  role: string;
-  assignedGoal: string;
-  status: string;
-  sandboxNamespace: string;
-  latestOutput?: string | null;
-  metadata?: Record<string, unknown>;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface TaskObjectiveIteration {
-  id: string;
-  taskId: string;
-  cycleNumber: number;
-  targetValue?: number;
-  currentValue?: number;
-  reached: boolean;
-  summary?: string;
-  createdAt: string;
-}
-
-export interface TaskCollaborator {
-  id: string;
-  taskId: string;
-  userId: string;
-  role: 'viewer' | 'editor';
-  createdAt: string;
-}
-
-export interface TaskCollaboratorInvite {
-  id: string;
-  taskId: string;
-  invitedByUserId: string;
-  inviteeUserId: string;
-  role: 'viewer' | 'editor';
-  status: 'pending' | 'accepted' | 'revoked' | 'expired';
-  note?: string | null;
-  createdAt: string;
-  expiresAt?: string | null;
-  respondedAt?: string | null;
-}
-
-export interface AnalyticsFunnelResponse {
-  from: string;
-  to: string;
-  steps: Array<{ name: string; count: number }>;
-}
-
-export interface AnalyticsRetentionResponse {
-  from: string;
-  to: string;
-  windowDays: number;
-  firstSeenAt: string | null;
-  activeEventCount: number;
-  returnedEventCount: number;
-  retentionRatio: number;
-}
-
-export interface AnalyticsErrorsResponse {
-  from: string;
-  to: string;
-  total: number;
-  byEvent: Array<{ name: string; count: number }>;
-}
-
-export interface TaskGraphNode {
-  id?: string;
-  nodeId: string;
-  label: string;
-  assignedAgent: string;
-  objective: string;
-  successCriteria: string;
-  iterationBudget: number;
-  status?: string;
-  dependencies: string[];
-  metadata?: Record<string, unknown>;
-  createdAt?: string;
-  updatedAt?: string;
-}
-
-export interface TaskGraph {
-  id: string;
-  taskId: string;
-  userId: string;
-  version: number;
-  objective: Record<string, unknown>;
-  strategySummary: string;
-  status: string;
-  metadata?: Record<string, unknown>;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface TaskMemoryEntry {
-  id: string;
-  taskId: string;
-  userId: string;
-  agentId: string;
-  key: string;
-  value: Record<string, unknown>;
-  scope: 'task' | 'goal' | 'global';
-  updatedAt: string;
-  createdAt: string;
-}
-
-export interface TaskMessage {
-  id: string;
-  taskId: string;
-  userId: string;
-  fromAgentId: string;
-  toAgentId: string;
-  type: string;
-  payload: Record<string, unknown>;
-  status: string;
-  createdAt: string;
-  deliveredAt?: string | null;
-}
-
-export interface CoordinatorEvent {
-  id: string;
-  type: string;
-  severity: string;
-  summary: string;
-  payload: Record<string, unknown>;
-  createdAt: string;
-}
-
-export interface TaskCoordinatorSnapshot {
-  status: string;
-  coordinator: Record<string, unknown>;
-  events: CoordinatorEvent[];
-}
-
 export interface TaskCostEvent {
   id: string;
   stepNumber?: number | null;
@@ -365,311 +208,8 @@ export interface TaskCostSummary {
   byAgentRole: Record<string, { tokens: number; costCents: number }>;
 }
 
-export interface CapabilityGraphRun {
-  id: string;
-  taskId: string;
-  userId: string;
-  version: number;
-  status: string;
-  sourcePlanHash?: string | null;
-  objective: Record<string, unknown>;
-  metadata: Record<string, unknown>;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface CapabilityGraphNode {
-  id?: string;
-  nodeOrder: number;
-  nodeKey: string;
-  action: string;
-  description: string;
-  dependencies: string[];
-  evaluatorPolicy: Record<string, unknown>;
-  runtimePolicyRef?: string | null;
-  status?: string;
-  retryCount?: number;
-  lastError?: string | null;
-  outputSummary?: string | null;
-  metadata?: Record<string, unknown>;
-  createdAt?: string;
-  updatedAt?: string;
-}
-
-export interface ArtifactEvaluationResult {
-  id: string;
-  taskId: string;
-  artifactId: string;
-  graphNodeId?: string | null;
-  evaluatorName: string;
-  score: number;
-  passed: boolean;
-  summary?: string | null;
-  details: Record<string, unknown>;
-  createdAt: string;
-}
-
-export interface AgentRuntimePolicyRecord {
-  id: string;
-  policyVersion: number;
-  policy: Record<string, unknown>;
-  enforcedAt?: string | null;
-  createdAt: string;
-}
-
-export interface AgentRuntimeAuditEvent {
-  id: string;
-  eventType: string;
-  payload: Record<string, unknown>;
-  createdAt: string;
-}
-
-export interface AgentRuntimeSnapshot {
-  id?: string | null;
-  taskId: string;
-  userId: string;
-  agentId: string;
-  sandboxNamespace: string;
-  filesystemRoot?: string | null;
-  status: string;
-  resourceBudget: Record<string, unknown>;
-  egressPolicy: Record<string, unknown>;
-  secretScopePolicy: Record<string, unknown>;
-  metadata?: Record<string, unknown>;
-  createdAt: string;
-  updatedAt: string;
-  lastHeartbeatAt?: string | null;
-}
-
-export interface SecretAuditEvent {
-  id: string;
-  provider: SecretProvider;
-  action: 'upserted' | 'deleted' | string;
-  metadata: Record<string, unknown>;
-  createdAt: string;
-}
-
-export async function listTaskAgents(goalId: string): Promise<{ agents: TaskAgent[] }> {
-  return request<{ agents: TaskAgent[] }>(`/api/tasks/${goalId}/agents`);
-}
-
-export async function listTaskObjectiveIterations(goalId: string): Promise<{ iterations: TaskObjectiveIteration[] }> {
-  return request<{ iterations: TaskObjectiveIteration[] }>(`/api/tasks/${goalId}/objective`);
-}
-
-export async function listTaskCollaborators(goalId: string): Promise<{ collaborators: TaskCollaborator[] }> {
-  return request<{ collaborators: TaskCollaborator[] }>(`/api/tasks/${goalId}/collaborators`);
-}
-
-export async function addTaskCollaborator(
-  goalId: string,
-  userId: string,
-  role: 'viewer' | 'editor'
-): Promise<{ taskId: string; userId: string; role: 'viewer' | 'editor'; added: boolean }> {
-  return request(`/api/tasks/${goalId}/collaborators`, {
-    method: 'POST',
-    body: JSON.stringify({ userId, role }),
-  });
-}
-
-export async function removeTaskCollaborator(goalId: string, userId: string): Promise<{ taskId: string; userId: string; removed: boolean }> {
-  return request(`/api/tasks/${goalId}/collaborators/${encodeURIComponent(userId)}`, {
-    method: 'DELETE',
-  });
-}
-
-export async function listTaskCollaboratorInvites(goalId: string): Promise<{ invites: TaskCollaboratorInvite[] }> {
-  return request(`/api/tasks/${goalId}/collaborators/invites`);
-}
-
-export async function createTaskCollaboratorInvite(
-  goalId: string,
-  payload: { inviteeUserId: string; role: 'viewer' | 'editor'; note?: string; expiresInHours?: number }
-): Promise<TaskCollaboratorInvite> {
-  return request(`/api/tasks/${goalId}/collaborators/invites`, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function acceptTaskCollaboratorInvite(goalId: string, inviteId: string) {
-  return request(`/api/tasks/${goalId}/collaborators/invites/${encodeURIComponent(inviteId)}/accept`, {
-    method: 'POST',
-  });
-}
-
-export async function revokeTaskCollaboratorInvite(goalId: string, inviteId: string) {
-  return request(`/api/tasks/${goalId}/collaborators/invites/${encodeURIComponent(inviteId)}/revoke`, {
-    method: 'POST',
-  });
-}
-
-export async function getTaskGraph(goalId: string): Promise<{ graph: TaskGraph | null; nodes: TaskGraphNode[] }> {
-  return request(`/api/tasks/${goalId}/graph`);
-}
-
-export async function decomposeTaskGraph(
-  goalId: string,
-  payload: {
-    strategySummary?: string;
-    objective?: Record<string, unknown>;
-    nodes?: TaskGraphNode[];
-  } = {}
-): Promise<{ graph: TaskGraph; nodes: TaskGraphNode[] }> {
-  return request(`/api/tasks/${goalId}/graph/decompose`, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function listTaskMemory(
-  goalId: string,
-  options: { agentId?: string; key?: string; limit?: number } = {}
-): Promise<{ entries: TaskMemoryEntry[] }> {
-  const params = new URLSearchParams();
-  if (options.agentId) params.set('agentId', options.agentId);
-  if (options.key) params.set('key', options.key);
-  if (options.limit) params.set('limit', String(options.limit));
-  const query = params.toString() ? `?${params.toString()}` : '';
-  return request(`/api/tasks/${goalId}/memory${query}`);
-}
-
-export async function upsertTaskMemory(
-  goalId: string,
-  payload: {
-    agentId: string;
-    key: string;
-    value: Record<string, unknown>;
-    scope?: 'task' | 'goal' | 'global';
-  }
-): Promise<{ taskId: string; agentId: string; key: string; scope: string; updatedAt: string }> {
-  return request(`/api/tasks/${goalId}/memory`, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function listTaskMessages(
-  goalId: string,
-  options: { fromAgentId?: string; toAgentId?: string; status?: string; limit?: number } = {}
-): Promise<{ messages: TaskMessage[] }> {
-  const params = new URLSearchParams();
-  if (options.fromAgentId) params.set('fromAgentId', options.fromAgentId);
-  if (options.toAgentId) params.set('toAgentId', options.toAgentId);
-  if (options.status) params.set('status', options.status);
-  if (options.limit) params.set('limit', String(options.limit));
-  const query = params.toString() ? `?${params.toString()}` : '';
-  return request(`/api/tasks/${goalId}/messages${query}`);
-}
-
-export async function createTaskMessage(
-  goalId: string,
-  payload: {
-    fromAgentId: string;
-    toAgentId: string;
-    type: string;
-    payload?: Record<string, unknown>;
-  }
-): Promise<TaskMessage> {
-  return request(`/api/tasks/${goalId}/messages`, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function getTaskCoordinator(goalId: string): Promise<TaskCoordinatorSnapshot> {
-  return request(`/api/tasks/${goalId}/coordinator`);
-}
-
-export async function getTaskCosts(goalId: string): Promise<{ summary: TaskCostSummary; events: TaskCostEvent[] }> {
-  return request(`/api/tasks/${goalId}/costs`);
-}
-
-export async function getCapabilityGraph(
-  goalId: string
-): Promise<{ graph: CapabilityGraphRun | null; nodes: CapabilityGraphNode[] }> {
-  return request(`/api/tasks/${goalId}/capability-graph`);
-}
-
-export async function compileCapabilityGraph(
-  goalId: string,
-  payload: {
-    objective?: Record<string, unknown>;
-    metadata?: Record<string, unknown>;
-    nodes?: Array<{
-      nodeKey?: string;
-      action?: string;
-      description?: string;
-      dependencies?: string[];
-      evaluatorPolicy?: Record<string, unknown>;
-      runtimePolicyRef?: string;
-      metadata?: Record<string, unknown>;
-    }>;
-  } = {}
-): Promise<{ graph: CapabilityGraphRun; nodes: CapabilityGraphNode[] }> {
-  return request(`/api/tasks/${goalId}/capability-graph/compile`, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function retryCapabilityNode(
-  goalId: string,
-  nodeId: string
-): Promise<{ id: string; nodeKey: string; status: string; retryCount: number; updatedAt: string }> {
-  return request(`/api/tasks/${goalId}/capability-graph/${encodeURIComponent(nodeId)}/retry`, {
-    method: 'POST',
-  });
-}
-
-export async function getArtifactEvaluations(
-  goalId: string,
-  artifactId: string
-): Promise<{
-  taskId: string;
-  artifactId: string;
-  qualityGateStatus: 'pending' | 'pass' | 'partial' | 'fail' | string;
-  evaluations: ArtifactEvaluationResult[];
-  totals: { count: number; passed: number; failed: number };
-}> {
-  return request(`/api/tasks/${goalId}/artifacts/${encodeURIComponent(artifactId)}/evaluations`);
-}
-
-export async function getAgentRuntime(
-  goalId: string,
-  agentId: string
-): Promise<{ runtime: AgentRuntimeSnapshot; policies: AgentRuntimePolicyRecord[]; auditEvents: AgentRuntimeAuditEvent[] }> {
-  return request(`/api/tasks/${goalId}/agents/${encodeURIComponent(agentId)}/runtime`);
-}
-
-export async function upsertAgentRuntimePolicy(
-  goalId: string,
-  agentId: string,
-  payload: {
-    status?: string;
-    reason?: string;
-    policy?: Record<string, unknown>;
-    resourceBudget?: Record<string, unknown>;
-    egressPolicy?: Record<string, unknown>;
-    secretScopePolicy?: Record<string, unknown>;
-  } = {}
-): Promise<{ runtimeInstanceId: string; policyId: string; policyVersion: number; status: string; enforcedAt: string }> {
-  return request(`/api/tasks/${goalId}/agents/${encodeURIComponent(agentId)}/runtime/policy`, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
-
 export async function listGoals(limit = 50): Promise<{ tasks: GoalListItem[] }> {
   return request(`/api/tasks?limit=${limit}`);
-}
-
-export async function getGoal(id: string) {
-  return request(`/api/tasks/${id}`);
-}
-
-export async function cancelGoal(id: string) {
-  return request(`/api/tasks/${id}`, { method: 'DELETE' });
 }
 
 // ---------------------------------------------------------------------------
@@ -712,6 +252,10 @@ export async function listGoalComments(goalId: string): Promise<{ comments: Buil
   return request(`/api/tasks/${goalId}/comments`);
 }
 
+export async function getTaskCosts(goalId: string): Promise<{ summary: TaskCostSummary; events: TaskCostEvent[] }> {
+  return request(`/api/tasks/${goalId}/costs`);
+}
+
 export async function createGoalComment(
   goalId: string,
   message: string,
@@ -743,127 +287,10 @@ export async function createPaymentIntent(
   });
 }
 
-export async function sendMeetingDebrief(
-  taskId: string,
-  meetingNotes: string,
-  investorType: string
-): Promise<{
-  initialConviction: number;
-  finalConviction: number;
-  primaryShiftDriver: string;
-  unresolvedObjection: string;
-  recommendations: Array<{ slide: string; action: string; priority: string }>;
-}> {
-  return request(`/api/tasks/${taskId}/debrief`, {
-    method: 'POST',
-    body: JSON.stringify({ meetingNotes, investorType }),
-  });
-}
-
-export async function replanGoal(goalId: string, prdDelta: string): Promise<{ accepted: boolean; id: string }> {
-  return request(`/api/tasks/${goalId}/replan`, {
-    method: 'POST',
-    body: JSON.stringify({ prdDelta, applyAtCheckpoint: true }),
-  });
-}
-
 export async function rollbackVersion(goalId: string): Promise<{ success: boolean; version: number }> {
   return request(`/api/tasks/${goalId}/rollback`, {
     method: 'POST',
   });
-}
-
-export interface DeliverableItem {
-  id: string;
-  taskId: string;
-  type: 'preview' | 'artifact';
-  filename: string;
-  mimeType: string;
-  size: number;
-  r2Key: string;
-  url: string;
-  status: string;
-  framework?: string;
-  createdAt: string;
-  updatedAt?: string;
-}
-
-export async function listGoalDeliverables(
-  goalId: string,
-  options: { type?: 'preview' | 'artifact'; limit?: number; cursor?: string } = {}
-) {
-  const params = new URLSearchParams();
-  if (options.type) params.set('type', options.type);
-  if (options.limit) params.set('limit', String(options.limit));
-  if (options.cursor) params.set('cursor', options.cursor);
-  const query = params.toString() ? `?${params.toString()}` : '';
-  return request<{ deliverables: DeliverableItem[]; nextCursor: string | null }>(
-    `/api/tasks/${goalId}/deliverables${query}`
-  );
-}
-
-export async function getSandboxStatus(userId: string) {
-  return request<{
-    sandbox: {
-      id: string;
-      userId: string;
-      environment: string;
-      namespace: string;
-      status: string;
-      metadata: Record<string, unknown>;
-      createdAt: string;
-      updatedAt: string;
-    } | null;
-    monitoring: { orphanPreviewCount: number };
-  }>(`/api/sandboxes/${encodeURIComponent(userId)}/status`);
-}
-
-export async function reconcileSandbox(userId: string) {
-  return request<{ sandboxId: string; namespace: string; status: string; created: boolean }>(
-    `/api/sandboxes/${encodeURIComponent(userId)}/reconcile`,
-    { method: 'POST' }
-  );
-}
-
-export async function teardownSandbox(sandboxId: string) {
-  return request<{ sandboxId: string; status: string; message: string }>(
-    `/api/sandboxes/${encodeURIComponent(sandboxId)}/teardown`,
-    { method: 'POST' }
-  );
-}
-
-export async function trackAnalytics(events: Array<{ name: string; properties?: Record<string, unknown> }>) {
-  return request('/api/analytics/events', {
-    method: 'POST',
-    body: JSON.stringify({ events }),
-  });
-}
-
-export async function getAnalyticsFunnel(options: { from?: string; to?: string } = {}): Promise<AnalyticsFunnelResponse> {
-  const params = new URLSearchParams();
-  if (options.from) params.set('from', options.from);
-  if (options.to) params.set('to', options.to);
-  const query = params.toString() ? `?${params.toString()}` : '';
-  return request(`/api/analytics/funnel${query}`);
-}
-
-export async function getAnalyticsRetention(
-  options: { from?: string; to?: string; windowDays?: number } = {}
-): Promise<AnalyticsRetentionResponse> {
-  const params = new URLSearchParams();
-  if (options.from) params.set('from', options.from);
-  if (options.to) params.set('to', options.to);
-  if (options.windowDays) params.set('windowDays', String(options.windowDays));
-  const query = params.toString() ? `?${params.toString()}` : '';
-  return request(`/api/analytics/retention${query}`);
-}
-
-export async function getAnalyticsErrors(options: { from?: string; to?: string } = {}): Promise<AnalyticsErrorsResponse> {
-  const params = new URLSearchParams();
-  if (options.from) params.set('from', options.from);
-  if (options.to) params.set('to', options.to);
-  const query = params.toString() ? `?${params.toString()}` : '';
-  return request(`/api/analytics/errors${query}`);
 }
 
 export interface SecretStatusItem {
@@ -875,21 +302,6 @@ export interface SecretStatusItem {
 
 export async function getSecretStatus(): Promise<{ secrets: SecretStatusItem[] }> {
   return request('/api/secrets/status');
-}
-
-export async function getSecretAuditEvents(limit = 30): Promise<{ events: SecretAuditEvent[] }> {
-  return request(`/api/secrets/audit?limit=${Math.min(Math.max(limit, 1), 200)}`);
-}
-
-export async function upsertSecret(provider: SecretProvider, value: string) {
-  return request('/api/secrets', {
-    method: 'POST',
-    body: JSON.stringify({ provider, value }),
-  });
-}
-
-export async function deleteSecret(provider: SecretProvider) {
-  return request(`/api/secrets/${provider}`, { method: 'DELETE' });
 }
 
 export interface HumanTaskApiItem {
@@ -904,11 +316,6 @@ export interface HumanTaskApiItem {
   timeSensitive: boolean;
   status: 'pending' | 'completed';
   createdAt: string;
-}
-
-export async function listHumanTasks(status?: 'pending' | 'completed') {
-  const query = status ? `?status=${status}` : '';
-  return request<{ humanTasks: HumanTaskApiItem[] }>(`/api/human-tasks${query}`);
 }
 
 export async function completeHumanTask(id: string) {
@@ -1068,12 +475,6 @@ interface StreamHandlers {
     totalSteps?: number;
   }) => void;
   onError?: (data: { error: string }) => void;
-  onIntakeQuestion?: (data: {
-    round: number;
-    totalRounds: number;
-    questions: unknown[];
-    progress?: string;
-  }) => void;
   onIntakePrdReview?: (data: {
     prd?: unknown;
     proposal?: unknown;
@@ -1219,7 +620,6 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     preview_updated: { key: 'onPreviewUpdated', fallback: { previewUrl: '', changedFiles: [], explanation: '' }, dedup: true },
     version_rollback: { key: 'onVersionRollback', fallback: { previewUrl: '', rolledBackTo: 0, reason: '' }, dedup: true },
     variants_ready: { key: 'onVariantsReady', fallback: { variantGroupId: '', variants: [] }, dedup: true },
-    intake_question: { key: 'onIntakeQuestion', fallback: { round: 1, totalRounds: 1, questions: [], progress: '' }, dedup: true },
     intake_prd_review: { key: 'onIntakePrdReview', fallback: { prd: null, proposal: undefined, summary: '', priceCents: 0, isSmartShortcut: false }, dedup: true },
     intake_consultant_state: { key: 'onIntakeConsultantState', fallback: { phase: 'DISCOVER', requirements: {}, assumptions: [], turnCount: 0 }, dedup: true },
     build_approval_required: { key: 'onBuildApprovalRequired', fallback: { plan: null, totalSteps: 0, cycle: 1, maxCycles: 1, message: 'Plan ready — approve to start building.' }, dedup: true },
@@ -1351,116 +751,6 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
   return close;
 }
 
-function buildStage2Path(template: string, params: Record<string, string>): string {
-  let path = template;
-  for (const [key, value] of Object.entries(params)) {
-    path = path.replace(`:${key}`, encodeURIComponent(value));
-  }
-  return path;
-}
-
-export async function getShopifyConnection(): Promise<ShopifyConnectionResponse> {
-  return request<ShopifyConnectionResponse>(STAGE2_ROUTE_MAP.shopifyConnection);
-}
-
-export async function startShopifyConnect(shopDomain?: string): Promise<ShopifyConnectStartResponse> {
-  return request<ShopifyConnectStartResponse>(STAGE2_ROUTE_MAP.shopifyConnectStart, {
-    method: 'POST',
-    body: JSON.stringify({ shopDomain }),
-  });
-}
-
-export async function listShopifyProducts(params: {
-  query?: string;
-  cursor?: string;
-  limit?: number;
-} = {}): Promise<ShopifyProductsResponse> {
-  const query = new URLSearchParams();
-  if (params.query) query.set('query', params.query);
-  if (params.cursor) query.set('cursor', params.cursor);
-  if (Number.isFinite(params.limit)) query.set('limit', String(params.limit));
-  const suffix = query.toString() ? `?${query.toString()}` : '';
-  return request<ShopifyProductsResponse>(`${STAGE2_ROUTE_MAP.shopifyProducts}${suffix}`);
-}
-
-export async function getShopifyProduct(productId: string): Promise<ShopifyProductSummary> {
-  const path = buildStage2Path(STAGE2_ROUTE_MAP.shopifyProductById, { id: productId });
-  return request<ShopifyProductSummary>(path);
-}
-
-export async function createStudioSession(payload: CreateStudioSessionRequest): Promise<CreateStudioSessionResponse> {
-  return request<CreateStudioSessionResponse>(STAGE2_ROUTE_MAP.studioSessions, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function getStudioSessionModel(sessionId: string): Promise<StudioSessionModelResponse> {
-  const path = buildStage2Path(STAGE2_ROUTE_MAP.studioSessionModel, { id: sessionId });
-  return request<StudioSessionModelResponse>(path);
-}
-
-export async function saveStudioSessionConfig(
-  sessionId: string,
-  payload: SaveStudioConfigRequest
-): Promise<SaveStudioConfigResponse> {
-  const path = buildStage2Path(STAGE2_ROUTE_MAP.studioSessionConfig, { id: sessionId });
-  return request<SaveStudioConfigResponse>(path, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function createRenderJob(
-  payload: CreateRenderRequest,
-  options: { idempotencyKey?: string } = {}
-): Promise<CreateRenderResponse> {
-  const headers: HeadersInit = {};
-  if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
-  return request<CreateRenderResponse>(STAGE2_ROUTE_MAP.renders, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function getRenderJob(renderId: string): Promise<RenderResponse> {
-  const path = buildStage2Path(STAGE2_ROUTE_MAP.renderById, { id: renderId });
-  return request<RenderResponse>(path);
-}
-
-export async function getRenderAssetDownload(renderId: string, assetId: string): Promise<RenderAssetDownloadResponse> {
-  const path = buildStage2Path(STAGE2_ROUTE_MAP.renderAssetDownload, { id: renderId, assetId });
-  return request<RenderAssetDownloadResponse>(path);
-}
-
-export async function createPublishJob(
-  payload: CreatePublishRequest,
-  options: { idempotencyKey?: string } = {}
-): Promise<CreatePublishResponse> {
-  const headers: HeadersInit = {};
-  if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
-  return request<CreatePublishResponse>(STAGE2_ROUTE_MAP.publishShopify, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function getPublishJob(publishJobId: string): Promise<PublishResponse> {
-  const path = buildStage2Path(STAGE2_ROUTE_MAP.publishById, { id: publishJobId });
-  return request<PublishResponse>(path);
-}
-
-export function toStage2ErrorPayload(error: unknown): Stage2ErrorPayload | null {
-  if (!isApiError(error) || !error.code) return null;
-  return {
-    error: error.message,
-    code: error.code as Stage2ErrorPayload['code'],
-    retryable: error.status === 429 || error.status >= 500,
-  };
-}
-
 export async function createShareLink(
   taskId: string,
   module: string,
@@ -1588,6 +878,8 @@ export async function generateLogo(
     brandName?: string;
     philosophyId?: string;
     referenceImageBase64?: string;
+    aspectRatio?: '1:1' | '16:9' | '9:16' | '4:3' | '3:4';
+    imageSize?: '1K' | '2K' | '4K';
   }
 ): Promise<LogoGenerateResponse> {
   return request<LogoGenerateResponse>('/api/image/generate', {
@@ -1597,6 +889,8 @@ export async function generateLogo(
       ...(opts?.brandName ? { brandName: opts.brandName } : {}),
       ...(opts?.philosophyId ? { philosophyId: opts.philosophyId } : {}),
       ...(opts?.referenceImageBase64 ? { referenceImageBase64: opts.referenceImageBase64 } : {}),
+      ...(opts?.aspectRatio ? { aspectRatio: opts.aspectRatio } : {}),
+      ...(opts?.imageSize ? { imageSize: opts.imageSize } : {}),
     }),
   });
 }

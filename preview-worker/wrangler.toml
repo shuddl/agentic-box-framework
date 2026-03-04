@@ -46,3 +46,6 @@ bucket_name = "agentbox-workspaces"
 binding = "DB"
 database_name = "agentbox-core"
 database_id = "a6996478-36e2-4863-b3d8-93c1617a87a6"
+
+# Secrets — set via: wrangler secret put RESEND_API_KEY --config preview-worker/wrangler.toml
+# wrangler secret put ANTHROPIC_API_KEY --config preview-worker/wrangler.toml
