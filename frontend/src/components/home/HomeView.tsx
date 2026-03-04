@@ -85,6 +85,7 @@ function mapTaskStatusToGoalStatus(status: string): GoalStatus {
 export default function HomeView({ clerkEnabled }: HomeViewProps) {
   const projects = useStore((s) => s.projects);
   const setProjects = useStore((s) => s.setProjects);
+  const setHydrated = useStore((s) => s.setHydrated);
   const addProject = useStore((s) => s.addProject);
   const setSelectedProject = useStore((s) => s.setSelectedProject);
   const addMessage = useStore((s) => s.addMessage);
@@ -124,17 +125,21 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
           updatedAt: item.updated_at || new Date().toISOString(),
         }));
         setProjects(mapped);
+        // Mark store as hydrated so BuilderView and SSE hooks know it's safe to render.
+        setHydrated(true);
       } catch (err: unknown) {
         // Non-auth errors: projects stay empty (network hiccup, etc.)
         // Auth errors: surface to user so they know sign-in is needed
         const isAuth = err instanceof Error && 'status' in err && (err as { status?: number }).status === 401;
         if (!cancelled && isAuth) setCreateError('Session expired. Please sign in again.');
+        // Even on error, mark hydrated so the UI doesn't stay stuck in a loading state.
+        if (!cancelled) setHydrated(true);
       } finally {
         if (!cancelled) setIsLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [setProjects]);
+  }, [setProjects, setHydrated]);
 
   // Fetch templates from the API on mount.
   // Errors are silently swallowed — the UI falls back to STARTER_PROMPTS.
