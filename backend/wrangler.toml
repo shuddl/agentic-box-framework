@@ -45,6 +45,7 @@ CLERK_AUDIENCE = "agentbox-engine"
 CLERK_JWKS_URL = "https://clerk.box.j--a.net/.well-known/jwks.json"
 RELEASE_OWNER = "spencer@prettygood.work"
 ROLLBACK_OWNER = "spencer@prettygood.work"
+ADMIN_USER_ID = ""   # Set to your Clerk user ID: user_xxxxx
 
 # Add ANTHROPIC_API_KEY via: wrangler secret put ANTHROPIC_API_KEY
 # Add SECRETS_ENCRYPTION_KEY via: wrangler secret put SECRETS_ENCRYPTION_KEY
@@ -94,3 +95,4 @@ CLERK_AUDIENCE = "agentbox-engine"
 CLERK_JWKS_URL = "https://clerk.box.j--a.net/.well-known/jwks.json"
 RELEASE_OWNER = "spencer@prettygood.work"
 ROLLBACK_OWNER = "spencer@prettygood.work"
+ADMIN_USER_ID = ""   # Set to your Clerk user ID: user_xxxxx

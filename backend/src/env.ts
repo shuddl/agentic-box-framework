@@ -25,11 +25,16 @@ export interface AppEnv {
   STRIPE_SECRET_KEY?: string;
   STRIPE_PUBLISHABLE_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
+  // M3 Payments — subscription plan price IDs from the Stripe dashboard
+  STRIPE_PRICE_PRO?: string;
+  STRIPE_PRICE_TEAM?: string;
   GEMINI_API_KEY?: string;
   GEMINI_QA_MODEL?: string;
   RELEASE_OWNER?: string;
   ROLLBACK_OWNER?: string;
   RESEND_API_KEY?: string;
+  // Platform admin — set to your Clerk user ID (user_xxxxx) to restrict /api/admin/* access
+  ADMIN_USER_ID?: string;
 }
 
 export function parseAllowedOrigins(raw: string | undefined): string[] {

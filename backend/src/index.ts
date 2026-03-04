@@ -12,6 +12,23 @@ import {
   handleGetCustomDomain as routeGetCustomDomain,
   handleDeleteCustomDomain as routeDeleteCustomDomain,
 } from './routes/custom-domains';
+// Platform admin dashboard routes
+import { handleAdmin } from './routes/admin';
+// M2.1 — Email preference service (Wave 2B)
+import { getUserPreferences, updatePreferences } from '../../features/email/backend/email-service';
+// M2.2 / M5 — Background job queue (Wave 2B)
+import { listJobs, getJobStats, processNextBatch } from '../../features/jobs/backend/job-queue';
+// M4 — Growth experiments (Wave 3B)
+import { listExperiments, updateExperimentStatus, getExperimentAdKit } from '../../features/growth/backend/routes';
+// M5 — Operate runbook (Wave 3B)
+import { getRunbook, triggerRunbookGeneration } from '../../features/operate/backend/routes';
+// M3 — Subscription plans (Free / Pro / Team)
+import {
+  getOrCreateSubscription,
+  createCheckoutSession,
+  createBillingPortalSession,
+  handleSubscriptionWebhook,
+} from '../../features/payments/backend/subscription-service';
 
 export type Env = AppEnv;
 
@@ -59,270 +76,263 @@ const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const startTime = Date.now();
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    // Request logging
+    console.log('incoming_request', {
+      method: request.method,
+      path,
+      origin: request.headers.get('Origin'),
+      hasAuth: !!request.headers.get('Authorization'),
+      contentType: request.headers.get('Content-Type'),
+    });
+
+    if (request.method === 'OPTIONS') {
+      return withCors(request, env, new Response(null, { status: 204 }));
+    }
+
+    // Stripe webhook — must be before auth middleware (webhooks don't carry user auth)
+    if (path === '/api/webhooks/stripe' && request.method === 'POST') {
+      return handleStripeWebhook(request, env);
+    }
+
+    // Share link events — must be before auth (anonymous viewers post events via share token)
+    if (path.match(/^\/api\/share-links\/[\w]+\/events$/) && request.method === 'POST') {
+      return handleShareLinkEvents(request, path.split('/')[3], env);
+    }
+    
+    // Preview serving is also before auth
+    if (path.match(/^\/preview\/[\w-]+/)) {
+      return handleServePreview(path, env);
+    }
+
+    let requestContext: RequestContext = { userId: 'unknown' };
     try {
-      const url = new URL(request.url);
-      const path = url.pathname;
-      let requestContext: RequestContext = { userId: 'unknown' };
+      const auth = await requireAuth(request, env, path);
+      if (!auth.ok) {
+        return json(request, env, { error: auth.error || 'Unauthorized' }, auth.status || 401);
+      }
+      requestContext = { userId: auth.userId! };
 
-      // Request logging
-      console.log('incoming_request', {
-        method: request.method,
-        path,
-        origin: request.headers.get('Origin'),
-        hasAuth: !!request.headers.get('Authorization'),
-        contentType: request.headers.get('Content-Type'),
-      });
-
-      if (request.method === 'OPTIONS') {
-        return withCors(request, env, new Response(null, { status: 204 }));
+      if (path === '/api/health') {
+        return json(request, env, { status: 'ok', timestamp: new Date().toISOString(), version: '1.1.0' });
       }
 
-      // Stripe webhook — must be before auth middleware (webhooks don't carry user auth)
-      if (path === '/api/webhooks/stripe' && request.method === 'POST') {
-        return handleStripeWebhook(request, env);
+      if (path === '/api/tasks' && request.method === 'POST') {
+        return handleCreateTask(request, env, ctx, requestContext);
       }
-
-      // Share link events — must be before auth (anonymous viewers post events via share token)
-      if (path.match(/^\/api\/share-links\/[\w]+\/events$/) && request.method === 'POST') {
-        return handleShareLinkEvents(request, path.split('/')[3], env);
+      if (path === '/api/tasks' && request.method === 'GET') {
+        return handleListTasks(request, env, requestContext);
       }
-
-      try {
-        console.log('auth_start', { path, method: request.method });
-        const auth = await requireAuth(request, env, path);
-        console.log('auth_result', { ok: auth.ok, userId: auth.userId, error: auth.error, elapsed: Date.now() - startTime });
-        if (!auth.ok) {
-          return json(request, env, { error: auth.error || 'Unauthorized' }, auth.status || 401);
-        }
-        requestContext = { userId: auth.userId! };
-
-        if (path === '/api/health') {
-          return json(request, env, { status: 'ok', timestamp: new Date().toISOString(), version: '1.1.0' });
-        }
-
-        if (path === '/api/tasks' && request.method === 'POST') {
-          console.log('route_matched', { handler: 'handleCreateTask', userId: requestContext.userId });
-          try {
-            const result = await handleCreateTask(request, env, ctx, requestContext);
-            console.log('handler_success', { handler: 'handleCreateTask', status: result.status, elapsed: Date.now() - startTime });
-            return result;
-          } catch (createErr) {
-            console.error('handleCreateTask_crash', {
-              error: createErr instanceof Error ? createErr.message : String(createErr),
-              stack: createErr instanceof Error ? createErr.stack : undefined,
-              elapsed: Date.now() - startTime,
-            });
-            throw createErr;
-          }
-        }
-        if (path === '/api/tasks' && request.method === 'GET') {
-          console.log('route_matched', { handler: 'handleListTasks', userId: requestContext.userId });
-          return handleListTasks(request, env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+$/) && request.method === 'GET') {
-          return handleGetTask(request, path.split('/').pop()!, env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+$/) && request.method === 'DELETE') {
-          return handleCancelTask(request, path.split('/').pop()!, env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/stream$/)) {
-          return handleTaskStream(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/diag$/) && request.method === 'GET') {
-          const taskId = path.split('/')[3];
-          const orchestrator = env.TASK_ORCHESTRATOR.get(env.TASK_ORCHESTRATOR.idFromName(taskId));
-          const resp = await orchestrator.fetch(new Request('https://internal/diag', { headers: { 'x-task-id': taskId } }));
-          return withCors(request, env, new Response(await resp.text(), { status: resp.status, headers: { 'Content-Type': 'application/json' } }));
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/comments$/) && request.method === 'GET') {
-          return handleListTaskComments(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/comments$/) && request.method === 'POST') {
-          return handleCreateTaskComment(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/intake$/) && request.method === 'POST') {
-          return handleTaskIntake(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/payment-intent$/) && request.method === 'POST') {
-          return handleCreatePaymentIntent(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/replan$/) && request.method === 'POST') {
-          return handleTaskReplan(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/rollback$/) && request.method === 'POST') {
-          return handleTaskRollback(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/files$/) && request.method === 'GET') {
-          return handleListTaskFiles(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/proposal-pdf$/) && request.method === 'GET') {
-          return handleGetProposalPdf(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/files\/.+/) && request.method === 'GET') {
-          const filePath = path.replace(/^\/api\/tasks\/[\w-]+\/files\//, '');
-          return handleGetTaskFile(request, path.split('/')[3], filePath, env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/deliverables$/) && request.method === 'GET') {
-          return handleListTaskDeliverables(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/export-pdf$/) && request.method === 'POST') {
-          const taskId = path.split('/')[3];
-          return handleExportPdf(request, taskId, env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/export-pptx$/) && request.method === 'POST') {
-          const taskId = path.split('/')[3];
-          return handleExportPptx(request, taskId, env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/brand-kit$/) && request.method === 'POST') {
-          const taskId = path.split('/')[3];
-          return handleBrandKitUpload(request, taskId, env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/custom-domain$/) && request.method === 'POST') {
-          const taskId = path.split('/')[3];
-          return withCors(request, env, await routeSetCustomDomain(request, taskId, env, requestContext));
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/custom-domain$/) && request.method === 'GET') {
-          const taskId = path.split('/')[3];
-          return withCors(request, env, await routeGetCustomDomain(request, taskId, env, requestContext));
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/custom-domain$/) && request.method === 'DELETE') {
-          const taskId = path.split('/')[3];
-          return withCors(request, env, await routeDeleteCustomDomain(request, taskId, env, requestContext));
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/health-checks$/) && request.method === 'GET') {
-          const taskId = path.split('/')[3];
-          const checks = await env.DB.prepare(
-            'SELECT endpoint, status_code, latency_ms, checked_at FROM health_checks WHERE task_id = ? ORDER BY checked_at DESC LIMIT 50'
-          ).bind(taskId).all();
-          const total = (checks.results ?? []).length;
-          const healthy = (checks.results ?? []).filter((c: any) => c.status_code >= 200 && c.status_code < 400).length;
-          const uptimePct = total > 0 ? Math.round((healthy / total) * 1000) / 10 : 100;
-          return json(request, env, { checks: checks.results ?? [], uptimePct });
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/analytics$/) && request.method === 'GET') {
-          const taskId = path.split('/')[3];
-          return handleGetTaskAnalytics(request, taskId, env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/analytics\/pageviews$/) && request.method === 'GET') {
-          const taskId = path.split('/')[3];
-          return handleGetAnalyticsPageviews(request, taskId, env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/analytics\/summary$/) && request.method === 'GET') {
-          const taskId = path.split('/')[3];
-          return handleGetAnalyticsSummary(request, taskId, env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/errors$/) && request.method === 'GET') {
-          const taskId = path.split('/')[3];
-          return handleGetTaskErrors(request, taskId, env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/auto-fix-history$/) && request.method === 'GET') {
-          const taskId = path.split('/')[3];
-          return handleGetAutoFixHistory(request, taskId, env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/redeploy$/) && request.method === 'POST') {
-          const taskId = path.split('/')[3];
-          const doId = env.TASK_ORCHESTRATOR.idFromName(taskId);
-          const stub = env.TASK_ORCHESTRATOR.get(doId);
-          await stub.fetch(new Request(`https://internal/redeploy`, { method: 'POST' }));
-          return json(request, env, { ok: true, message: 'Redeploy triggered' });
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/debrief$/) && request.method === 'POST') {
-          const taskId = path.split('/')[3];
-          return handleMeetingDebrief(request, taskId, env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/agents$/) && request.method === 'GET') {
-          return handleListTaskAgents(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/objective$/) && request.method === 'GET') {
-          return handleListTaskObjectiveIterations(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators$/) && request.method === 'GET') {
-          return handleListTaskCollaborators(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators$/) && request.method === 'POST') {
-          return handleAddTaskCollaborator(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites$/) && request.method === 'GET') {
-          return handleListTaskCollaboratorInvites(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites$/) && request.method === 'POST') {
-          return handleCreateTaskCollaboratorInvite(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites\/[^/]+\/accept$/) && request.method === 'POST') {
-          return handleAcceptTaskCollaboratorInvite(request, path.split('/')[3], decodeURIComponent(path.split('/')[6]), env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites\/[^/]+\/revoke$/) && request.method === 'POST') {
-          return handleRevokeTaskCollaboratorInvite(request, path.split('/')[3], decodeURIComponent(path.split('/')[6]), env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/[^/]+$/) && request.method === 'DELETE') {
-          return handleRemoveTaskCollaborator(request, path.split('/')[3], decodeURIComponent(path.split('/')[5]), env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/graph$/) && request.method === 'GET') {
-          return handleGetTaskGraph(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/graph\/decompose$/) && request.method === 'POST') {
-          return handleDecomposeTaskGraph(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/capability-graph$/) && request.method === 'GET') {
-          return handleGetCapabilityGraph(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/capability-graph\/compile$/) && request.method === 'POST') {
-          return handleCompileCapabilityGraph(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/capability-graph\/[^/]+\/retry$/) && request.method === 'POST') {
-          return handleRetryCapabilityNode(
-            request,
-            path.split('/')[3],
-            decodeURIComponent(path.split('/')[5]),
-            env,
-            requestContext
-          );
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/artifacts\/[^/]+\/evaluations$/) && request.method === 'GET') {
-          return handleGetArtifactEvaluations(
-            request,
-            path.split('/')[3],
-            decodeURIComponent(path.split('/')[5]),
-            env,
-            requestContext
-          );
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/agents\/[^/]+\/runtime$/) && request.method === 'GET') {
-          return handleGetAgentRuntime(
-            request,
-            path.split('/')[3],
-            decodeURIComponent(path.split('/')[5]),
-            env,
-            requestContext
-          );
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/agents\/[^/]+\/runtime\/policy$/) && request.method === 'POST') {
-          return handleUpsertAgentRuntimePolicy(
-            request,
-            path.split('/')[3],
-            decodeURIComponent(path.split('/')[5]),
-            env,
-            requestContext
-          );
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/memory$/) && request.method === 'GET') {
-          return handleListTaskAgentMemory(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/memory$/) && request.method === 'POST') {
-          return handleUpsertTaskAgentMemory(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/messages$/) && request.method === 'GET') {
-          return handleListTaskMessages(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/messages$/) && request.method === 'POST') {
-          return handleCreateTaskMessage(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/coordinator$/) && request.method === 'GET') {
-          return handleGetTaskCoordinator(request, path.split('/')[3], env, requestContext);
-        }
-        if (path.match(/^\/api\/tasks\/[\w-]+\/costs$/) && request.method === 'GET') {
-          return handleGetTaskCosts(request, path.split('/')[3], env, requestContext);
-        }
+      if (path.match(/^\/api\/tasks\/[\w-]+$/) && request.method === 'GET') {
+        return handleGetTask(request, path.split('/').pop()!, env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+$/) && request.method === 'DELETE') {
+        return handleCancelTask(request, path.split('/').pop()!, env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/stream$/)) {
+        return handleTaskStream(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/diag$/) && request.method === 'GET') {
+        const taskId = path.split('/')[3];
+        const orchestrator = env.TASK_ORCHESTRATOR.get(env.TASK_ORCHESTRATOR.idFromName(taskId));
+        const resp = await orchestrator.fetch(new Request('https://internal/diag', { headers: { 'x-task-id': taskId } }));
+        return withCors(request, env, new Response(await resp.text(), { status: resp.status, headers: { 'Content-Type': 'application/json' } }));
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/comments$/) && request.method === 'GET') {
+        return handleListTaskComments(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/comments$/) && request.method === 'POST') {
+        return handleCreateTaskComment(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/intake$/) && request.method === 'POST') {
+        return handleTaskIntake(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/payment-intent$/) && request.method === 'POST') {
+        return handleCreatePaymentIntent(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/replan$/) && request.method === 'POST') {
+        return handleTaskReplan(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/rollback$/) && request.method === 'POST') {
+        return handleTaskRollback(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/files$/) && request.method === 'GET') {
+        return handleListTaskFiles(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/proposal-pdf$/) && request.method === 'GET') {
+        return handleGetProposalPdf(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/files\/.+/) && request.method === 'GET') {
+        const filePath = path.replace(/^\/api\/tasks\/[\w-]+\/files\//, '');
+        return handleGetTaskFile(request, path.split('/')[3], filePath, env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/deliverables$/) && request.method === 'GET') {
+        return handleListTaskDeliverables(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/export-pdf$/) && request.method === 'POST') {
+        const taskId = path.split('/')[3];
+        return handleExportPdf(request, taskId, env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/export-pptx$/) && request.method === 'POST') {
+        const taskId = path.split('/')[3];
+        return handleExportPptx(request, taskId, env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/brand-kit$/) && request.method === 'POST') {
+        const taskId = path.split('/')[3];
+        return handleBrandKitUpload(request, taskId, env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/custom-domain$/) && request.method === 'POST') {
+        const taskId = path.split('/')[3];
+        return withCors(request, env, await routeSetCustomDomain(request, taskId, env, requestContext));
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/custom-domain$/) && request.method === 'GET') {
+        const taskId = path.split('/')[3];
+        return withCors(request, env, await routeGetCustomDomain(request, taskId, env, requestContext));
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/custom-domain$/) && request.method === 'DELETE') {
+        const taskId = path.split('/')[3];
+        return withCors(request, env, await routeDeleteCustomDomain(request, taskId, env, requestContext));
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/health-checks$/) && request.method === 'GET') {
+        const taskId = path.split('/')[3];
+        const checks = await env.DB.prepare(
+          'SELECT endpoint, status_code, latency_ms, checked_at FROM health_checks WHERE task_id = ? ORDER BY checked_at DESC LIMIT 50'
+        ).bind(taskId).all();
+        const total = (checks.results ?? []).length;
+        const healthy = (checks.results ?? []).filter((c: any) => c.status_code >= 200 && c.status_code < 400).length;
+        const uptimePct = total > 0 ? Math.round((healthy / total) * 1000) / 10 : 100;
+        return json(request, env, { checks: checks.results ?? [], uptimePct });
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/analytics$/) && request.method === 'GET') {
+        const taskId = path.split('/')[3];
+        return handleGetTaskAnalytics(request, taskId, env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/analytics\/pageviews$/) && request.method === 'GET') {
+        const taskId = path.split('/')[3];
+        return handleGetAnalyticsPageviews(request, taskId, env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/analytics\/summary$/) && request.method === 'GET') {
+        const taskId = path.split('/')[3];
+        return handleGetAnalyticsSummary(request, taskId, env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/errors$/) && request.method === 'GET') {
+        const taskId = path.split('/')[3];
+        return handleGetTaskErrors(request, taskId, env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/auto-fix-history$/) && request.method === 'GET') {
+        const taskId = path.split('/')[3];
+        return handleGetAutoFixHistory(request, taskId, env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/backend$/) && request.method === 'GET') {
+        const taskId = path.split('/')[3];
+        return handleGetTaskBackendFiles(request, taskId, env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/redeploy$/) && request.method === 'POST') {
+        const taskId = path.split('/')[3];
+        const doId = env.TASK_ORCHESTRATOR.idFromName(taskId);
+        const stub = env.TASK_ORCHESTRATOR.get(doId);
+        await stub.fetch(new Request(`https://internal/redeploy`, { method: 'POST' }));
+        return json(request, env, { ok: true, message: 'Redeploy triggered' });
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/debrief$/) && request.method === 'POST') {
+        const taskId = path.split('/')[3];
+        return handleMeetingDebrief(request, taskId, env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/agents$/) && request.method === 'GET') {
+        return handleListTaskAgents(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/objective$/) && request.method === 'GET') {
+        return handleListTaskObjectiveIterations(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators$/) && request.method === 'GET') {
+        return handleListTaskCollaborators(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators$/) && request.method === 'POST') {
+        return handleAddTaskCollaborator(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites$/) && request.method === 'GET') {
+        return handleListTaskCollaboratorInvites(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites$/) && request.method === 'POST') {
+        return handleCreateTaskCollaboratorInvite(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites\/[^/]+\/accept$/) && request.method === 'POST') {
+        return handleAcceptTaskCollaboratorInvite(request, path.split('/')[3], decodeURIComponent(path.split('/')[6]), env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/invites\/[^/]+\/revoke$/) && request.method === 'POST') {
+        return handleRevokeTaskCollaboratorInvite(request, path.split('/')[3], decodeURIComponent(path.split('/')[6]), env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaborators\/[^/]+$/) && request.method === 'DELETE') {
+        return handleRemoveTaskCollaborator(request, path.split('/')[3], decodeURIComponent(path.split('/')[5]), env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/graph$/) && request.method === 'GET') {
+        return handleGetTaskGraph(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/graph\/decompose$/) && request.method === 'POST') {
+        return handleDecomposeTaskGraph(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/capability-graph$/) && request.method === 'GET') {
+        return handleGetCapabilityGraph(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/capability-graph\/compile$/) && request.method === 'POST') {
+        return handleCompileCapabilityGraph(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/capability-graph\/[^/]+\/retry$/) && request.method === 'POST') {
+        return handleRetryCapabilityNode(
+          request,
+          path.split('/')[3],
+          decodeURIComponent(path.split('/')[5]),
+          env,
+          requestContext
+        );
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/artifacts\/[^/]+\/evaluations$/) && request.method === 'GET') {
+        return handleGetArtifactEvaluations(
+          request,
+          path.split('/')[3],
+          decodeURIComponent(path.split('/')[5]),
+          env,
+          requestContext
+        );
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/agents\/[^/]+\/runtime$/) && request.method === 'GET') {
+        return handleGetAgentRuntime(
+          request,
+          path.split('/')[3],
+          decodeURIComponent(path.split('/')[5]),
+          env,
+          requestContext
+        );
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/agents\/[^/]+\/runtime\/policy$/) && request.method === 'POST') {
+        return handleUpsertAgentRuntimePolicy(
+          request,
+          path.split('/')[3],
+          decodeURIComponent(path.split('/')[5]),
+          env,
+          requestContext
+        );
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/memory$/) && request.method === 'GET') {
+        return handleListTaskAgentMemory(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/memory$/) && request.method === 'POST') {
+        return handleUpsertTaskAgentMemory(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/messages$/) && request.method === 'GET') {
+        return handleListTaskMessages(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/messages$/) && request.method === 'POST') {
+        return handleCreateTaskMessage(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/coordinator$/) && request.method === 'GET') {
+        return handleGetTaskCoordinator(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/costs$/) && request.method === 'GET') {
+        return handleGetTaskCosts(request, path.split('/')[3], env, requestContext);
+      }
 
       if (path === '/api/human-tasks' && request.method === 'GET') {
         return handleListHumanTasks(request, env, requestContext);
@@ -409,38 +419,178 @@ export default {
         return handleImageGenerate(request, env, requestContext);
       }
 
+      // -----------------------------------------------------------------------
+      // M2.1 — Email notification preferences (Wave 2B)
+      // -----------------------------------------------------------------------
+      if (path === '/api/email/preferences' && request.method === 'GET') {
+        const prefs = await getUserPreferences(env.DB as any, requestContext.userId);
+        console.log('email_preferences_get', { userId: requestContext.userId });
+        return json(request, env, prefs);
+      }
+      if (path === '/api/email/preferences' && request.method === 'PATCH') {
+        const body = await readJsonBody<Partial<{ build_complete: boolean; build_failed: boolean; daily_summary: boolean }>>(request);
+        await updatePreferences(env.DB as any, requestContext.userId, body);
+        const updated = await getUserPreferences(env.DB as any, requestContext.userId);
+        console.log('email_preferences_updated', { userId: requestContext.userId });
+        return json(request, env, updated);
+      }
+
+      // -----------------------------------------------------------------------
+      // M2.2 — Job queue admin routes (Wave 2B)
+      // Assumption: auth-only for now; admin role check is deferred to M7.
+      // -----------------------------------------------------------------------
+      if (path === '/api/admin/jobs' && request.method === 'GET') {
+        const limit = parseInt(url.searchParams.get('limit') ?? '50', 10);
+        const jobs = await listJobs(env.DB as any, { limit });
+        console.log('admin_jobs_list', { userId: requestContext.userId, limit, count: jobs.length });
+        return json(request, env, { jobs });
+      }
+      if (path === '/api/admin/jobs/stats' && request.method === 'GET') {
+        const stats = await getJobStats(env.DB as any);
+        console.log('admin_jobs_stats', { userId: requestContext.userId, stats });
+        return json(request, env, stats);
+      }
+
+      // -----------------------------------------------------------------------
+      // M2.3 — Generic file upload endpoint (Wave 2B)
+      // Uploads a single file to R2 at uploads/{userId}/{uuid}/{filename}.
+      // Returns { url, name, type, size } — url is publicly readable via preview worker.
+      // Assumption: max file size 50 MB. Single-file per request.
+      // -----------------------------------------------------------------------
+      if (path === '/api/upload' && request.method === 'POST') {
+        const formData = await request.formData();
+        const file = formData.get('file') as File | null;
+        if (!file || typeof file === 'string') {
+          return json(request, env, { error: 'No file provided. Send multipart/form-data with a "file" field.' }, 400);
+        }
+        const MAX_SIZE = 50 * 1024 * 1024; // 50 MB
+        if (file.size > MAX_SIZE) {
+          return json(request, env, { error: 'File exceeds the 50 MB limit.' }, 413);
+        }
+        const uuid = crypto.randomUUID();
+        const key = `uploads/${requestContext.userId}/${uuid}/${file.name}`;
+        await env.WORKSPACES.put(key, file.stream(), { httpMetadata: { contentType: file.type } });
+        const url = `https://preview.agentbox.io/${key}`;
+        console.log('file_upload_success', { userId: requestContext.userId, key, size: file.size });
+        return json(request, env, { url, name: file.name, type: file.type, size: file.size }, 201);
+      }
+
+      // -----------------------------------------------------------------------
+      // M3 — Billing / subscription routes
+      // -----------------------------------------------------------------------
+
+      if (path === '/api/billing/subscription' && request.method === 'GET') {
+        const sub = await getOrCreateSubscription(env.DB as any, requestContext.userId);
+        console.log('billing_subscription_get', { userId: requestContext.userId, plan: sub.plan });
+        return json(request, env, { subscription: sub });
+      }
+
+      if (path === '/api/billing/checkout' && request.method === 'POST') {
+        const body = await readJsonBody<{ plan: string }>(request);
+        const plan = body.plan as 'pro' | 'team';
+        if (plan !== 'pro' && plan !== 'team') {
+          return json(request, env, { error: 'plan must be "pro" or "team"' }, 400);
+        }
+        try {
+          const result = await createCheckoutSession(env, env.DB as any, requestContext.userId, plan);
+          console.log('billing_checkout_initiated', { userId: requestContext.userId, plan });
+          return json(request, env, result);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Checkout session failed';
+          console.error('billing_checkout_error', { userId: requestContext.userId, plan, error: msg });
+          return json(request, env, { error: msg }, 500);
+        }
+      }
+
+      if (path === '/api/billing/portal' && request.method === 'POST') {
+        try {
+          const result = await createBillingPortalSession(env, env.DB as any, requestContext.userId);
+          console.log('billing_portal_initiated', { userId: requestContext.userId });
+          return json(request, env, result);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Portal session failed';
+          console.error('billing_portal_error', { userId: requestContext.userId, error: msg });
+          return json(request, env, { error: msg }, 400);
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // M4 — Growth experiments (Wave 3B)
+      // -----------------------------------------------------------------------
+
+      // GET /api/growth/:taskId/experiments
+      if (path.match(/^\/api\/growth\/[\w-]+\/experiments$/) && request.method === 'GET') {
+        const taskId = path.split('/')[3];
+        const experiments = await listExperiments(env.DB as any, taskId);
+        console.log('growth_experiments_list', { userId: requestContext.userId, taskId, count: experiments.length });
+        return json(request, env, { experiments });
+      }
+
+      // PATCH /api/growth/:taskId/experiments/:experimentId
+      if (path.match(/^\/api\/growth\/[\w-]+\/experiments\/[\w-]+$/) && request.method === 'PATCH') {
+        const parts = path.split('/');
+        const taskId = parts[3];
+        const experimentId = parts[5];
+        const body = await readJsonBody<{ status: string }>(request);
+        const experiment = await updateExperimentStatus(env.DB as any, taskId, experimentId, body.status);
+        console.log('growth_experiment_status_updated', { userId: requestContext.userId, taskId, experimentId, status: body.status });
+        return json(request, env, { experiment });
+      }
+
+      // GET /api/growth/:taskId/experiments/:experimentId/ad-kit
+      if (path.match(/^\/api\/growth\/[\w-]+\/experiments\/[\w-]+\/ad-kit$/) && request.method === 'GET') {
+        const parts = path.split('/');
+        const taskId = parts[3];
+        const experimentId = parts[5];
+        const result = await getExperimentAdKit(env.DB as any, taskId, experimentId);
+        console.log('growth_experiment_adkit_get', { userId: requestContext.userId, taskId, experimentId });
+        return json(request, env, result);
+      }
+
+      // -----------------------------------------------------------------------
+      // M5 — Operate runbook (Wave 3B)
+      // -----------------------------------------------------------------------
+
+      // GET /api/operate/:taskId/runbook
+      if (path.match(/^\/api\/operate\/[\w-]+\/runbook$/) && request.method === 'GET') {
+        const taskId = path.split('/')[3];
+        const runbook = await getRunbook(env.DB as any, taskId);
+        console.log('operate_runbook_get', { userId: requestContext.userId, taskId, found: runbook !== null });
+        return json(request, env, { runbook: runbook ?? null });
+      }
+
+      // POST /api/operate/:taskId/runbook/generate
+      if (path.match(/^\/api\/operate\/[\w-]+\/runbook\/generate$/) && request.method === 'POST') {
+        const taskId = path.split('/')[3];
+        await triggerRunbookGeneration(env.DB as any, taskId);
+        console.log('operate_runbook_generation_queued', { userId: requestContext.userId, taskId });
+        return json(request, env, { queued: true });
+      }
+
+      // -----------------------------------------------------------------------
+      // Platform admin — /api/admin/* (requires ADMIN_USER_ID match when set)
+      // -----------------------------------------------------------------------
+      if (path.startsWith('/api/admin')) {
+        const adminId = env.ADMIN_USER_ID;
+        if (adminId && requestContext.userId !== adminId) {
+          console.log(`admin_request_forbidden userId=${requestContext.userId} path=${path}`);
+          return json(request, env, { error: 'Forbidden' }, 403);
+        }
+        console.log(`admin_request userId=${requestContext.userId} path=${path}`);
+        return withCors(request, env, await handleAdmin(request, env, path));
+      }
+
       const stage2Response = await handleStage2Route(request, env, requestContext);
       if (stage2Response) {
         return withCors(request, env, stage2Response);
       }
 
-      if (path.match(/^\/preview\/[\w-]+/)) {
-        return handleServePreview(path, env);
-      }
-
-        return json(request, env, { error: 'Not found' }, 404);
-      } catch (error) {
-        console.error('request_error_inner_catch', {
-          path,
-          method: request.method,
-          userId: requestContext.userId,
-          error: error instanceof Error ? error.message : String(error),
-          stack: error instanceof Error ? error.stack?.split('\n').slice(0, 5).join(' | ') : undefined,
-          elapsed: Date.now() - startTime,
-        });
-        return json(
-          request,
-          env,
-          { error: 'Internal server error', message: error instanceof Error ? error.message : 'Unknown' },
-          500
-        );
-      }
+      return json(request, env, { error: 'Not found' }, 404);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
       console.error('fatal_request_error_outer_catch', {
         method: request.method,
         url: request.url,
-        message,
+        message: error instanceof Error ? error.message : String(error),
         stack: error instanceof Error ? error.stack?.split('\n').slice(0, 5).join(' | ') : undefined,
         elapsed: Date.now() - startTime,
       });
@@ -460,14 +610,25 @@ export default {
       );
     }
   },
-
-  async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+  async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
     if (event.cron === '0 9 * * 1') {
       // Weekly digest — runs every Monday at 09:00 UTC
       const { sendWeeklyDigests } = await import('./health-check-worker');
       ctx.waitUntil(sendWeeklyDigests(env as any));
     } else {
-      // Every-5-minute health checks
+      // Every-5-minute tick:
+      //   1. Run background job queue (M5 — Wave 2B)
+      //   2. Run health checks
+      // Two sequential calls per tick to keep the cron surface minimal.
+      // Performance note: processNextBatch claims up to 10 jobs per run,
+      // completing in well under the 30 s CPU limit.
+      ctx.waitUntil(
+        processNextBatch(env.DB as any).then(({ processed, failed }) => {
+          console.log('cron_job_batch_complete', { processed, failed });
+        }).catch((err: unknown) => {
+          console.error('cron_job_batch_error', { message: err instanceof Error ? err.message : String(err) });
+        })
+      );
       const { default: healthCheck } = await import('./health-check-worker');
       return healthCheck.scheduled(event, env as any, ctx);
     }
@@ -966,10 +1127,16 @@ async function handleCreateTaskComment(
     .bind(taskId, now, taskId)
     .run();
 
-  // For completed tasks with a preview, use lightweight iterative update
+  // Route to DO iterate when:
+  //   (a) the comment intent is 'change_request', OR
+  //   (b) the task is already completed and has a deployed preview
+  // In both cases, the orchestrator runs a lightweight iterative update
+  // rather than a full replay from scratch.
+  // Assumption: change_request comments always trigger an iterate cycle even
+  // on in-progress tasks; this allows mid-build course-correction.
   const taskRow = await env.DB.prepare('SELECT status FROM tasks WHERE id = ?').bind(taskId).first<{ status: string }>();
   const hasPreview = await env.DB.prepare('SELECT id FROM previews WHERE task_id = ? LIMIT 1').bind(taskId).first();
-  const useIterate = taskRow?.status === 'completed' && hasPreview;
+  const useIterate = intent === 'change_request' || (taskRow?.status === 'completed' && !!hasPreview);
 
   const orchestrator = env.TASK_ORCHESTRATOR.get(env.TASK_ORCHESTRATOR.idFromName(taskId));
   await orchestrator.fetch(
@@ -978,11 +1145,12 @@ async function handleCreateTaskComment(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(
         useIterate
-          ? { comment: message }
+          ? { comment: message, instruction: message }
           : { commentId: id, message, intent, userId: requestContext.userId, createdAt: now }
       ),
     })
   );
+  console.log('comment_routed_to_do', { taskId, commentId: id, intent, useIterate });
   await logMetric(env, 'comment_queue_count', 1, { taskId, userId: requestContext.userId, intent });
 
   return json(request, env, { id, taskId, message, intent, createdAt: now }, 201);
@@ -1101,6 +1269,24 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
       ).bind('succeeded', new Date().toISOString(), pi, 'pending').run();
     }
   }
+
+  // M3 — Subscription lifecycle events
+  if (
+    event.type === 'customer.subscription.created' ||
+    event.type === 'customer.subscription.updated' ||
+    event.type === 'customer.subscription.deleted'
+  ) {
+    try {
+      await handleSubscriptionWebhook(env.DB, event);
+    } catch (err) {
+      console.error('subscription_webhook_handler_error', {
+        event: event.type,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      // Return 200 to prevent Stripe from retrying a non-transient error
+    }
+  }
+
   return new Response('ok');
 }
 
@@ -1506,6 +1692,42 @@ async function handleGetAutoFixHistory(
 
   console.log(`auto_fix_history taskId=${taskId} count=${fixes.length}`);
   return json(request, env, { fixes });
+}
+
+/**
+ * GET /api/tasks/:taskId/backend
+ * Returns a list of backend files stored in R2 under tasks/{taskId}/backend/.
+ * Returns { available: true, files: [{ path, downloadUrl }] } if files exist,
+ * or { available: false } if none are found.
+ */
+async function handleGetTaskBackendFiles(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const prefix = `tasks/${taskId}/backend/`;
+  const list = await env.WORKSPACES.list({ prefix, limit: 100 });
+
+  if (list.objects.length === 0) {
+    console.log(`backend_files_unavailable taskId=${taskId}`);
+    return json(request, env, { available: false });
+  }
+
+  const baseUrl = `${new URL(request.url).origin}/api/tasks/${taskId}/backend/files`;
+  const files = list.objects.map((obj) => {
+    const relativePath = obj.key.slice(prefix.length);
+    return {
+      path: relativePath,
+      downloadUrl: `${baseUrl}/${encodeURIComponent(relativePath)}`,
+    };
+  });
+
+  console.log(`backend_files_available taskId=${taskId} count=${files.length}`);
+  return json(request, env, { available: true, files });
 }
 
 async function handleMeetingDebrief(
@@ -4400,6 +4622,8 @@ async function handleImageGenerate(
     brandName?: string;
     philosophyId?: string;
     referenceImageBase64?: string;
+    aspectRatio?: string;
+    imageSize?: string;
   }>(request);
 
   if (!body.prompt || typeof body.prompt !== 'string') {
@@ -4407,6 +4631,27 @@ async function handleImageGenerate(
   }
   if (body.prompt.length > IMAGE_PROMPT_MAX_LEN) {
     return json(request, env, { error: `Prompt must be under ${IMAGE_PROMPT_MAX_LEN} characters` }, 400);
+  }
+
+  // Validate imageSize — only uppercase values accepted; default '1K'
+  const ALLOWED_IMAGE_SIZES = ['1K', '2K', '4K'] as const;
+  type AllowedImageSize = typeof ALLOWED_IMAGE_SIZES[number];
+  let validatedImageSize: AllowedImageSize = '1K';
+  if (body.imageSize !== undefined) {
+    if (!(ALLOWED_IMAGE_SIZES as readonly string[]).includes(body.imageSize)) {
+      return json(request, env, { error: `imageSize must be one of: ${ALLOWED_IMAGE_SIZES.join(', ')}` }, 400);
+    }
+    validatedImageSize = body.imageSize as AllowedImageSize;
+  }
+
+  // Validate aspectRatio — allow common ratios; default '1:1'
+  const ALLOWED_ASPECT_RATIOS = ['1:1', '16:9', '9:16', '4:3', '3:4'] as const;
+  let validatedAspectRatio: string = '1:1';
+  if (body.aspectRatio !== undefined) {
+    if (!(ALLOWED_ASPECT_RATIOS as readonly string[]).includes(body.aspectRatio)) {
+      return json(request, env, { error: `aspectRatio must be one of: ${ALLOWED_ASPECT_RATIOS.join(', ')}` }, 400);
+    }
+    validatedAspectRatio = body.aspectRatio;
   }
 
   // Rate limiting
@@ -4444,7 +4689,7 @@ async function handleImageGenerate(
         contents: [{ parts }],
         generationConfig: {
           responseModalities: ['TEXT', 'IMAGE'],
-          imageConfig: { aspectRatio: '1:1', imageSize: '1K' },
+          imageConfig: { aspectRatio: validatedAspectRatio, imageSize: validatedImageSize },
         },
       }),
     });
