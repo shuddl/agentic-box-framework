@@ -25,9 +25,6 @@ bucket_name = "agentbox-workspaces"
 name = "TASK_ORCHESTRATOR"
 class_name = "TaskOrchestrator"
 
-[[migrations]]
-tag = "v1"
-new_classes = ["TaskOrchestrator"]
 
 [triggers]
 crons = ["*/5 * * * *", "0 9 * * 1"]
