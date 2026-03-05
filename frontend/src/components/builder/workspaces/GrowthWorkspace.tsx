@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { getTaskAnalytics, type TaskAnalytics } from '@/lib/api';
+import { listExperiments, type GrowthExperiment } from '@features/growth/frontend/api';
 
 interface Experiment {
   title: string;
@@ -24,20 +25,21 @@ interface FunnelStage {
 
 interface GrowthWorkspaceProps {
   taskId: string;
-  funnelStages: FunnelStage[];
-  biggestDropOff: string;
-  experiments: Experiment[];
-  onLogResult: (expIndex: number, result: string) => void;
+  funnelStages?: FunnelStage[];
+  biggestDropOff?: string;
+  experiments?: Experiment[];
+  onLogResult?: (expIndex: number, result: string) => void;
 }
 
 export default function GrowthWorkspace({
   taskId,
-  funnelStages,
-  biggestDropOff,
-  experiments,
+  funnelStages = [],
+  biggestDropOff = '',
+  experiments = [],
 }: GrowthWorkspaceProps) {
   const [selectedExp, setSelectedExp] = useState<number>(0);
   const [analytics, setAnalytics] = useState<TaskAnalytics | null>(null);
+  const [fetchedExperiments, setFetchedExperiments] = useState<GrowthExperiment[]>([]);
 
   useEffect(() => {
     if (!taskId) return;
@@ -48,7 +50,31 @@ export default function GrowthWorkspace({
     return () => clearInterval(iv);
   }, [taskId]);
 
-  const isEmpty = !experiments.length && !funnelStages.length && !analytics?.totalViews;
+  useEffect(() => {
+    if (!taskId) return;
+    listExperiments(taskId, () => Promise.resolve(null))
+      .then(setFetchedExperiments)
+      .catch(() => {});
+  }, [taskId]);
+
+  // Props take priority over fetched experiments; fetched experiments are used as fallback
+  // when experiments are not provided via SSE (e.g. on page refresh).
+  const resolvedExperiments: Experiment[] = experiments.length
+    ? experiments
+    : fetchedExperiments.map((e) => ({
+        title: e.title,
+        hypothesis: e.hypothesis ?? '',
+        primaryMetric: e.metric ?? '',
+        targetValue: e.target_value ?? '',
+        baselineValue: e.baseline_value ?? '',
+        impact: e.impact ?? 0,
+        confidence: e.confidence ?? 0,
+        ease: e.ease ?? 0,
+        iceScore: e.ice_score ?? 0,
+        status: e.status,
+      }));
+
+  const isEmpty = !resolvedExperiments.length && !funnelStages.length && !analytics?.totalViews;
 
   if (isEmpty) {
     return (
@@ -142,13 +168,13 @@ export default function GrowthWorkspace({
       )}
 
       {/* ICE-ranked experiments */}
-      {experiments.length > 0 && (
+      {resolvedExperiments.length > 0 && (
         <div className="flex-1">
           <h3 className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)] mb-3">
             Experiments (ICE ranked)
           </h3>
           <div className="flex flex-col gap-2">
-            {experiments.map((exp, i) => (
+            {resolvedExperiments.map((exp, i) => (
               <button
                 key={i}
                 onClick={() => setSelectedExp(i)}
@@ -160,7 +186,8 @@ export default function GrowthWorkspace({
               >
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium text-[var(--text-primary)]">
-                    {i + 1}. {exp.title}
+                    <span className="text-[var(--text-tertiary)]">{i + 1}. </span>
+                    <span>{exp.title}</span>
                   </span>
                   <span className="font-mono text-[10px] text-[var(--accent)]">ICE: {exp.iceScore}</span>
                 </div>
