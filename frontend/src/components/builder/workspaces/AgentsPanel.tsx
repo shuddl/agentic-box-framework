@@ -11,6 +11,7 @@
 // - No pagination needed for agent list (most apps will have < 20 agents).
 
 import { useState, useEffect, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   listAutomationAgents,
   previewAutomationAgent,
@@ -18,8 +19,14 @@ import {
   toggleAutomationAgent,
   deleteAutomationAgent,
   runAutomationAgent,
+  activateAutomationAgent,
+  getAutomationAgentSubscription,
   type AgentJob,
+  type AgentPlanType,
+  type AgentSubscription,
 } from '@/lib/api';
+import { UpgradeModal } from '../../UpgradeModal';
+import { AgentPricingModal } from './AgentPricingModal';
 
 interface AgentsPanelProps {
   taskId: string;
@@ -55,6 +62,7 @@ interface ToastState {
 }
 
 export default function AgentsPanel({ taskId }: AgentsPanelProps) {
+  const router = useRouter();
   const [agents, setAgents] = useState<AgentJob[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAddSheet, setShowAddSheet] = useState(false);
@@ -68,6 +76,13 @@ export default function AgentsPanel({ taskId }: AgentsPanelProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
+  // M9.3 — billing modals
+  const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+  const [upgradeReason, setUpgradeReason] = useState('PRO_REQUIRED');
+  const [pricingModalJobId, setPricingModalJobId] = useState<string | null>(null);
+  const [activatingJobId, setActivatingJobId] = useState<string | null>(null);
+  // M9.3 — active billing subscriptions keyed by jobId
+  const [activeSubs, setActiveSubs] = useState<Record<string, AgentSubscription>>({});
 
   const showToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
@@ -78,6 +93,16 @@ export default function AgentsPanel({ taskId }: AgentsPanelProps) {
     try {
       const list = await listAutomationAgents(taskId);
       setAgents(list);
+      // Fetch billing status for each agent in parallel
+      const results = await Promise.allSettled(
+        list.map(j => getAutomationAgentSubscription(taskId, j.id))
+      );
+      const subsMap: Record<string, AgentSubscription> = {};
+      list.forEach((j, i) => {
+        const r = results[i];
+        if (r.status === 'fulfilled' && r.value) subsMap[j.id] = r.value;
+      });
+      setActiveSubs(subsMap);
     } catch {
       // Gracefully degrade — show empty list
       setAgents([]);
@@ -106,21 +131,50 @@ export default function AgentsPanel({ taskId }: AgentsPanelProps) {
     }
   };
 
+  // Save agent config to R2, then show pricing modal (M9.3)
   const handleActivate = async () => {
     if (!preview) return;
     setActivating(true);
     try {
-      await createAutomationAgent(taskId, description);
-      await fetchAgents();
+      const result = await createAutomationAgent(taskId, description);
       setShowAddSheet(false);
       setDescription('');
       setPreview(null);
-      showToast('Agent activated successfully');
+      // Show pricing modal to pick billing tier
+      setPricingModalJobId(result.agent.id);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to activate agent';
-      showToast(msg, 'error');
+      if (msg === 'PRO_REQUIRED' || msg === 'SUBSCRIPTION_PAST_DUE' || msg === 'SUBSCRIPTION_CANCELED') {
+        setUpgradeReason(msg);
+        setUpgradeModalOpen(true);
+      } else {
+        showToast(msg, 'error');
+      }
     } finally {
       setActivating(false);
+    }
+  };
+
+  // Called by AgentPricingModal — activates billing for the agent (M9.3)
+  const handleActivateWithBilling = async (jobId: string, planType: AgentPlanType) => {
+    setPricingModalJobId(null);
+    setActivatingJobId(jobId);
+    try {
+      await activateAutomationAgent(taskId, jobId, planType);
+      await fetchAgents();
+      showToast('Agent activated successfully');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'PRO_REQUIRED';
+      if (msg === 'PRO_REQUIRED' || msg === 'SUBSCRIPTION_PAST_DUE' || msg === 'SUBSCRIPTION_CANCELED') {
+        setUpgradeReason(msg);
+        setUpgradeModalOpen(true);
+      } else {
+        showToast(msg, 'error');
+        // Still refresh list — agent config was already saved
+        await fetchAgents();
+      }
+    } finally {
+      setActivatingJobId(null);
     }
   };
 
@@ -246,6 +300,17 @@ export default function AgentsPanel({ taskId }: AgentsPanelProps) {
                         <span className="ml-2 text-[var(--text-muted)] italic">disabled</span>
                       )}
                     </p>
+                    {/* M9.3 billing badge */}
+                    {activeSubs[agent.id] && (
+                      <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded text-xs font-mono bg-[#22c55e]/15 text-[#22c55e] border border-[#22c55e]/30">
+                        Active · ${activeSubs[agent.id]!.plan_type === 'agent_lite' ? '3' : activeSubs[agent.id]!.plan_type === 'agent_standard' ? '5' : '9'}/mo
+                      </span>
+                    )}
+                    {activatingJobId === agent.id && (
+                      <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded text-xs font-mono bg-[#333] text-[#888]">
+                        Activating...
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -298,6 +363,22 @@ export default function AgentsPanel({ taskId }: AgentsPanelProps) {
           })
         )}
       </div>
+
+      {/* M9.3 billing modals */}
+      <UpgradeModal
+        isOpen={upgradeModalOpen}
+        reason={upgradeReason}
+        onClose={() => setUpgradeModalOpen(false)}
+        onUpgrade={() => { setUpgradeModalOpen(false); router.push('/billing'); }}
+      />
+      {pricingModalJobId && (
+        <AgentPricingModal
+          isOpen
+          jobId={pricingModalJobId}
+          onClose={() => { setPricingModalJobId(null); fetchAgents(); }}
+          onActivate={handleActivateWithBilling}
+        />
+      )}
 
       {/* Add Agent Sheet (slide-in from bottom) */}
       {showAddSheet && (
