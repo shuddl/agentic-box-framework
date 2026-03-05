@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useCallback } from 'react';
-import { getGhostText } from '@/lib/suggestions';
+import { getGhostText, getTemplates } from '@/lib/suggestions';
 import type { GoalType } from '@/types';
 
 interface ChatInputProps {
@@ -43,6 +43,7 @@ export default function ChatInput({
 
   const [goalType, setGoalType] = useState<GoalType>('build');
   const [planMode, setPlanMode] = useState(false);
+  const [showTemplatePicker, setShowTemplatePicker] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const ghostText = showGhostText ? getGhostText(input) : '';
@@ -75,6 +76,11 @@ export default function ChatInput({
     const el = e.target;
     el.style.height = 'auto';
     el.style.height = Math.min(el.scrollHeight, 160) + 'px';
+  };
+
+  const handleTemplateSelect = (prompt: string) => {
+    setInput(prompt);
+    setShowTemplatePicker(false);
   };
 
   const isCentered = mode === 'centered';
@@ -127,6 +133,39 @@ export default function ChatInput({
         {/* Bottom toolbar */}
         <div className="flex items-center justify-between border-t border-[var(--border)] px-2 py-1.5">
           <div className="flex items-center gap-1">
+            {/* Template picker */}
+            <div className="relative">
+              <button
+                aria-label="Actions menu"
+                onClick={() => setShowTemplatePicker(!showTemplatePicker)}
+                className="flex h-7 w-7 items-center justify-center border border-[var(--border)] text-[var(--text-tertiary)] hover:border-[var(--border-hover)] hover:text-[var(--text-secondary)] transition-all active:scale-95 font-mono text-sm"
+              >
+                +
+              </button>
+              {showTemplatePicker && (
+                <div
+                  data-testid="template-picker"
+                  className="absolute bottom-9 left-0 z-20 w-72 border-2 border-[var(--border-strong)] bg-[var(--bg-secondary)] shadow-xl"
+                >
+                  <div className="border-b border-[var(--border)] px-3 py-2">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">Templates</span>
+                  </div>
+                  <div className="flex flex-col">
+                    {getTemplates().map((t) => (
+                      <button
+                        key={t.label}
+                        onClick={() => handleTemplateSelect(t.prompt)}
+                        className="flex flex-col gap-0.5 px-3 py-2.5 text-left hover:bg-[var(--bg-hover)] transition-colors border-b border-[var(--border)] last:border-b-0"
+                      >
+                        <span className="font-mono text-xs text-[var(--text-primary)]">{t.label}</span>
+                        <span className="text-[10px] text-[var(--text-tertiary)] line-clamp-2">{t.description}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Plan toggle */}
             <button
               onClick={() => setPlanMode(!planMode)}
