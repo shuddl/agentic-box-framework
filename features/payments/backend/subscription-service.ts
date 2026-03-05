@@ -24,27 +24,9 @@ import Stripe from 'stripe';
 // ---------------------------------------------------------------------------
 
 export const PLANS = {
-  free: {
-    name: 'Free',
-    price: 0,
-    features: ['5 builds / month', '1 collaborator', 'Community support'],
-  },
-  pro: {
-    name: 'Pro',
-    price: 29,
-    features: ['Unlimited builds', '5 collaborators', 'Priority queue', 'Email notifications'],
-  },
-  team: {
-    name: 'Team',
-    price: 99,
-    features: [
-      'Unlimited builds',
-      '20 collaborators',
-      'Admin dashboard',
-      'Custom domains',
-      'Dedicated support',
-    ],
-  },
+  free: { name: 'Free', price: 0, features: ['3 builds / month', 'No automation agents', 'Community support'] },
+  pro: { name: 'Pro', price: 49, features: ['Unlimited builds', 'Up to 10 automation agents', 'Marketplace selling', 'Custom domain', 'Priority support'] },
+  team: { name: 'Team', price: 149, features: ['Unlimited builds', 'Unlimited agents', '5 seats', 'Shared workspaces', 'Dedicated support'] },
 } as const;
 
 export type PlanId = keyof typeof PLANS;
