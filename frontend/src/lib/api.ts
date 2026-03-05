@@ -849,6 +849,13 @@ export async function triggerRedeploy(taskId: string) {
   });
 }
 
+export async function getRunbook(taskId: string): Promise<{ runbookMd: string | null }> {
+  const data = await request(`/api/operate/${encodeURIComponent(taskId)}/runbook`) as {
+    runbook_markdown: string | null;
+  } | null;
+  return { runbookMd: data?.runbook_markdown ?? null };
+}
+
 export interface TaskAnalytics {
   previewId: string;
   totalViews: number;
