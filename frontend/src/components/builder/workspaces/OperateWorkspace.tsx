@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { getHealthChecks, triggerRedeploy, getTaskErrors, getAutoFixHistory, type AppError, type AutoFixEntry } from '@/lib/api';
+import { getHealthChecks, triggerRedeploy, getTaskErrors, getAutoFixHistory, getRunbook, type AppError, type AutoFixEntry } from '@/lib/api';
 
 interface SLO { metric: string; target: number; unit: string }
 interface ChecklistItem { phase: string; description: string; command?: string }
@@ -9,14 +9,14 @@ interface Playbook { scenario: string; detect: string; mitigate: string }
 
 interface OperateWorkspaceProps {
   taskId: string;
-  slos: SLO[];
-  checklist: ChecklistItem[];
-  playbooks: Playbook[];
+  slos?: SLO[];
+  checklist?: ChecklistItem[];
+  playbooks?: Playbook[];
   runbookUrl?: string;
 }
 
 export default function OperateWorkspace({
-  taskId, slos, checklist, playbooks, runbookUrl,
+  taskId, slos = [], checklist = [], playbooks = [], runbookUrl,
 }: OperateWorkspaceProps) {
   const isEmpty = !slos.length && !checklist.length && !playbooks.length;
   const [health, setHealth] = useState<{
@@ -26,7 +26,13 @@ export default function OperateWorkspace({
   const [errors, setErrors] = useState<AppError[]>([]);
   const [fixes, setFixes] = useState<AutoFixEntry[]>([]);
   const [redeploying, setRedeploying] = useState(false);
+  const [runbookMd, setRunbookMd] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'status' | 'errors' | 'fixes' | 'runbook' | 'checklist' | 'playbooks'>('status');
+
+  useEffect(() => {
+    if (!taskId) return;
+    getRunbook(taskId).then(({ runbookMd: md }) => setRunbookMd(md)).catch(() => {});
+  }, [taskId]);
 
   useEffect(() => {
     if (!taskId) return;
@@ -227,7 +233,7 @@ export default function OperateWorkspace({
 
         {activeTab === 'runbook' && (
           <pre className="whitespace-pre-wrap font-mono text-xs text-[var(--text-secondary)]">
-            {runbookUrl ? 'Loading runbook...' : 'No runbook generated yet'}
+            {runbookMd ?? (runbookUrl ? 'Fetching runbook...' : 'No runbook generated yet')}
           </pre>
         )}
       </div>
