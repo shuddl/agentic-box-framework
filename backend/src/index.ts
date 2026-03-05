@@ -37,6 +37,7 @@ import {
   createCheckoutSession,
   createBillingPortalSession,
   handleSubscriptionWebhook,
+  requirePlan,
 } from '../../features/payments/backend/subscription-service';
 
 export type Env = AppEnv;
@@ -5793,6 +5794,15 @@ async function handleCreateAutomationAgent(
   const access = await resolveTaskAccess(env, taskId, requestContext.userId);
   if (!access) return json(request, env, { error: 'Task not found' }, 404);
   if (!hasTaskRole(access, 'editor')) return json(request, env, { error: 'Insufficient permissions' }, 403);
+
+  // Gate: automation agents require Pro plan
+  const sub = await getOrCreateSubscription(env.DB as any, requestContext.userId);
+  try {
+    requirePlan('pro', sub);
+  } catch (e: unknown) {
+    const err = e as { code?: string; status?: number };
+    return json(request, env, { error: err.code ?? 'PRO_REQUIRED' }, err.status ?? 403);
+  }
 
   if (!env.ANTHROPIC_API_KEY) {
     return json(request, env, { error: 'ANTHROPIC_API_KEY not configured' }, 500);
