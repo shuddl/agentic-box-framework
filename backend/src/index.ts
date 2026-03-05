@@ -39,6 +39,13 @@ import {
   handleSubscriptionWebhook,
   requirePlan,
 } from '../../features/payments/backend/subscription-service';
+// M9.3 — Per-agent billing
+import {
+  enableAgentBilling,
+  disableAgentBilling,
+  getAgentSubscription,
+  type AgentPlanType,
+} from '../../features/payments/backend/agent-billing';
 
 export type Env = AppEnv;
 
@@ -388,6 +395,13 @@ export default {
       }
       if (path.match(/^\/api\/tasks\/[\w-]+\/automation-agents\/[^/]+\/run$/) && request.method === 'POST') {
         return handleRunAutomationAgent(request, path.split('/')[3], path.split('/')[5], env, requestContext);
+      }
+      // M9.3 — Per-agent billing routes
+      if (path.match(/^\/api\/tasks\/[\w-]+\/automation-agents\/[^/]+\/activate$/) && request.method === 'POST') {
+        return handleActivateAutomationAgent(request, path.split('/')[3], path.split('/')[5], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/automation-agents\/[^/]+\/subscription$/) && request.method === 'GET') {
+        return handleGetAutomationAgentSubscription(request, path.split('/')[3], path.split('/')[5], env, requestContext);
       }
 
       // POST /api/tasks/:id/publish — marks the app as published and returns its preview URL
@@ -5887,7 +5901,80 @@ async function handleDeleteAutomationAgent(
   await saveRuntimeJson(env, taskId, runtime);
 
   console.log(`automation_agent_deleted taskId=${taskId} agentId=${decodedJobId} removed=${before - runtime.jobs.length}`);
+
+  // Clean up billing row if it exists (null stripe — Stripe item removed via billing portal)
+  await disableAgentBilling(env.DB as any, null, { userId: requestContext.userId, taskId, jobId: decodedJobId });
+
   return json(request, env, { ok: true });
+}
+
+// POST /api/tasks/:id/automation-agents/:jobId/activate — M9.3 per-agent billing
+async function handleActivateAutomationAgent(
+  request: Request,
+  taskId: string,
+  jobId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+  if (!hasTaskRole(access, 'editor')) return json(request, env, { error: 'Insufficient permissions' }, 403);
+
+  let body: { planType?: string } = {};
+  try { body = await request.json() as { planType?: string }; } catch { /* ok */ }
+  const planType: AgentPlanType = (['agent_lite', 'agent_standard', 'agent_power'].includes(body.planType ?? ''))
+    ? (body.planType as AgentPlanType)
+    : 'agent_standard';
+
+  // Look up user's Stripe subscription ID
+  const sub = await getOrCreateSubscription(env.DB as any, requestContext.userId);
+  const stripeSubId = sub.stripe_subscription_id ?? null;
+
+  // Resolve price ID from env
+  const priceEnvMap: Record<AgentPlanType, string | undefined> = {
+    agent_lite: env.STRIPE_PRICE_AGENT_LITE,
+    agent_standard: env.STRIPE_PRICE_AGENT_STANDARD,
+    agent_power: env.STRIPE_PRICE_AGENT_POWER,
+  };
+  const stripePriceId = priceEnvMap[planType] || undefined;
+
+  let stripe = null;
+  if (env.STRIPE_SECRET_KEY) {
+    const { default: Stripe } = await import('stripe');
+    stripe = new Stripe(env.STRIPE_SECRET_KEY, {
+      apiVersion: '2025-02-24.acacia',
+      httpClient: Stripe.createFetchHttpClient(),
+    });
+  }
+
+  const decodedJobId = decodeURIComponent(jobId);
+  const agentSub = await enableAgentBilling(env.DB as any, stripe, {
+    userId: requestContext.userId,
+    taskId,
+    jobId: decodedJobId,
+    planType,
+    stripeSubscriptionId: stripeSubId,
+    stripePriceId,
+  });
+
+  console.log('agent_activated', { userId: requestContext.userId, taskId, jobId: decodedJobId, planType });
+  return json(request, env, { agentSubscription: agentSub });
+}
+
+// GET /api/tasks/:id/automation-agents/:jobId/subscription — M9.3 billing status
+async function handleGetAutomationAgentSubscription(
+  request: Request,
+  taskId: string,
+  jobId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const decodedJobId = decodeURIComponent(jobId);
+  const sub = await getAgentSubscription(env.DB as any, requestContext.userId, taskId, decodedJobId);
+  return json(request, env, { subscription: sub });
 }
 
 // GET /api/tasks/:id/automation-agents/:jobId/runs

@@ -3,6 +3,7 @@ main = "src/index.ts"
 compatibility_date = "2025-01-01"
 compatibility_flags = ["nodejs_compat"]
 
+
 workers_dev = true
 
 routes = [
@@ -46,6 +47,11 @@ CLERK_JWKS_URL = "https://clerk.box.j--a.net/.well-known/jwks.json"
 RELEASE_OWNER = "spencer@prettygood.work"
 ROLLBACK_OWNER = "spencer@prettygood.work"
 ADMIN_USER_ID = ""   # Set to your Clerk user ID: user_xxxxx
+# Per-agent billing price IDs — set after creating Stripe prices
+# Create prices in Stripe: $3/mo lite, $5/mo standard, $9/mo power, then paste IDs here
+STRIPE_PRICE_AGENT_LITE = ""
+STRIPE_PRICE_AGENT_STANDARD = ""
+STRIPE_PRICE_AGENT_POWER = ""
 
 # Add ANTHROPIC_API_KEY via: wrangler secret put ANTHROPIC_API_KEY
 # Add SECRETS_ENCRYPTION_KEY via: wrangler secret put SECRETS_ENCRYPTION_KEY

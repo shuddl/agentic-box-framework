@@ -39,6 +39,11 @@ export interface AppEnv {
   ADMIN_USER_ID?: string;
   // M9.1 — AppRuntime Durable Object for per-app background job execution
   APP_RUNTIME?: DurableObjectNamespace;
+  // M9.3 Per-agent billing price IDs (Stripe) — set after creating Stripe prices
+  // Create prices in Stripe: $3/mo lite, $5/mo standard, $9/mo power, then paste IDs here
+  STRIPE_PRICE_AGENT_LITE?: string;
+  STRIPE_PRICE_AGENT_STANDARD?: string;
+  STRIPE_PRICE_AGENT_POWER?: string;
 }
 
 export function parseAllowedOrigins(raw: string | undefined): string[] {
