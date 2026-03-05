@@ -1080,5 +1080,44 @@ export async function runAutomationAgent(
   );
 }
 
+// M9.3 — Per-agent billing
+export type AgentPlanType = 'agent_lite' | 'agent_standard' | 'agent_power';
+
+export interface AgentSubscription {
+  id: string;
+  user_id: string;
+  task_id: string;
+  job_id: string;
+  stripe_item_id: string | null;
+  plan_type: AgentPlanType;
+  status: 'active' | 'canceled' | 'pending';
+  created_at: string;
+}
+
+export async function activateAutomationAgent(
+  taskId: string,
+  jobId: string,
+  planType: AgentPlanType = 'agent_standard'
+): Promise<{ agentSubscription: AgentSubscription }> {
+  return request<{ agentSubscription: AgentSubscription }>(
+    `/api/tasks/${encodeURIComponent(taskId)}/automation-agents/${encodeURIComponent(jobId)}/activate`,
+    { method: 'POST', body: JSON.stringify({ planType }) }
+  );
+}
+
+export async function getAutomationAgentSubscription(
+  taskId: string,
+  jobId: string
+): Promise<AgentSubscription | null> {
+  try {
+    const data = await request<{ subscription: AgentSubscription | null }>(
+      `/api/tasks/${encodeURIComponent(taskId)}/automation-agents/${encodeURIComponent(jobId)}/subscription`
+    );
+    return data.subscription;
+  } catch {
+    return null;
+  }
+}
+
 export { API_BASE };
 export { USER_ID };
