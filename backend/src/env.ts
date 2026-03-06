@@ -54,6 +54,10 @@ export interface AppEnv {
   // Iteration 4 — Plausible analytics injection into generated apps
   // Set to the Plausible instance domain (e.g. plausible.io) to auto-inject analytics into each built app
   PLAUSIBLE_DOMAIN?: string;
+  // Iteration 6/7 — Cloudflare REST API credentials for D1 provisioning + Custom Hostname registration
+  CF_ACCOUNT_ID?: string;
+  CF_API_TOKEN?: string;
+  CF_ZONE_ID?: string;
 }
 
 export function parseAllowedOrigins(raw: string | undefined): string[] {
