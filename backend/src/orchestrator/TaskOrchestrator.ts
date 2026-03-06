@@ -6832,6 +6832,42 @@ Rules:
         return { success: verdict.passed, tokensUsed: 0, message: verdict.summary };
       }
 
+      if (step.action === 'stripe_generator') {
+        const { publishableKey, secretKey, productName, priceAmount } = step.parameters as {
+          publishableKey: string;
+          secretKey: string;
+          productName: string;
+          priceAmount: number | string;
+        };
+        const { StripeGenerator } = await import('./steps/StripeGenerator');
+        const gen = new StripeGenerator();
+
+        const previewId = this.state!.activePreviewId;
+        if (!previewId) {
+          return { success: false, tokensUsed: 0, message: 'No active preview — build_frontend must run before stripe_generator' };
+        }
+        const r2Prefix = `previews/${this.state!.userId}/${previewId}`;
+
+        const checkoutHtml = gen.generateCheckoutPage({
+          publishableKey,
+          productName,
+          priceAmount: Number(priceAmount),
+          currency: 'usd',
+        });
+        const workerCode = gen.generateWorkerEndpoint({ secretKey });
+
+        await this.appEnv.WORKSPACES.put(`${r2Prefix}/checkout.html`, checkoutHtml, {
+          httpMetadata: { contentType: 'text/html' },
+        });
+        await this.appEnv.WORKSPACES.put(`${r2Prefix}/_payment-handler.js`, workerCode, {
+          httpMetadata: { contentType: 'application/javascript' },
+        });
+
+        console.log('stripe_generator_complete', { taskId: this.state!.taskId, previewId, productName });
+        this.broadcast('stripe_generated', { message: 'Payment checkout added to your app.' });
+        return { success: true, tokensUsed: 0, message: 'Payment checkout added to your app.' };
+      }
+
       return {
         success: false,
         tokensUsed: 0,
