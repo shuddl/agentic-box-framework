@@ -406,3 +406,39 @@ export async function runGeminiPass(
     return files;
   }
 }
+
+// ---------------------------------------------------------------------------
+// Main entry point: run all five passes
+// ---------------------------------------------------------------------------
+
+export async function runBuildPipeline(params: BuildPipelineParams): Promise<BuildResult> {
+  params.broadcast('step_progress', { subStep: 'architecting' });
+
+  // Pass 1: Architect
+  const manifest = await runArchitectPass(params);
+
+  params.broadcast('step_progress', {
+    subStep: 'building',
+    totalFiles: manifest.length,
+    files: manifest.map(f => f.path),
+  });
+
+  // Pass 2: Builder
+  let files = await runBuilderPass(manifest, params);
+
+  // Pass 3: Validator
+  const initialIssues = runValidatorPass(files);
+
+  // Pass 4: Repair (if needed)
+  let remainingIssues: ValidationIssue[] = [];
+  if (initialIssues.length > 0) {
+    const repairResult = await runRepairPass(files, initialIssues, manifest, params);
+    files = repairResult.files;
+    remainingIssues = repairResult.remainingIssues;
+  }
+
+  // Pass 5: Gemini (non-blocking — runs regardless of remaining issues)
+  files = await runGeminiPass(files, manifest, params);
+
+  return { files, manifest, remainingIssues };
+}
