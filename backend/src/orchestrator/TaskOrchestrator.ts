@@ -4138,9 +4138,7 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
 
     const preview = await this.appEnv.DB.prepare(
       'SELECT id, r2_prefix, preview_url FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
-    )
-      .bind(this.state.taskId)
-      .first<{ id: string; r2_prefix: string; preview_url: string }>();
+    ).bind(this.state.taskId).first<{ id: string; r2_prefix: string; preview_url: string }>();
 
     if (!preview) {
       this.broadcast('output', { content: 'No preview found to update. Run a build first.' });
@@ -4157,222 +4155,192 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
     const previousManifestJson = JSON.stringify(manifest);
     const previousVersion = this.state.buildVersion;
 
-    // Load runtime config if it exists (means app has a backend API)
-    const runtimeObj = await this.appEnv.WORKSPACES.get(`${preview.r2_prefix}/_runtime.json`);
-    const runtimeConfig = runtimeObj ? await runtimeObj.json<RuntimeConfig>() : null;
+    // Load structured manifest for dependency graph
+    const structuredManifestObj = await this.appEnv.WORKSPACES.get(`${preview.r2_prefix}/_structured_manifest.json`);
+    const structuredManifest = structuredManifestObj
+      ? await structuredManifestObj.json<import('./topo-sort').ManifestFile[]>()
+      : Object.keys(manifest).map(path => ({ path, purpose: path, exports: [] as string[], dependencies: [] as string[], roughLineCount: 100 }));
 
-    // Snapshot current state as checkpoint before making changes
+    // Load runtime config
+    const runtimeObj = await this.appEnv.WORKSPACES.get(`${preview.r2_prefix}/_runtime.json`);
+    const runtimeConfig = runtimeObj ? await runtimeObj.text() : null;
+
+    // Snapshot current state as rollback checkpoint
     if (previousVersion > 0) {
       await this.appEnv.WORKSPACES.put(
         `${preview.r2_prefix}/_checkpoints/v${previousVersion}/_manifest.json`,
         previousManifestJson,
         { httpMetadata: { contentType: 'application/json' } }
       );
-      if (runtimeConfig) {
-        await this.appEnv.WORKSPACES.put(
-          `${preview.r2_prefix}/_checkpoints/v${previousVersion}/_runtime.json`,
-          JSON.stringify(runtimeConfig, null, 2),
-          { httpMetadata: { contentType: 'application/json' } }
-        );
-      }
     }
 
     this.broadcast('status', { status: 'executing', message: `Applying changes (v${previousVersion} → v${previousVersion + 1})...` });
 
-    const fileContext = Object.entries(manifest)
-      .map(([path, content]) => `--- ${path} ---\n${content}`)
-      .join('\n\n');
+    // --- Never-fail cascade for iterative updates ---
 
-    const runtimeContext = runtimeConfig
-      ? '\nRuntime config (backend API definition):\n' + JSON.stringify(runtimeConfig, null, 2) + '\n'
-      : '';
+    // Step 1: Classify which files need to change
+    const classifyPrompt = `You are deciding which files in a web application need to change based on a user request.
 
-    const runtimeRules = runtimeConfig
-      ? [
-          '- The app has a backend API defined by the runtime config above',
-          '- If the user\'s request requires data model changes (new tables, new columns, new endpoints), include a "runtimeChanges" field:',
-          '  {"runtimeChanges": {"addTables": [...], "addColumns": [{"table": "name", "column": {"name": "email", "type": "text"}}], "addEndpoints": [...]}}',
-          '- addTables: full TableDef objects (same shape as tables in runtime config)',
-          '- addColumns: {table, column} pairs where column is a ColumnDef',
-          '- addEndpoints: full EndpointDef objects',
-          '- If no data model changes are needed, omit the runtimeChanges field',
-          '- If the app uses fetch() for data, preserve all API calls and add new ones for new endpoints',
-          '- All forms must remain functional — data must save via fetch() API calls',
-        ].join('\n')
-      : [
-          '- If the app uses localStorage for data, preserve the data layer and all CRUD operations',
-          '- All forms must remain functional — data must save to localStorage on submit',
-        ].join('\n');
+FILES IN THE APP:
+${structuredManifest.map(f => `  ${f.path} — ${f.purpose}`).join('\n')}
 
-    const response = await this.claude(
-      `You are modifying an existing WORKING web application based on user feedback.
+USER REQUEST: "${comment}"
 
-Current files:
-${fileContext}
-${runtimeContext}
-User request: "${comment}"
+Return ONLY valid JSON — an array of file paths that need to change:
+["app.js", "styles.css"]
 
-Return ONLY valid JSON (no markdown, no backticks):
-{"changedFiles":[{"path":"styles.css","content":"/* full updated content */"}],"explanation":"Brief description of what changed"}
+Return the minimal set of files that DIRECTLY need to change. Include files that need new functionality, not files that merely import from them.`;
 
-RULES:
-- Only include files that ACTUALLY need to change
-- Return the COMPLETE file content for each changed file (not diffs)
-- Preserve all existing functionality that was not mentioned — do NOT break working features
-- Keep the same file structure and naming
-- You may add NEW files if the request requires them
-- If the app uses hash routing, preserve all routes and add new ones if needed
-${runtimeRules}`,
-      12000
-    );
-
+    let directlyAffected: string[] = [];
     try {
-      const result = this.parseJsonObject(response.text, 'iterative update response') as {
-        changedFiles?: Array<{ path: string; content: string }>;
-        explanation?: string;
-        runtimeChanges?: {
-          addTables?: TableDef[];
-          addColumns?: Array<{ table: string; column: ColumnDef }>;
-          addEndpoints?: EndpointDef[];
-        };
-      };
+      const classifyResp = await this.claude(classifyPrompt, 500);
+      const jsonText = classifyResp.text.replace(/^```(?:json)?\s*/m, '').replace(/\s*```\s*$/m, '').trim();
+      const parsed = JSON.parse(jsonText) as string[];
+      directlyAffected = parsed.filter(p => manifest[p]);
+    } catch {
+      // Fallback: treat all files as affected
+      directlyAffected = Object.keys(manifest);
+    }
 
-      const changedFiles = result.changedFiles || [];
-      if (changedFiles.length === 0) {
-        this.broadcast('output', { content: 'No changes needed for this request.' });
+    if (directlyAffected.length === 0) {
+      directlyAffected = Object.keys(manifest);
+    }
+
+    // Expand to full dependency chain (files that transitively depend on affected files)
+    const allPaths = new Set(Object.keys(manifest));
+    const affected = new Set(directlyAffected);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const file of structuredManifest) {
+        if (!affected.has(file.path) && file.dependencies.some((d: string) => affected.has(d))) {
+          affected.add(file.path);
+          changed = true;
+        }
+      }
+    }
+
+    const affectedPaths = [...affected].filter(p => allPaths.has(p));
+    this.broadcast('step_progress', { subStep: 'update_classifying', affectedFiles: affectedPaths });
+
+    // Attempt 1: regenerate affected dependency chain using build pipeline
+    // Attempt 2: regenerate all files
+    // Attempt 3: regenerate all files with simplified instruction
+    const prd = this.state.intakeState?.canonicalPrd;
+    const prdJson = prd ? JSON.stringify({ productName: prd.productName, oneLiner: prd.oneLiner, pages: prd.pages }) : (this.state.canonicalPrd ?? '');
+
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        // For attempt 2+, use all files rather than just the affected chain
+        const filesToRegenerate = attempt === 1 ? affectedPaths : Object.keys(manifest);
+        const unchangedFiles = Object.fromEntries(
+          Object.entries(manifest).filter(([p]) => !filesToRegenerate.includes(p))
+        );
+
+        // Re-generate each affected file with the update instruction incorporated
+        const regeneratedFiles: Record<string, string> = { ...unchangedFiles };
+
+        const updateInstruction = attempt === 3
+          ? `Apply the simplest possible version of: ${comment}`
+          : comment;
+
+        for (let i = 0; i < filesToRegenerate.length; i += 6) {
+          const batch = filesToRegenerate.slice(i, i + 6);
+          const results = await Promise.all(
+            batch.map(async (filePath) => {
+              const file = structuredManifest.find(f => f.path === filePath);
+              const depContents: Record<string, string> = {};
+              if (file) {
+                for (const dep of file.dependencies) {
+                  if (regeneratedFiles[dep]) depContents[dep] = regeneratedFiles[dep];
+                  else if (manifest[dep]) depContents[dep] = manifest[dep];
+                }
+              }
+              const prompt = `You are modifying ONE file in a web application based on user feedback.
+
+FILE: ${filePath}
+CURRENT CONTENT:
+${manifest[filePath] || ''}
+
+USER CHANGE REQUEST: "${updateInstruction}"
+
+${Object.keys(depContents).length > 0 ? `DEPENDENCY CONTENTS (for reference):
+${Object.entries(depContents).map(([p, c]) => `--- ${p} ---\n${c}`).join('\n\n')}` : ''}
+
+${runtimeConfig ? `RUNTIME CONFIG (backend API):\n${runtimeConfig}` : ''}
+
+Return ONLY the complete updated file content. No explanation, no markdown fences.`;
+              const resp = await this.claude(prompt, 16000);
+              return { path: filePath, content: resp.text };
+            })
+          );
+          for (const { path, content } of results) {
+            regeneratedFiles[path] = content;
+          }
+        }
+
+        // Validate the updated files
+        const { validateStructure } = await import('./structural-validator');
+        const issues = validateStructure(regeneratedFiles, []);
+
+        if (issues.length > 0 && attempt < 3) {
+          console.log('iterate_cascade', { taskId: this.state.taskId, attempt, issues: issues.length });
+          this.broadcast('output', { content: `Retrying update with wider scope (attempt ${attempt + 1})...` });
+          continue;
+        }
+
+        // Write updated files to R2
+        for (const [filePath, content] of Object.entries(regeneratedFiles)) {
+          const safePath = filePath.split('/').filter(s => s !== '.' && s !== '..' && s !== '').join('/');
+          if (!safePath) continue;
+          await this.appEnv.WORKSPACES.put(`${preview.r2_prefix}/${safePath}`, content, {
+            httpMetadata: { contentType: this.mimeType(safePath) },
+          });
+          manifest[safePath] = content;
+        }
+
+        const newVersion = previousVersion + 1;
+        this.state.buildVersion = newVersion;
+        const newManifestJson = JSON.stringify(manifest);
+        await this.appEnv.WORKSPACES.put(`${preview.r2_prefix}/_manifest.json`, newManifestJson, {
+          httpMetadata: { contentType: 'application/json' },
+        });
+        await this.appEnv.WORKSPACES.put(
+          `${preview.r2_prefix}/_checkpoints/v${newVersion}/_manifest.json`,
+          newManifestJson,
+          { httpMetadata: { contentType: 'application/json' } }
+        );
+        await this.persist();
+
+        console.log('iterate_complete', { taskId: this.state.taskId, version: newVersion, filesChanged: affectedPaths.length, attempt });
+
+        this.broadcast('preview_updated', {
+          previewUrl: preview.preview_url,
+          changedFiles: affectedPaths,
+          explanation: `Applied: ${comment}`,
+          version: newVersion,
+        });
+        this.broadcast('output', { content: `v${newVersion}: ${comment}` });
         this.broadcast('status', { status: 'completed' });
         return;
-      }
 
-      for (const file of changedFiles) {
-        const safePath = file.path
-          .split('/')
-          .filter((s) => s !== '.' && s !== '..' && s !== '')
-          .join('/');
-        if (!safePath) continue;
-        await this.appEnv.WORKSPACES.put(`${preview.r2_prefix}/${safePath}`, file.content, {
-          httpMetadata: { contentType: this.mimeType(safePath) },
-        });
-        manifest[safePath] = file.content;
-      }
-
-      const newManifestJson = JSON.stringify(manifest);
-      await this.appEnv.WORKSPACES.put(`${preview.r2_prefix}/_manifest.json`, newManifestJson, {
-        httpMetadata: { contentType: 'application/json' },
-      });
-
-      // Apply runtime changes if Claude returned them
-      if (runtimeConfig && result.runtimeChanges) {
-        const changes = result.runtimeChanges as {
-          addTables?: TableDef[];
-          addColumns?: Array<{ table: string; column: ColumnDef }>;
-          addEndpoints?: EndpointDef[];
-        };
-
-        // Collect all DDL statements for atomic execution
-        const ddlStatements: D1PreparedStatement[] = [];
-
-        // Add new tables
-        if (changes.addTables?.length) {
-          for (const table of changes.addTables) {
-            runtimeConfig.tables.push(table);
-            const sql = generateCreateStatements({ ...runtimeConfig, tables: [table] })[0];
-            ddlStatements.push(this.appEnv.DB.prepare(sql));
+      } catch (err) {
+        if (attempt === 3) {
+          // Final fallback: restore checkpoint
+          if (previousVersion > 0) {
+            await this.restoreCheckpoint(preview.r2_prefix, previousVersion);
+            this.broadcast('version_rollback', {
+              previewUrl: preview.preview_url,
+              rolledBackTo: previousVersion,
+              reason: `Update failed after 3 attempts: ${err instanceof Error ? err.message : 'unknown'}`,
+            });
+            this.broadcast('output', { content: `Update could not be applied — your v${previousVersion} app is intact.` });
           }
+          this.broadcast('status', { status: 'completed' });
+          return;
         }
-
-        // Add new columns
-        if (changes.addColumns?.length) {
-          for (const { table, column } of changes.addColumns) {
-            const tableDef = runtimeConfig.tables.find(t => t.name === table);
-            if (tableDef) {
-              tableDef.columns.push(column);
-              const prefixedTable = prefixTable(runtimeConfig.appId, table);
-              ddlStatements.push(
-                this.appEnv.DB.prepare(
-                  `ALTER TABLE "${prefixedTable}" ADD COLUMN "${column.name}" ${column.type.toUpperCase()}${column.notNull ? ' NOT NULL DEFAULT ""' : ''}`
-                )
-              );
-            }
-          }
-        }
-
-        // Add new endpoints (no DDL needed)
-        if (changes.addEndpoints?.length) {
-          runtimeConfig.endpoints.push(...changes.addEndpoints);
-        }
-
-        // Execute all DDL atomically
-        if (ddlStatements.length > 0) {
-          await this.appEnv.DB.batch(ddlStatements);
-        }
-
-        // Save updated runtime config
-        await this.appEnv.WORKSPACES.put(
-          `${preview.r2_prefix}/_runtime.json`,
-          JSON.stringify(runtimeConfig, null, 2),
-          { httpMetadata: { contentType: 'application/json' } }
-        );
-
-        console.log('iterate_runtime_updated', {
-          taskId: this.state.taskId,
-          addedTables: changes.addTables?.length || 0,
-          addedColumns: changes.addColumns?.length || 0,
-          addedEndpoints: changes.addEndpoints?.length || 0,
-        });
+        console.log('iterate_attempt_error', { attempt, error: err instanceof Error ? err.message : 'unknown' });
       }
-
-      // Increment version and save new checkpoint
-      this.state.buildVersion += 1;
-      const newVersion = this.state.buildVersion;
-      await this.appEnv.WORKSPACES.put(
-        `${preview.r2_prefix}/_checkpoints/v${newVersion}/_manifest.json`,
-        newManifestJson,
-        { httpMetadata: { contentType: 'application/json' } }
-      );
-      if (runtimeConfig) {
-        await this.appEnv.WORKSPACES.put(
-          `${preview.r2_prefix}/_checkpoints/v${newVersion}/_runtime.json`,
-          JSON.stringify(runtimeConfig, null, 2),
-          { httpMetadata: { contentType: 'application/json' } }
-        );
-      }
-      await this.persist();
-
-      console.log('iterate_checkpoint_saved', { taskId: this.state.taskId, version: newVersion, changedFiles: changedFiles.length });
-
-      this.broadcast('preview_updated', {
-        previewUrl: preview.preview_url,
-        changedFiles: changedFiles.map((f) => f.path),
-        explanation: result.explanation,
-        version: newVersion,
-      });
-
-      this.broadcast('output', {
-        content: `v${newVersion}: ${result.explanation || `Updated ${changedFiles.length} file(s).`}`,
-      });
-
-      this.broadcast('status', { status: 'completed' });
-    } catch (err) {
-      // Rollback to previous version on failure
-      console.log('iterate_rollback', { taskId: this.state.taskId, version: previousVersion, error: err instanceof Error ? err.message : 'unknown' });
-
-      if (previousVersion > 0) {
-        await this.restoreCheckpoint(preview.r2_prefix, previousVersion);
-        this.broadcast('version_rollback', {
-          previewUrl: preview.preview_url,
-          rolledBackTo: previousVersion,
-          reason: `Update failed: ${err instanceof Error ? err.message : 'Parse error'}`,
-        });
-        this.broadcast('output', {
-          content: `Update failed — rolled back to v${previousVersion}. Your app is unchanged.`,
-        });
-      } else {
-        this.broadcast('error', {
-          error: `Failed to apply changes: ${err instanceof Error ? err.message : 'Parse error'}`,
-        });
-      }
-      this.broadcast('status', { status: 'completed' });
     }
   }
 
