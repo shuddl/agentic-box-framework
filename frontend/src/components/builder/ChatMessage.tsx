@@ -16,6 +16,8 @@ interface ChatMessageProps {
 export default function ChatMessage({ message }: ChatMessageProps) {
   const updateMessage = useStore((s) => s.updateMessage);
   const completeHumanTask = useStore((s) => s.completeHumanTask);
+  const addProject = useStore((s) => s.addProject);
+  const setSelectedProject = useStore((s) => s.setSelectedProject);
   const [approving, setApproving] = useState(false);
   const [intakeSubmitting, setIntakeSubmitting] = useState(false);
   const [stripeClientSecret, setStripeClientSecret] = useState<string | null>(null);
@@ -316,32 +318,63 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     const handleApprovePlan = async () => {
       if (message.approvalStatus === 'approved') return;
       try {
-        await createGoal(message.content, message.content.slice(0, 60), 'build');
+        const res = await createGoal(message.content, message.content.slice(0, 60), 'build');
         updateMessage(message.projectId, message.id, { approvalStatus: 'approved' });
+        // Navigate to the new build project so user sees it running
+        addProject({
+          id: res.id,
+          title: message.content.slice(0, 80),
+          description: message.content,
+          type: 'build',
+          status: 'queued',
+          progress: 0,
+          currentStep: '',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+        setSelectedProject(res.id);
       } catch { /* ignore */ }
     };
     return (
       <div className="animate-message-enter flex justify-start">
-        <div className="bg-[#111] border border-[#333] rounded-xl p-4 my-2 max-w-[85%]">
-          <p className="text-[#aaa] text-sm mb-3">{reviewMsg ?? 'Review your plan below.'}</p>
-          <ol className="space-y-1 mb-4">
-            {plan.steps.map((step, i) => (
-              <li key={i} className="text-[#888] text-xs font-mono flex gap-2">
-                <span className="text-[#555]">{i + 1}.</span>
-                <span>{step.description}</span>
-              </li>
-            ))}
-          </ol>
-          {message.approvalStatus !== 'approved' ? (
-            <button
-              onClick={handleApprovePlan}
-              className="bg-[#22c55e] hover:bg-[#16a34a] text-black font-mono text-sm font-semibold py-2 px-4 rounded-lg transition-colors"
-            >
-              Approve and Build
-            </button>
-          ) : (
-            <span className="font-mono text-xs text-[#22c55e]">Build started</span>
-          )}
+        <div className="w-full max-w-[520px] border-2 border-[var(--border)] bg-[var(--bg-secondary)] overflow-hidden">
+          <div className="flex items-center gap-2 border-b-2 border-[var(--border)] px-4 py-3">
+            <div className="h-2 w-2 bg-[var(--accent)]" />
+            <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)]">
+              Plan preview
+            </span>
+            <span className="ml-auto font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--text-tertiary)]">
+              No changes made yet
+            </span>
+          </div>
+          <div className="p-4 space-y-3">
+            <p className="font-mono text-[11px] text-[var(--text-secondary)]">
+              {reviewMsg ?? 'Review your plan below.'}
+            </p>
+            <ol className="space-y-1.5">
+              {plan.steps.map((step, i) => (
+                <li key={i} className="flex gap-3 font-mono text-[11px] text-[var(--text-secondary)]">
+                  <span className="text-[var(--text-tertiary)] shrink-0">{i + 1}.</span>
+                  <span>{step.description}</span>
+                </li>
+              ))}
+            </ol>
+            {message.approvalStatus !== 'approved' ? (
+              <button
+                onClick={handleApprovePlan}
+                className="w-full border-2 border-[var(--border-strong)] bg-[var(--accent)] py-2.5 font-mono text-xs uppercase tracking-[0.15em] text-white transition-all hover:bg-[var(--accent-hover)]"
+              >
+                Approve and Build
+              </button>
+            ) : (
+              <div className="flex items-center gap-2">
+                <div className="h-2 w-2 bg-[var(--success)]" />
+                <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--success)]">
+                  Build started
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     );

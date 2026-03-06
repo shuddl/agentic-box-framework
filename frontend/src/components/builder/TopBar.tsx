@@ -32,6 +32,7 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
 
   const [rollingBack, setRollingBack] = useState(false);
   const [showCollab, setShowCollab] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
   // Settings dropdown (email notifications panel — Wave 2B M6)
   const [showSettings, setShowSettings] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
@@ -95,6 +96,19 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
       // Publish error — silently degrade; user can retry
     } finally {
       setPublishing(false);
+    }
+  };
+
+  const handleShare = () => {
+    const url = liveUrl ?? previewUrl;
+    if (url) {
+      navigator.clipboard.writeText(url).then(() => {
+        setShareCopied(true);
+        setTimeout(() => setShareCopied(false), 2000);
+      }).catch(() => {});
+    } else {
+      // No URL yet — open collaboration modal as fallback
+      setShowCollab(true);
     }
   };
 
@@ -326,9 +340,10 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
       <div className="flex items-center gap-3">
         {selectedProjectId && (
           <button
-            onClick={() => setShowCollab(true)}
+            onClick={handleShare}
             className="flex items-center gap-1.5 border border-[var(--border)] px-3 py-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] active:scale-95"
-            aria-label="Share project"
+            aria-label="Copy app link"
+            title={liveUrl || previewUrl ? 'Copy app link to clipboard' : 'Share project'}
           >
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
               <circle cx="8" cy="2" r="1.5" stroke="currentColor" strokeWidth="1" />
@@ -336,7 +351,7 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
               <circle cx="8" cy="8" r="1.5" stroke="currentColor" strokeWidth="1" />
               <path d="M3.4 4.3L6.6 2.7M3.4 5.7L6.6 7.3" stroke="currentColor" strokeWidth="0.9" />
             </svg>
-            Share
+            {shareCopied ? 'Copied!' : 'Share'}
           </button>
         )}
 

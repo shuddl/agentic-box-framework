@@ -4,8 +4,7 @@ import { useCallback, useState } from 'react';
 import { useStore } from '@/store';
 import { useSplitPane } from '@/hooks/useSplitPane';
 import { useStreamToChat } from '@/hooks/useStreamToChat';
-import { createGoal, createGoalComment, sendIntakeAction } from '@/lib/api';
-import type { GoalType } from '@/types';
+import { createGoalComment, sendIntakeAction } from '@/lib/api';
 import TopBar from './TopBar';
 import ChatPane from './ChatPane';
 import PreviewPane from './PreviewPane';
@@ -63,7 +62,7 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
   const isActive = project && !['completed', 'failed'].includes(project.status);
 
   const handleSend = useCallback(
-    async (message: string, goalType?: GoalType) => {
+    async (message: string) => {
       if (!selectedProjectId) return;
 
       addMessage(selectedProjectId, {
@@ -73,14 +72,6 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
         content: message,
         timestamp: new Date().toISOString(),
       });
-
-      // Plan-only mode: create a fresh task that stops after generating the plan
-      if (goalType === 'plan_only') {
-        try {
-          await createGoal(message, 'Plan: ' + message.slice(0, 60), 'plan_only');
-        } catch { /* ignore */ }
-        return;
-      }
 
       // During intake/planning, route through intake endpoint for conversational flow
       const isIntakePhase = project?.status === 'planning' || project?.status === 'queued';
@@ -93,6 +84,15 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
           await createGoalComment(selectedProjectId, message, 'note').catch(() => {});
         }
       } else {
+        // Add immediate acknowledgment so user knows the request was received
+        addMessage(selectedProjectId, {
+          id: `ack_${Date.now()}`,
+          projectId: selectedProjectId,
+          type: 'assistant',
+          content: 'Got it — updating your app...',
+          timestamp: new Date().toISOString(),
+        });
+
         try {
           await createGoalComment(selectedProjectId, message, 'note');
         } catch {
