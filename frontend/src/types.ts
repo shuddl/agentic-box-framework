@@ -270,6 +270,26 @@ export interface ChatMessage {
   timestamp: string;
 }
 
+export interface IntakeQuestionOption {
+  id: string;
+  label: string;
+  description?: string;
+}
+
+export interface IntakeQuestion {
+  id: string;
+  question: string;
+  type: 'philosophy' | 'single_choice' | 'multi_choice' | 'freeform';
+  required?: boolean;
+  options?: IntakeQuestionOption[];
+}
+
+export interface IntakeAnswer {
+  questionId: string;
+  selectedOption: string;
+  freeformNote?: string;
+}
+
 export interface ConsultantState {
   phase: string;
   requirements: Record<string, unknown>;
