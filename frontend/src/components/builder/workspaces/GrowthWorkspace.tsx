@@ -40,6 +40,8 @@ export default function GrowthWorkspace({
   const [selectedExp, setSelectedExp] = useState<number>(0);
   const [analytics, setAnalytics] = useState<TaskAnalytics | null>(null);
   const [fetchedExperiments, setFetchedExperiments] = useState<GrowthExperiment[]>([]);
+  const [statusOverrides, setStatusOverrides] = useState<Record<number, string>>({});
+  const [copiedExp, setCopiedExp] = useState<number | null>(null);
 
   useEffect(() => {
     if (!taskId) return;
@@ -204,15 +206,47 @@ export default function GrowthWorkspace({
                 <div className="mt-2 flex gap-2">
                   <span
                     className={`border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.1em] ${
-                      exp.status === 'run_this_week'
-                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                        : exp.status === 'ready'
-                          ? 'border-[var(--success)] bg-[var(--success-soft)] text-[var(--success)]'
-                          : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-tertiary)]'
+                      (statusOverrides[i] ?? exp.status) === 'running'
+                        ? 'border-[var(--success)] bg-[var(--success-soft)] text-[var(--success)]'
+                        : (statusOverrides[i] ?? exp.status) === 'run_this_week'
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : (statusOverrides[i] ?? exp.status) === 'ready'
+                            ? 'border-[var(--success)] bg-[var(--success-soft)] text-[var(--success)]'
+                            : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-tertiary)]'
                     }`}
                   >
-                    {exp.status.replace(/_/g, ' ')}
+                    {(statusOverrides[i] ?? exp.status).replace(/_/g, ' ')}
                   </span>
+                </div>
+                {/* Action row */}
+                <div className="mt-2 flex gap-2 border-t border-[var(--border)] pt-2">
+                  {(statusOverrides[i] ?? exp.status) !== 'running' ? (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setStatusOverrides(s => ({ ...s, [i]: 'running' })); }}
+                      className="font-mono text-[9px] uppercase tracking-[0.1em] px-2 py-1 border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors"
+                    >
+                      Mark as Running
+                    </button>
+                  ) : (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setStatusOverrides(s => ({ ...s, [i]: 'run_this_week' })); }}
+                      className="font-mono text-[9px] uppercase tracking-[0.1em] px-2 py-1 border border-[var(--success)] text-[var(--success)] hover:bg-[var(--success)]/10 transition-colors"
+                    >
+                      ✓ Running — Mark done
+                    </button>
+                  )}
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const brief = `Experiment: ${exp.title}\nHypothesis: ${exp.hypothesis}\nMetric: ${exp.primaryMetric}\nTarget: ${exp.targetValue} (from ${exp.baselineValue})`;
+                      navigator.clipboard.writeText(brief).catch(() => {});
+                      setCopiedExp(i);
+                      setTimeout(() => setCopiedExp(null), 1500);
+                    }}
+                    className="font-mono text-[9px] uppercase tracking-[0.1em] px-2 py-1 border border-[var(--border)] text-[var(--text-tertiary)] hover:border-[var(--border-hover)] hover:text-[var(--text-secondary)] transition-colors"
+                  >
+                    {copiedExp === i ? 'Copied!' : 'Copy brief'}
+                  </button>
                 </div>
               </button>
             ))}

@@ -218,7 +218,7 @@ export function useStreamToChat(projectId: string | null) {
         addMessage(projectId, {
           id: makeId(),
           projectId,
-          type: 'assistant',
+          type: 'completion',
           content: 'Your build is complete.',
           hasPdf: true,
           taskIdForPdf: projectId,
@@ -365,6 +365,7 @@ export function useStreamToChat(projectId: string | null) {
           buildApproval: {
             message: data.message,
             totalSteps: data.totalSteps,
+            steps: (data as { plan?: { steps?: Array<{ description: string; action: string }> } }).plan?.steps ?? [],
           },
           approvalStatus: 'pending',
           timestamp: new Date().toISOString(),

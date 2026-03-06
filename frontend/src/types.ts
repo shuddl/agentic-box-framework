@@ -220,7 +220,8 @@ export type ChatMessageType =
   | 'intake_prd_review'
   | 'build_approval'
   | 'phase_checkpoint'
-  | 'plan_review';
+  | 'plan_review'
+  | 'completion';
 
 export interface BuildStep {
   id: string;
@@ -258,6 +259,7 @@ export interface ChatMessage {
   buildApproval?: {
     message: string;
     totalSteps: number;
+    steps?: Array<{ description: string; action: string }>;
   };
   // Plan review (plan_only mode)
   planReview?: {

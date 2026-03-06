@@ -4,6 +4,7 @@ import type { ChatMessage as ChatMessageType } from '@/types';
 import BuildProgress from './BuildProgress';
 import IntakePrdReview from './intake/IntakePrdReview';
 import PhaseCheckpoint from './intake/PhaseCheckpoint';
+import PostBuildCallout from './PostBuildCallout';
 import StripeWrapper from './StripeWrapper';
 import { completeHumanTask as completeHumanTaskApi, createGoal, sendIntakeAction, createPaymentIntent } from '@/lib/api';
 import { useStore } from '@/store';
@@ -18,6 +19,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
   const completeHumanTask = useStore((s) => s.completeHumanTask);
   const addProject = useStore((s) => s.addProject);
   const setSelectedProject = useStore((s) => s.setSelectedProject);
+  const storePreviewUrl = useStore((s) => s.previewUrl);
   const [approving, setApproving] = useState(false);
   const [intakeSubmitting, setIntakeSubmitting] = useState(false);
   const [stripeClientSecret, setStripeClientSecret] = useState<string | null>(null);
@@ -285,6 +287,21 @@ export default function ChatMessage({ message }: ChatMessageProps) {
                 {message.buildApproval.totalSteps} steps planned
               </p>
             )}
+            {message.buildApproval.steps && message.buildApproval.steps.length > 0 && (
+              <ol className="space-y-1 border-t border-[var(--border)] pt-3">
+                {message.buildApproval.steps.slice(0, 6).map((step, i) => (
+                  <li key={i} className="flex gap-3 font-mono text-[10px] text-[var(--text-secondary)]">
+                    <span className="text-[var(--text-tertiary)] shrink-0">{i + 1}.</span>
+                    <span>{step.description}</span>
+                  </li>
+                ))}
+                {message.buildApproval.steps.length > 6 && (
+                  <li className="font-mono text-[9px] text-[var(--text-tertiary)]">
+                    +{message.buildApproval.steps.length - 6} more steps...
+                  </li>
+                )}
+              </ol>
+            )}
             <button
               onClick={handleBuildApprove}
               disabled={intakeSubmitting}
@@ -376,6 +393,28 @@ export default function ChatMessage({ message }: ChatMessageProps) {
             )}
           </div>
         </div>
+      </div>
+    );
+  }
+
+  // Build completion callout — shown when build finishes
+  if (message.type === 'completion') {
+    return (
+      <div className="animate-message-enter">
+        <PostBuildCallout taskId={message.projectId} previewUrl={storePreviewUrl} />
+        {message.hasPdf && message.taskIdForPdf && (
+          <div className="flex justify-start mt-2">
+            <a
+              href={`${process.env.NEXT_PUBLIC_API_URL}/api/tasks/${message.taskIdForPdf}/proposal-pdf`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-2 border border-[var(--border)] bg-[var(--surface)] px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
+            >
+              <span>↓</span>
+              Download plan PDF
+            </a>
+          </div>
+        )}
       </div>
     );
   }
