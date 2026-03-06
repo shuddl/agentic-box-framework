@@ -41,7 +41,7 @@ export default function OperateWorkspace({
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
-      try { localStorage.setItem(`checklist-${taskId}`, JSON.stringify([...next])); } catch {}
+      try { localStorage.setItem(`checklist-${taskId}`, JSON.stringify(Array.from(next))); } catch {}
       return next;
     });
   };

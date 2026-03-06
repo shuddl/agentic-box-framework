@@ -1,29 +1,105 @@
 'use client';
 
+import { useState } from 'react';
 import { useStore } from '@/store';
 
 interface PostBuildCalloutProps {
-  taskId: string;
+  taskId?: string;
   previewUrl?: string | null;
 }
 
-export default function PostBuildCallout({ previewUrl }: Pick<PostBuildCalloutProps, 'previewUrl'>) {
+interface AddOnCard {
+  id: string;
+  headline: string;
+  subhead: string;
+  price: string;
+  cta: string;
+}
+
+const ADD_ON_CARDS: AddOnCard[] = [
+  {
+    id: 'custom-domain',
+    headline: 'Custom domain',
+    subhead: 'Launch at yourbrand.com instead of the preview URL.',
+    price: '$19/mo',
+    cta: 'Connect domain',
+  },
+  {
+    id: 'real-database',
+    headline: 'Save your data',
+    subhead: 'Your data lives in your browser right now — upgrade to keep it permanently.',
+    price: '$19/mo',
+    cta: 'Upgrade storage',
+  },
+  {
+    id: 'payments',
+    headline: 'Accept payments',
+    subhead: 'Add a Stripe checkout to your app in 10 minutes.',
+    price: '$29/mo',
+    cta: 'Add payments',
+  },
+];
+
+export default function PostBuildCallout({ previewUrl }: PostBuildCalloutProps) {
   const setActiveModule = useStore((s) => s.setActiveModule);
+  const [clickedAddon, setClickedAddon] = useState<string | null>(null);
 
   return (
     <div className="animate-message-enter flex justify-start w-full">
-      <div className="w-full max-w-[520px] border-2 border-[var(--accent)] bg-[var(--accent-soft)] overflow-hidden">
+      <div className="w-full max-w-[560px] border-2 border-[var(--accent)] bg-[var(--accent-soft)] overflow-hidden">
+        {/* Header */}
         <div className="flex items-center gap-2 border-b-2 border-[var(--accent)]/40 px-4 py-3">
           <div className="h-2 w-2 bg-[var(--accent)]" />
           <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--accent)]">
             Build complete
           </span>
         </div>
-        <div className="p-4 space-y-3">
+
+        <div className="p-4 space-y-4">
           <p className="font-mono text-[11px] text-[var(--text-secondary)]">
-            Your app is live in the preview. What would you like to do next?
+            Your app is live. Here&apos;s how to make it real.
           </p>
+
+          {/* Add-on upsell cards */}
           <div className="flex flex-col gap-2">
+            {ADD_ON_CARDS.map((card) => (
+              <div
+                key={card.id}
+                className="flex items-start justify-between gap-3 border border-[var(--border)] bg-[var(--bg-primary)] px-3 py-2.5"
+              >
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-baseline gap-2">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-primary)]">
+                      {card.headline}
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--accent)]">
+                      {card.price}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 font-mono text-[9px] text-[var(--text-tertiary)] leading-relaxed">
+                    {card.subhead}
+                  </p>
+                  {clickedAddon === card.id && (
+                    <p className="mt-1 font-mono text-[9px] text-[var(--accent)]">
+                      Available soon — upgrade to Pro to unlock add-ons.
+                    </p>
+                  )}
+                </div>
+                <button
+                  onClick={() => setClickedAddon(card.id)}
+                  className="shrink-0 border border-[var(--border)] px-2.5 py-1 font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
+                >
+                  {card.cta}
+                </button>
+              </div>
+            ))}
+          </div>
+
+          {/* Divider */}
+          <div className="border-t border-[var(--border)]" />
+
+          {/* Navigation buttons */}
+          <div className="flex flex-col gap-1.5">
             {previewUrl && (
               <a
                 href={previewUrl}
