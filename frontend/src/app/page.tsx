@@ -3,14 +3,17 @@
 import { useStore } from '@/store';
 import HomeView from '@/components/home/HomeView';
 import BuilderView from '@/components/builder/BuilderView';
+import LandingPage from '@/components/landing/LandingPage';
 import { ClerkTokenBridge } from '@/components/ClerkTokenBridge';
-import { SignedIn, SignedOut, RedirectToSignIn, useAuth } from '@clerk/nextjs';
+import { SignedIn, SignedOut, useAuth } from '@clerk/nextjs';
+import { useRouter } from 'next/navigation';
 
 const clerkEnabled = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
 
 function AuthGatedApp() {
   const { isLoaded } = useAuth();
   const selectedProjectId = useStore((s) => s.selectedProjectId);
+  const router = useRouter();
 
   if (!isLoaded) {
     return (
@@ -31,7 +34,8 @@ function AuthGatedApp() {
         )}
       </SignedIn>
       <SignedOut>
-        <RedirectToSignIn />
+        {/* Public marketing landing page — signed-out users see this first */}
+        <LandingPage onGetStarted={() => router.push('/sign-in')} />
       </SignedOut>
     </>
   );
