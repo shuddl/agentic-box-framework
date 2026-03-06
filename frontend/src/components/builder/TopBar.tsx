@@ -280,6 +280,43 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
                 </svg>
                 Panel
               </button>
+
+              {/* Grow workspace toggle */}
+              <button
+                onClick={() => setActiveModule(activeModule === 'growth_lab' ? 'default' : 'growth_lab')}
+                className={`
+                  flex items-center gap-1.5 px-3 py-1 font-mono text-[10px] uppercase tracking-[0.15em] border-y border-r transition-all
+                  ${activeModule === 'growth_lab'
+                    ? 'border-[var(--border-strong)] bg-[var(--accent)] text-white'
+                    : 'border-[var(--border)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }
+                `}
+                title="Get Users — Growth experiments and landing pages"
+              >
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                  <path d="M1 9L5 2l4 7H1z" stroke="currentColor" strokeWidth="1" strokeLinecap="square" />
+                </svg>
+                Grow
+              </button>
+
+              {/* Operate workspace toggle */}
+              <button
+                onClick={() => setActiveModule(activeModule === 'deploy_operate' ? 'default' : 'deploy_operate')}
+                className={`
+                  flex items-center gap-1.5 px-3 py-1 font-mono text-[10px] uppercase tracking-[0.15em] border-y border-r transition-all
+                  ${activeModule === 'deploy_operate'
+                    ? 'border-[var(--border-strong)] bg-[var(--accent)] text-white'
+                    : 'border-[var(--border)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }
+                `}
+                title="Run It — Monitoring, runbooks, and maintenance"
+              >
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                  <rect x="0.5" y="0.5" width="9" height="9" stroke="currentColor" strokeWidth="1" />
+                  <path d="M0.5 3.5h9M3.5 3.5v6" stroke="currentColor" strokeWidth="1" />
+                </svg>
+                Operate
+              </button>
             </div>
           </>
         )}

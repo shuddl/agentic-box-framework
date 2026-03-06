@@ -18,10 +18,10 @@ interface ChatInputProps {
   showGhostText?: boolean;
 }
 
-const GOAL_TYPES: { key: GoalType; label: string }[] = [
-  { key: 'build', label: 'Build' },
-  { key: 'grow', label: 'Grow' },
-  { key: 'operate', label: 'Operate' },
+const GOAL_TYPES: { key: GoalType; label: string; description: string }[] = [
+  { key: 'build', label: 'Create App', description: 'Turn your idea into a working web app' },
+  { key: 'grow', label: 'Get Users', description: 'Landing pages, A/B tests, marketing copy' },
+  { key: 'operate', label: 'Run It', description: 'Monitoring, runbooks, maintenance automation' },
 ];
 
 export default function ChatInput({
@@ -169,6 +169,7 @@ export default function ChatInput({
             {/* Plan toggle */}
             <button
               onClick={() => setPlanMode(!planMode)}
+              title="Review the build plan before anything starts"
               className={`
                 flex h-7 items-center gap-1 px-2 border font-mono text-[10px] uppercase tracking-[0.15em] transition-all active:scale-95
                 ${planMode
@@ -177,27 +178,33 @@ export default function ChatInput({
                 }
               `}
             >
-              Plan
+              See Plan First
             </button>
 
             {/* Goal type selector */}
             {showGoalTypes && (
-              <div className="flex items-center gap-0 ml-1">
-                {GOAL_TYPES.map((t) => (
-                  <button
-                    key={t.key}
-                    onClick={() => setGoalType(t.key)}
-                    className={`
-                      px-2 py-1 font-mono text-[10px] uppercase tracking-[0.15em] border-y border-r first:border-l transition-all
-                      ${goalType === t.key
-                        ? 'border-[var(--border-strong)] bg-[var(--text-primary)] text-[var(--bg-primary)]'
-                        : 'border-[var(--border)] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                      }
-                    `}
-                  >
-                    {t.label}
-                  </button>
-                ))}
+              <div className="flex flex-col gap-0 ml-1">
+                <div className="flex items-center gap-0">
+                  {GOAL_TYPES.map((t) => (
+                    <button
+                      key={t.key}
+                      onClick={() => setGoalType(t.key)}
+                      title={t.description}
+                      className={`
+                        relative px-2 py-1 font-mono text-[10px] uppercase tracking-[0.15em] border-y border-r first:border-l transition-all
+                        ${goalType === t.key
+                          ? 'border-[var(--border-strong)] bg-[var(--text-primary)] text-[var(--bg-primary)]'
+                          : 'border-[var(--border)] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                        }
+                      `}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="font-mono text-[9px] text-[var(--text-tertiary)] tracking-[0.08em] pl-1 mt-0.5">
+                  {GOAL_TYPES.find(t => t.key === goalType)?.description}
+                </p>
               </div>
             )}
           </div>
