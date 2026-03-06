@@ -92,5 +92,16 @@ export async function handleAdmin(
     return json(stats);
   }
 
+  // POST /api/admin/apps/:id/retry — reset a failed/cancelled task so orchestrator can pick it up
+  const retryMatch = adminPath.match(/^\/apps\/([^/]+)\/retry$/);
+  if (retryMatch && request.method === 'POST') {
+    const taskId = retryMatch[1];
+    await env.DB.prepare(
+      "UPDATE tasks SET status = 'queued', updated_at = ? WHERE id = ?"
+    ).bind(new Date().toISOString(), taskId).run();
+    console.log(`admin_retry_build taskId=${taskId}`);
+    return json({ ok: true });
+  }
+
   return json({ error: 'Unknown admin route' }, 404);
 }

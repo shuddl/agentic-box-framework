@@ -172,6 +172,11 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
             <a href="/team" className="font-mono text-[11px] uppercase tracking-[0.2em] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors">
               Team
             </a>
+            {process.env.NEXT_PUBLIC_ADMIN_ENABLED === 'true' && (
+              <a href="/admin" className="font-mono text-[11px] uppercase tracking-[0.2em] text-[var(--accent)] hover:text-[var(--accent-hover)] transition-colors">
+                Admin
+              </a>
+            )}
           </div>
         )}
       </div>

@@ -348,12 +348,13 @@ export function AdminDashboard() {
                   <th className="text-left text-gray-500 font-mono text-xs p-3">Type</th>
                   <th className="text-left text-gray-500 font-mono text-xs p-3">Preview</th>
                   <th className="text-left text-gray-500 font-mono text-xs p-3">Updated</th>
+                  <th className="text-left text-gray-500 font-mono text-xs p-3">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {apps.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="text-center text-gray-600 py-6 font-mono text-xs">
+                    <td colSpan={6} className="text-center text-gray-600 py-6 font-mono text-xs">
                       No apps found
                     </td>
                   </tr>
@@ -381,6 +382,20 @@ export function AdminDashboard() {
                         )}
                       </td>
                       <td className="p-3 text-xs text-gray-500">{formatDate(a.updated_at)}</td>
+                      <td className="p-3">
+                        {(['failed', 'cancelled'].includes(a.status.toLowerCase())) && (
+                          <button
+                            onClick={async () => {
+                              const headers = { 'Content-Type': 'application/json', ...getAuthHeaders() };
+                              await fetch(`/api/admin/apps/${a.id}/retry`, { method: 'POST', headers });
+                              void fetchApps();
+                            }}
+                            className="text-xs px-2 py-1 border border-[#22c55e] text-[#22c55e] font-mono hover:bg-[#22c55e]/10 transition-colors"
+                          >
+                            Retry
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))
                 )}

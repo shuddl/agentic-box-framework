@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
 import { getHealthChecks, triggerRedeploy, getTaskErrors, getAutoFixHistory, getRunbook, type AppError, type AutoFixEntry } from '@/lib/api';
 
 interface SLO { metric: string; target: number; unit: string }
@@ -28,6 +29,22 @@ export default function OperateWorkspace({
   const [redeploying, setRedeploying] = useState(false);
   const [runbookMd, setRunbookMd] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'status' | 'errors' | 'fixes' | 'runbook' | 'checklist' | 'playbooks'>('status');
+  const [checkedItems, setCheckedItems] = useState<Set<string>>(() => {
+    try {
+      const saved = localStorage.getItem(`checklist-${taskId}`);
+      return saved ? new Set(JSON.parse(saved) as string[]) : new Set();
+    } catch { return new Set(); }
+  });
+
+  const toggleCheck = (key: string) => {
+    setCheckedItems(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      try { localStorage.setItem(`checklist-${taskId}`, JSON.stringify([...next])); } catch {}
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!taskId) return;
@@ -204,12 +221,29 @@ export default function OperateWorkspace({
                 <h4 className="mb-2 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">
                   {phase.replace('_', '-')}
                 </h4>
-                {checklist.filter(c => c.phase === phase).map((item, i) => (
-                  <div key={i} className="flex items-start gap-2 py-1.5">
-                    <span className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center border-2 border-[var(--border-strong)] bg-transparent cursor-pointer" />
-                    <span className="font-mono text-xs text-[var(--text-secondary)]">{item.description}</span>
-                  </div>
-                ))}
+                {checklist.filter(c => c.phase === phase).map((item, i) => {
+                  const key = `${phase}-${i}`;
+                  const checked = checkedItems.has(key);
+                  return (
+                    <div key={i} className="flex items-start gap-2 py-1.5">
+                      <button
+                        onClick={() => toggleCheck(key)}
+                        className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center border-2 transition-colors cursor-pointer
+                          ${checked ? 'border-[var(--accent)] bg-[var(--accent)]' : 'border-[var(--border-strong)] bg-transparent hover:border-[var(--accent)]'}`}
+                        aria-label={checked ? 'Mark incomplete' : 'Mark complete'}
+                      >
+                        {checked && (
+                          <svg width="8" height="8" viewBox="0 0 10 10" fill="none">
+                            <path d="M2 5.5L4 7.5L8 3" stroke="white" strokeWidth="1.5" strokeLinecap="square" />
+                          </svg>
+                        )}
+                      </button>
+                      <span className={`font-mono text-xs ${checked ? 'line-through text-[var(--text-tertiary)]' : 'text-[var(--text-secondary)]'}`}>
+                        {item.description}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             ))}
           </div>
@@ -232,9 +266,40 @@ export default function OperateWorkspace({
         )}
 
         {activeTab === 'runbook' && (
-          <pre className="whitespace-pre-wrap font-mono text-xs text-[var(--text-secondary)]">
-            {runbookMd ?? (runbookUrl ? 'Fetching runbook...' : 'No runbook generated yet')}
-          </pre>
+          <div className="flex flex-col gap-3">
+            {runbookMd && (
+              <button
+                onClick={() => {
+                  const blob = new Blob([runbookMd], { type: 'text/markdown' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `runbook-${taskId.slice(0, 8)}.md`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="self-start border border-[var(--border)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-all"
+              >
+                ↓ Download Runbook
+              </button>
+            )}
+            {runbookMd ? (
+              <div className="prose prose-invert prose-sm max-w-none font-mono text-[11px]
+                [&_h1]:text-[var(--text-primary)] [&_h1]:text-sm [&_h1]:font-mono [&_h1]:uppercase [&_h1]:tracking-[0.15em] [&_h1]:mb-2
+                [&_h2]:text-[var(--text-primary)] [&_h2]:text-xs [&_h2]:font-mono [&_h2]:uppercase [&_h2]:tracking-[0.1em] [&_h2]:mb-1.5
+                [&_h3]:text-[var(--text-secondary)] [&_h3]:text-[11px] [&_h3]:font-mono [&_h3]:mb-1
+                [&_p]:text-[var(--text-secondary)] [&_p]:text-[11px] [&_p]:leading-relaxed
+                [&_li]:text-[var(--text-secondary)] [&_li]:text-[11px]
+                [&_code]:text-[var(--accent)] [&_code]:bg-[var(--surface)] [&_code]:px-1
+                [&_pre]:bg-[var(--bg-secondary)] [&_pre]:border [&_pre]:border-[var(--border)] [&_pre]:p-3 [&_pre]:overflow-x-auto">
+                <ReactMarkdown>{runbookMd}</ReactMarkdown>
+              </div>
+            ) : (
+              <p className="font-mono text-[10px] text-[var(--text-tertiary)]">
+                {runbookUrl ? 'Fetching runbook...' : 'No runbook generated yet'}
+              </p>
+            )}
+          </div>
         )}
       </div>
     </div>
