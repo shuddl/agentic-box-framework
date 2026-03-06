@@ -236,3 +236,173 @@ export async function runBuilderPass(
 
   return generated;
 }
+
+// ---------------------------------------------------------------------------
+// Pass 3: Validator (deterministic)
+// ---------------------------------------------------------------------------
+
+export function runValidatorPass(files: Record<string, string>): ValidationIssue[] {
+  return validateStructure(files, []);
+}
+
+// ---------------------------------------------------------------------------
+// Pass 4: Repair loop (max 2 iterations)
+// ---------------------------------------------------------------------------
+
+const REPAIR_PROMPT = (
+  file: string,
+  content: string,
+  issues: ValidationIssue[],
+  depContents: Record<string, string>
+) => `A structural validator found issues in this generated file. Fix ONLY these specific issues.
+
+FILE: ${file}
+CURRENT CONTENT:
+${content}
+
+ISSUES TO FIX:
+${issues.map(i => `- [${i.type}] ${i.detail}`).join('\n')}
+
+${Object.keys(depContents).length > 0 ? `DEPENDENCY FILE CONTENTS (for reference):
+${Object.entries(depContents).map(([p, c]) => `--- ${p} ---\n${c}`).join('\n\n')}` : ''}
+
+Return ONLY the corrected file content. No explanation, no markdown fences.`;
+
+export async function runRepairPass(
+  files: Record<string, string>,
+  issues: ValidationIssue[],
+  manifest: ManifestFile[],
+  params: BuildPipelineParams,
+  maxIterations = 2
+): Promise<{ files: Record<string, string>; remainingIssues: ValidationIssue[] }> {
+  let currentFiles = { ...files };
+  let currentIssues = issues;
+
+  for (let iteration = 0; iteration < maxIterations && currentIssues.length > 0; iteration++) {
+    // Group issues by file
+    const byFile = new Map<string, ValidationIssue[]>();
+    for (const issue of currentIssues) {
+      if (!byFile.has(issue.file)) byFile.set(issue.file, []);
+      byFile.get(issue.file)!.push(issue);
+    }
+
+    params.broadcast('step_progress', {
+      subStep: 'repairing',
+      iteration: iteration + 1,
+      brokenFiles: [...byFile.keys()],
+    });
+
+    // Repair all broken files concurrently
+    const repairs = await Promise.all(
+      [...byFile.entries()].map(async ([filePath, fileIssues]) => {
+        const fileManifest = manifest.find(f => f.path === filePath);
+        const depContents: Record<string, string> = {};
+        if (fileManifest) {
+          for (const dep of fileManifest.dependencies) {
+            if (currentFiles[dep]) depContents[dep] = currentFiles[dep];
+          }
+        }
+        const prompt = REPAIR_PROMPT(filePath, currentFiles[filePath] || '', fileIssues, depContents);
+        const response = await params.callClaude(prompt, 16000);
+        return { path: filePath, content: response.text };
+      })
+    );
+
+    for (const { path, content } of repairs) {
+      currentFiles[path] = content;
+    }
+
+    currentIssues = runValidatorPass(currentFiles);
+  }
+
+  return { files: currentFiles, remainingIssues: currentIssues };
+}
+
+// ---------------------------------------------------------------------------
+// Pass 5: Gemini holistic review (non-blocking)
+// ---------------------------------------------------------------------------
+
+const GEMINI_REVIEW_PROMPT = (files: Record<string, string>, prd: string) => `You are reviewing a generated web application for quality issues.
+
+APP CODE:
+${Object.entries(files).map(([path, content]) => `=== ${path} ===\n${content}`).join('\n\n')}
+
+APP SPECIFICATION:
+${prd}
+
+Find ONLY high-confidence issues that will visibly harm the user experience:
+- Forms with submit buttons but no error handling shown to the user
+- Navigation links that go nowhere (href="#" with no handler)
+- Empty states not handled (list page shows blank when no data)
+- Features mentioned in the spec with no UI surface
+- Pages that will break on mobile (fixed widths, overflow issues)
+
+Return ONLY valid JSON — an array of issues (empty array if none):
+[
+  { "file": "app.js", "type": "missing_empty_state", "fix": "Add an empty state message when the invoices list is empty" }
+]
+
+If there are no significant issues, return: []`;
+
+const GEMINI_FIX_PROMPT = (
+  file: string,
+  content: string,
+  fix: string
+) => `Fix this specific issue in the file below.
+
+FILE: ${file}
+ISSUE TO FIX: ${fix}
+
+CURRENT CONTENT:
+${content}
+
+Return ONLY the corrected file content. No explanation, no markdown fences.`;
+
+export async function runGeminiPass(
+  files: Record<string, string>,
+  manifest: ManifestFile[],
+  params: BuildPipelineParams
+): Promise<Record<string, string>> {
+  try {
+    params.broadcast('step_progress', { subStep: 'quality_review' });
+
+    const reviewPrompt = GEMINI_REVIEW_PROMPT(files, params.prd);
+    const response = await params.callGemini(reviewPrompt, 4096);
+
+    const jsonText = response.text
+      .replace(/^```(?:json)?\s*/m, '')
+      .replace(/\s*```\s*$/m, '')
+      .trim();
+
+    let geminiIssues: Array<{ file: string; type: string; fix: string }>;
+    try {
+      geminiIssues = JSON.parse(jsonText) as Array<{ file: string; type: string; fix: string }>;
+    } catch {
+      console.log('gemini_review_parse_failed — shipping without Gemini fixes');
+      return files;
+    }
+
+    if (!Array.isArray(geminiIssues) || geminiIssues.length === 0) return files;
+
+    // Apply fixes concurrently
+    const updatedFiles = { ...files };
+    const fixes = geminiIssues.filter(i => updatedFiles[i.file]);
+    const results = await Promise.all(
+      fixes.map(async issue => {
+        const prompt = GEMINI_FIX_PROMPT(issue.file, updatedFiles[issue.file], issue.fix);
+        const fixResp = await params.callClaude(prompt, 16000);
+        return { path: issue.file, content: fixResp.text };
+      })
+    );
+    for (const { path, content } of results) {
+      updatedFiles[path] = content;
+    }
+
+    console.log('gemini_review_applied', { fixes: fixes.length });
+    return updatedFiles;
+  } catch (err) {
+    // Gemini is non-blocking — never fail the build
+    console.log('gemini_review_error', { error: err instanceof Error ? err.message : 'unknown' });
+    return files;
+  }
+}
