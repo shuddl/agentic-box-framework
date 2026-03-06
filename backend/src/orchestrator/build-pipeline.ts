@@ -146,3 +146,93 @@ export async function runArchitectPass(params: BuildPipelineParams): Promise<Man
     roughLineCount: Number(f.roughLineCount || 100),
   })).filter(f => f.path);
 }
+
+// ---------------------------------------------------------------------------
+// Pass 2: Builder — topological, concurrent Opus calls
+// ---------------------------------------------------------------------------
+
+const FILE_BUILDER_PROMPT = (
+  file: ManifestFile,
+  manifest: ManifestFile[],
+  depContents: Record<string, string>,
+  params: BuildPipelineParams
+) => `You are writing ONE file for a web application. Write ONLY this file — complete, working code.
+
+FILE TO WRITE: ${file.path}
+PURPOSE: ${file.purpose}
+EXPORTS (functions/variables this file must export): ${file.exports.join(', ') || 'none'}
+
+FULL APP CONTEXT (all files in this app):
+${manifest.map(f => `  ${f.path} — ${f.purpose} (exports: ${f.exports.join(', ') || 'none'})`).join('\n')}
+
+${Object.keys(depContents).length > 0 ? `DEPENDENCY FILE CONTENTS (files this file imports from):
+${Object.entries(depContents).map(([path, content]) => `--- ${path} ---\n${content}`).join('\n\n')}` : ''}
+
+APP SPECIFICATION:
+${params.prd}
+
+ORIGINAL REQUEST: ${params.instruction}
+${params.designTokenBlock}
+${params.brandKitBlock}
+${params.runtimeConfig ? `RUNTIME CONFIG (backend API):
+${params.runtimeConfig}
+
+IMPORTANT: Use fetch() for ALL data operations. Use the endpoints defined above.` : 'IMPORTANT: Use localStorage for ALL data operations.'}
+
+RULES:
+- Write COMPLETE code — no placeholders, no "// TODO", no "..."
+- Match the exports[] list exactly — other files depend on these names
+- Only import from files listed in the dependency contents above
+- Mobile-responsive
+- Return ONLY the file content — no explanation, no markdown fences
+
+Write ${file.path} now:`;
+
+// Max concurrent subrequests in a Cloudflare DO
+const MAX_CONCURRENT = 6;
+
+export async function runBuilderPass(
+  manifest: ManifestFile[],
+  params: BuildPipelineParams
+): Promise<Record<string, string>> {
+  const waves = topoSort(manifest);
+  const generated: Record<string, string> = {};
+
+  for (let waveIndex = 0; waveIndex < waves.length; waveIndex++) {
+    const wave = waves[waveIndex];
+    params.broadcast('step_progress', {
+      subStep: 'building',
+      wave: waveIndex + 1,
+      totalWaves: waves.length,
+      files: wave,
+    });
+
+    // Batch into sub-waves of MAX_CONCURRENT to respect DO subrequest limit
+    for (let i = 0; i < wave.length; i += MAX_CONCURRENT) {
+      const batch = wave.slice(i, i + MAX_CONCURRENT);
+      const results = await Promise.all(
+        batch.map(async (filePath) => {
+          const file = manifest.find(f => f.path === filePath)!;
+
+          // Collect already-generated dependency contents for context
+          const depContents: Record<string, string> = {};
+          for (const dep of file.dependencies) {
+            if (generated[dep]) depContents[dep] = generated[dep];
+          }
+
+          const prompt = FILE_BUILDER_PROMPT(file, manifest, depContents, params);
+          // Use full context window — each file gets its own budget
+          const response = await params.callClaude(prompt, 16000);
+          params.broadcast('step_progress', { subStep: 'file_complete', file: filePath });
+          return { path: filePath, content: response.text };
+        })
+      );
+
+      for (const { path, content } of results) {
+        generated[path] = content;
+      }
+    }
+  }
+
+  return generated;
+}
