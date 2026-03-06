@@ -1,4 +1,29 @@
-import { describe, it, expect } from 'vitest';
+import React from 'react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import ChatMessage from './ChatMessage';
+import { useStore } from '@/store';
+
+// -- API mocks --
+vi.mock('@/lib/api', () => ({
+  createGoal: vi.fn().mockResolvedValue({ id: 'new-build-task-id' }),
+  completeHumanTask: vi.fn(),
+  sendIntakeAction: vi.fn(),
+  createPaymentIntent: vi.fn(),
+}));
+
+// -- Clerk mock (used indirectly via some imports) --
+vi.mock('@clerk/nextjs', () => ({
+  SignInButton: ({ children }: { children: React.ReactNode }) => children,
+  SignedIn: ({ children }: { children: React.ReactNode }) => children,
+  SignedOut: () => null,
+  UserButton: () => null,
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
 
 describe('ChatMessage payment loading', () => {
   it('stripeClientSecret starts as null (loading state)', () => {
@@ -13,5 +38,48 @@ describe('ChatMessage payment loading', () => {
     const priceCents = 4999;
     const shouldShowLoading = priceCents > 0 && !stripeClientSecret;
     expect(shouldShowLoading).toBe(false);
+  });
+});
+
+describe('ChatMessage plan_review — Approve and Build', () => {
+  const PLAN_PROJECT_ID = 'plan-only-project-id';
+
+  const planReviewMessage = {
+    id: 'msg-plan-review',
+    projectId: PLAN_PROJECT_ID,
+    type: 'plan_review' as const,
+    role: 'assistant' as const,
+    content: 'Build me a client tracker app',
+    timestamp: new Date().toISOString(),
+    approvalStatus: undefined,
+    planReview: {
+      plan: {
+        steps: [
+          { stepNumber: 1, action: 'build_frontend', description: 'Build the frontend', dependencies: [], estimatedTokens: 4000 },
+          { stepNumber: 2, action: 'build_backend', description: 'Build the backend', dependencies: [1], estimatedTokens: 2000 },
+        ],
+      },
+      message: 'Here is your plan.',
+    },
+  };
+
+  it('removes the plan_only project from store when Approve and Build is clicked', async () => {
+    // Seed store with the plan_only project
+    useStore.setState({
+      projects: [{ id: PLAN_PROJECT_ID, title: 'Plan: Build me a client tracker', description: '', type: 'plan_only', status: 'completed', progress: 0, currentStep: '', createdAt: '', updatedAt: '' }],
+      selectedProjectId: PLAN_PROJECT_ID,
+    });
+
+    render(<ChatMessage message={planReviewMessage as Parameters<typeof ChatMessage>[0]['message']} />);
+
+    const approveBtn = screen.getByText(/approve and build/i);
+    fireEvent.click(approveBtn);
+
+    await waitFor(() => {
+      const projects = useStore.getState().projects;
+      // The plan_only project should be removed from the store
+      const planProjectStillExists = projects.some(p => p.id === PLAN_PROJECT_ID);
+      expect(planProjectStillExists).toBe(false);
+    });
   });
 });

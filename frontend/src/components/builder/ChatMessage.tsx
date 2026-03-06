@@ -18,6 +18,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
   const updateMessage = useStore((s) => s.updateMessage);
   const completeHumanTask = useStore((s) => s.completeHumanTask);
   const addProject = useStore((s) => s.addProject);
+  const removeProject = useStore((s) => s.removeProject);
   const setSelectedProject = useStore((s) => s.setSelectedProject);
   const storePreviewUrl = useStore((s) => s.previewUrl);
   const [approving, setApproving] = useState(false);
@@ -335,9 +336,10 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     const handleApprovePlan = async () => {
       if (message.approvalStatus === 'approved') return;
       try {
+        const planProjectId = message.projectId;
         const res = await createGoal(message.content, message.content.slice(0, 60), 'build');
-        updateMessage(message.projectId, message.id, { approvalStatus: 'approved' });
-        // Navigate to the new build project so user sees it running
+        updateMessage(planProjectId, message.id, { approvalStatus: 'approved' });
+        // Add the new build project and navigate to it
         addProject({
           id: res.id,
           title: message.content.slice(0, 80),
@@ -349,6 +351,9 @@ export default function ChatMessage({ message }: ChatMessageProps) {
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         });
+        // Remove the plan_only project from the sidebar so it doesn't become a ghost entry.
+        // The backend record is preserved; only the client-side list is cleaned up.
+        removeProject(planProjectId);
         setSelectedProject(res.id);
       } catch { /* ignore */ }
     };
