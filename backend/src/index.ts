@@ -1402,6 +1402,16 @@ async function handleCreateTaskComment(
     .bind(taskId, now, taskId)
     .run();
 
+  // Track update usage for billing — count change_request comments per billing period
+  if (intent === 'change_request') {
+    const period = new Date().toISOString().slice(0, 7); // e.g. '2026-03'
+    await env.DB.prepare(`
+      INSERT INTO update_usage (user_id, billing_period, update_count)
+      VALUES (?, ?, 1)
+      ON CONFLICT (user_id, billing_period) DO UPDATE SET update_count = update_count + 1
+    `).bind(requestContext.userId, period).run();
+  }
+
   // Route to DO iterate when:
   //   (a) the comment intent is 'change_request', OR
   //   (b) the task is already completed and has a deployed preview
