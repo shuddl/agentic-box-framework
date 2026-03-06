@@ -11,6 +11,7 @@ import { computeIceScore, getGrowthLabIntakeQuestions, FUNNEL_DIAGNOSIS_PROMPT, 
 import { getOperateIntakeQuestions, RUNBOOK_PROMPT, DEPLOYMENT_CHECKLIST_PROMPT, INCIDENT_PLAYBOOK_PROMPT, SLO_PROMPT } from '../operate/orchestrator';
 import { IntegrationType, INTEGRATION_CATALOG, calculateAddOnTotal, MONTHLY_HOSTING_CENTS, calculateBuildFee } from '../config/integration-pricing';
 import { RuntimeConfig, TableDef, ColumnDef, EndpointDef, generateCreateStatements, prefixTable } from '../config/runtime-schema';
+import { runBuildPipeline, BuildPipelineParams } from './build-pipeline';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -5664,6 +5665,7 @@ Return:
           this.state!.activePreviewId = previewId;
         }
         const r2Prefix = `previews/${this.state!.userId}/${previewId}`;
+
         this.broadcast('status', {
           status: 'building',
           message: 'Generating frontend application...',
@@ -5671,51 +5673,28 @@ Return:
           checkpointState: this.state!.checkpointState,
         });
 
-        // Check if build_backend generated a runtime config (means we have a real API)
+        // Load runtime config and design context
         const runtimeObj = await this.appEnv.WORKSPACES.get(`${r2Prefix}/_runtime.json`);
-        const runtimeConfig = runtimeObj ? await runtimeObj.json<RuntimeConfig>() : null;
+        const runtimeConfigRaw = runtimeObj ? await runtimeObj.text() : null;
 
-        // Build design token injection from intake state
         const philosophy = this.state!.intakeState?.selectedPhilosophy;
         const designTokenBlock = philosophy
-          ? `
-DESIGN PHILOSOPHY: ${philosophy}
-FONT IMPORT: ${FONT_IMPORTS[philosophy] || ''}
-DESIGN SYSTEM TOKENS (inject as :root CSS custom properties):
-${Object.entries(DESIGN_TOKENS[philosophy] || {})
-  .map(([k, v]) => `  ${k}: ${v};`)
-  .join('\n')}
-SIGNATURE EFFECTS: ${PHILOSOPHY_INSTRUCTIONS[philosophy] || ''}
-`
+          ? `\nDESIGN PHILOSOPHY: ${philosophy}\nFONT IMPORT: ${FONT_IMPORTS[philosophy] || ''}\nDESIGN SYSTEM TOKENS (inject as :root CSS custom properties):\n${Object.entries(DESIGN_TOKENS[philosophy] || {}).map(([k, v]) => `  ${k}: ${v};`).join('\n')}\nSIGNATURE EFFECTS: ${PHILOSOPHY_INSTRUCTIONS[philosophy] || ''}\n`
           : '';
 
-        // Look up brand kit (logo + colors) from R2 if user uploaded/generated one
         let brandKitBlock = '';
         try {
           const brandKitList = await this.appEnv.WORKSPACES.list({ prefix: `brand-kits/${this.state!.taskId}/` });
           const logoObj = brandKitList.objects.find(o => o.key.match(/logo-\d+\.\w+$/));
           if (logoObj) {
-            const logoPublicUrl = `/${logoObj.key}`;
-            brandKitBlock = `
-BRAND KIT (user-provided logo — MUST integrate):
-- Logo URL: ${logoPublicUrl}
-- Add <img src="${logoPublicUrl}" alt="Logo" class="app-logo"> in the header/nav
-- Add <link rel="icon" href="${logoPublicUrl}"> in the <head>
-- Size the logo appropriately (32-48px height in nav, larger on landing/hero sections)
-`;
+            brandKitBlock = `\nBRAND KIT (user-provided logo — MUST integrate):\n- Logo URL: /${logoObj.key}\n- Add <img src="/${logoObj.key}" alt="Logo" class="app-logo"> in the header/nav\n`;
           }
-        } catch {
-          // Brand kit lookup is non-critical — continue without it
-        }
+        } catch { /* non-critical */ }
 
         const prd = this.state!.intakeState?.canonicalPrd;
         const prdJson = prd ? JSON.stringify({
-          productName: prd.productName,
-          oneLiner: prd.oneLiner,
-          pages: prd.pages,
-          hasDataLayer: prd.hasDataLayer,
-          hasAuth: prd.hasAuth,
-          designPhilosophy: prd.designPhilosophy,
+          productName: prd.productName, oneLiner: prd.oneLiner, pages: prd.pages,
+          hasDataLayer: prd.hasDataLayer, hasAuth: prd.hasAuth, designPhilosophy: prd.designPhilosophy,
           successDefinition: prd.successDefinition,
         }) : (this.state!.canonicalPrd ?? '');
 
@@ -5723,8 +5702,8 @@ BRAND KIT (user-provided logo — MUST integrate):
           `  - ${p.name} (${p.route}): ${p.purpose}\n    Sections: ${p.sections.map(s => `${s.name} — ${s.description}`).join('; ')}`
         ).join('\n') || '';
 
-        let frontendPrompt: string;
-
+        // Pitch deck path — falls through to the shared claude call below
+        let frontendPrompt = '';
         if (this.state?.intakeState?.classification?.buildType === 'pitch_deck') {
           const answerMap = Object.fromEntries(
             (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
@@ -5750,158 +5729,88 @@ BRAND KIT (user-provided logo — MUST integrate):
             investorType
           );
         } else {
-          frontendPrompt = `You are building a COMPLETE, WORKING web application — not a mockup, not a template, not a placeholder. This app must be fully functional from the moment the user opens it.
+          // Never-fail cascade: attempt 1 → 2 (simpler) → 3 (core only)
+          let buildResult: Awaited<ReturnType<typeof runBuildPipeline>> | null = null;
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            const pipelineParams: BuildPipelineParams = {
+              prd: prdJson,
+              pagesSpec,
+              runtimeConfig: runtimeConfigRaw,
+              designTokenBlock,
+              brandKitBlock,
+              instruction: this.state!.instruction,
+              stepDescription: step.description,
+              attempt,
+              callClaude: (prompt, maxTokens) => this.claude(prompt, maxTokens),
+              callGemini: (prompt, maxTokens) => this.callGemini(prompt, maxTokens),
+              broadcast: (event, data) => this.broadcast(event, data),
+            };
+            try {
+              buildResult = await runBuildPipeline(pipelineParams);
+              if (buildResult.remainingIssues.length === 0) break;
+              if (attempt < 3) {
+                console.log('build_pipeline_cascade', { taskId: this.state!.taskId, attempt, remainingIssues: buildResult.remainingIssues.length });
+                this.broadcast('output', { content: `Retrying with simplified approach (attempt ${attempt + 1})...` });
+              }
+            } catch (err) {
+              console.log('build_pipeline_attempt_error', { attempt, error: err instanceof Error ? err.message : 'unknown' });
+              if (attempt === 3) throw err;
+            }
+          }
 
-APP SPECIFICATION:
-${prdJson}
+          if (!buildResult) throw new Error('Build pipeline returned no result');
 
-PAGES AND SECTIONS:
-${pagesSpec}
+          const generatedFiles = buildResult.files;
+          const manifestArray = buildResult.manifest;
 
-ORIGINAL REQUEST: ${this.state!.instruction}
-BUILD STEP: ${step.description}
-${designTokenBlock}
-${brandKitBlock}
-ARCHITECTURE REQUIREMENTS:
-1. Single-page application with hash-based routing (window.location.hash)
-2. Every page listed above MUST be implemented as a navigable view
-3. Navigation bar/sidebar linking all pages — clicking a nav item shows that page
-${runtimeConfig
-  ? `4. All data stored on the server via API calls — data persists across browsers and devices
-5. The backend API is already running — just use fetch() to call it`
-  : `4. All data stored in localStorage — this app must work with NO backend server
-5. Data persists across page refreshes and browser restarts`}
-6. Mobile-responsive (works on phones, tablets, and desktops)
+          // Write all files to R2
+          const manifest: Record<string, string> = {};
+          for (const [filePath, content] of Object.entries(generatedFiles)) {
+            const safePath = filePath.split('/').filter(s => s !== '.' && s !== '..' && s !== '').join('/');
+            if (!safePath) continue;
+            await this.appEnv.WORKSPACES.put(`${r2Prefix}/${safePath}`, content, {
+              httpMetadata: { contentType: this.mimeType(safePath) },
+            });
+            manifest[safePath] = content;
+          }
 
-${runtimeConfig
-  ? `DATA LAYER (MANDATORY):
-- This app has a real backend API. ALL data operations go through fetch() calls.
-- API base URL: use relative paths like fetch('/api/tablename') — a <base> tag handles URL resolution automatically
-- NEVER use localStorage for any data. ALL state must go through the API.
-- Available endpoints:
-${runtimeConfig.endpoints.map(ep => `  ${ep.method} ${ep.path} — ${ep.operation} on "${ep.table}"`).join('\n')}
+          // Save manifest and structured manifest
+          const manifestJson = JSON.stringify(manifest);
+          await this.appEnv.WORKSPACES.put(`${r2Prefix}/_manifest.json`, manifestJson, {
+            httpMetadata: { contentType: 'application/json' },
+          });
+          await this.appEnv.WORKSPACES.put(`${r2Prefix}/_structured_manifest.json`, JSON.stringify(manifestArray), {
+            httpMetadata: { contentType: 'application/json' },
+          });
 
-- For lists: fetch('/api/tablename') returns { data: [...] }
-- For single record: fetch('/api/tablename/id') returns { data: {...} }
-- For create: fetch('/api/tablename', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(record) }) returns { data: {...} }
-- For update: fetch('/api/tablename/id', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(changes) }) returns { data: {...} }
-- For delete: fetch('/api/tablename/id', { method: 'DELETE' }) returns { success: true }
-- For search: fetch('/api/tablename?q=searchterm') returns { data: [...] }
+          // Save versioned checkpoint
+          const version = this.state!.buildVersion + 1;
+          this.state!.buildVersion = version;
+          await this.appEnv.WORKSPACES.put(`${r2Prefix}/_checkpoints/v${version}/_manifest.json`, manifestJson, {
+            httpMetadata: { contentType: 'application/json' },
+          });
 
-DO NOT use localStorage for data. ALL data MUST go through the API.
-Create a data.js file that wraps these fetch calls for each entity.`
-  : `DATA LAYER (MANDATORY — every app needs this):
-- Create a data.js file that handles ALL data operations via localStorage
-- Use a consistent pattern: const DB_KEY = 'appname_data';
-- Implement these operations for EVERY data entity:
-  * getAll() — read all records
-  * getById(id) — read single record
-  * create(record) — add new record with auto-generated ID (crypto.randomUUID())
-  * update(id, changes) — modify existing record
-  * remove(id) — delete record
-- Seed with 3-5 realistic sample records on first load so the app isn't empty
-- Export functions for each entity: e.g., getClients(), createClient(data), updateClient(id, data), deleteClient(id)`}
+          // Persist preview to D1
+          const previewUrl = `https://preview.box.j--a.net/${previewId}/`;
+          await this.appEnv.DB.prepare(
+            `INSERT OR REPLACE INTO previews (id, task_id, user_id, r2_prefix, preview_url, created_at) VALUES (?, ?, ?, ?, ?, ?)`
+          ).bind(previewId, this.state!.taskId, this.state!.userId, r2Prefix, previewUrl, new Date().toISOString()).run();
 
-${runtimeConfig?.auth?.enabled
-  ? `AUTH (MANDATORY — this app requires login):
-- Include a login page and register page as hash routes (#login, #register)
-- On app load, check GET /api/_auth/me — if 401, redirect to #login
-- Login form: POST /api/_auth/login with { email, password }
-- Register form: POST /api/_auth/register with { email, password, displayName }
-- Session is stored in HttpOnly cookie (automatic from Set-Cookie header)
-- Include credentials in ALL fetch calls: fetch(url, { credentials: 'include' })
-- Add a "Sign Out" button that calls POST /api/_auth/logout
-- First user to register becomes the owner
-`
-  : ''}
-${runtimeConfig?.fileStorage?.enabled
-  ? `FILE UPLOADS:
-- For fields that accept file uploads, use a drag-and-drop file input
-- Upload via: POST /api/_files/upload with FormData (file field + optional recordType, recordId)
-- Display uploaded files with: GET /api/_files?recordType=X&recordId=Y
-- Show images inline with <img>, other files as download links to /api/_files/{id}
-- Delete files with: DELETE /api/_files/{id}
-`
-  : ''}
-${runtimeConfig?.llm?.prompts?.length
-  ? `AI FEATURES:
-- This app has AI-powered features via POST /api/_llm/run
-- Send: { promptId: "configured_prompt_id", input: { key: "value" } }
-- Response: { result: "AI generated text", usage: { input_tokens, output_tokens } }
-- Show a loading spinner while waiting for AI response
-- Display AI results in a well-formatted area
-`
-  : ''}
-${runtimeConfig?.email?.templates?.length
-  ? `EMAIL NOTIFICATIONS:
-- This app sends email notifications automatically on certain actions
-- Users do not need to configure email — it happens behind the scenes
-- Show a small toast/badge when an action triggers an email (e.g., "Notification sent")
-`
-  : ''}
-${runtimeConfig?.externalApis?.length
-  ? `EXTERNAL INTEGRATIONS:
-- This app connects to external services via /api/_proxy/{apiId}/{endpointId}
-- Fetch external data with: fetch('/api/_proxy/api_id/endpoint_id', { method: 'GET' })
-- Display external data alongside app data where relevant
-`
-  : ''}
-${runtimeConfig?.payments?.enabled
-  ? `PAYMENTS (Stripe):
-- This app accepts payments via Stripe Checkout
-- To start a payment: POST /api/_payments/create-checkout with { productId, customerEmail }
-  Example: fetch('/api/_payments/create-checkout', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ productId: 'product-id', customerEmail: userEmail }) })
-- The response contains a { url } — redirect the user to that URL: window.location.href = data.url
-- Available products: ${JSON.stringify(runtimeConfig.payments.products.map(p => ({ id: p.id, name: p.name, price: '$' + (p.priceCents / 100).toFixed(2), mode: p.mode })))}
-- Add a "Buy" or "Subscribe" button for each product that collects email then calls create-checkout
-- Show a "Payment successful" message when the URL contains ?payment=success
-- List past transactions with: GET /api/_payments/transactions
-`
-  : ''}
-${runtimeConfig?.realtime?.channels?.length
-  ? `REAL-TIME UPDATES:
-- This app has live data updates via WebSocket
-- The preview ID for this build is: ${previewId}
-- Connect using this exact pattern (note: previewId is a fixed string, not a variable):
-  const ws = new WebSocket(\`wss://\${location.host}/${previewId}/ws?channel=CHANNEL_ID\`);
-- Replace CHANNEL_ID with the actual channel id from the list below
-- Available channels: ${JSON.stringify(runtimeConfig.realtime.channels.map(c => ({ id: c.id, table: c.table, events: c.events })))}
-- On message: ws.onmessage = (e) => { const event = JSON.parse(e.data); /* { type, table, data } */ refresh the list }
-- Auto-refresh the relevant list/table when a real-time event arrives for its table
-- Show a connection status indicator (green dot = connected, red dot = disconnected) in the UI
-- Reconnect automatically on disconnect with exponential backoff (start at 1s, max 30s)
-`
-  : ''}
-UI REQUIREMENTS:
-- Forms for creating and editing records — with input validation (required fields, format checks)
-- List/table views for browsing records with search/filter
-- Detail views for individual records
-- Delete confirmation before removing records
-- Success/error feedback after actions (toast notifications or inline messages)
-- Empty states with clear calls-to-action ("No projects yet — create your first one")
-- Loading states where appropriate
+          console.log('build_frontend_complete', {
+            taskId: this.state!.taskId,
+            files: Object.keys(generatedFiles).length,
+            remainingIssues: buildResult.remainingIssues.length,
+          });
 
-FILE STRUCTURE — generate AT LEAST these files:
-- index.html — entry point, loads all scripts and styles, contains the app shell (nav + main content area)
-- styles.css — complete CSS with design tokens, responsive breakpoints, component styles
-- ${runtimeConfig ? 'data.js — API data layer wrapping fetch() calls for each entity' : 'data.js — localStorage data layer with all CRUD operations and seed data'}
-- app.js — routing, page rendering, event handling, form logic
-- Additional page-specific .js files if the app has 4+ pages
+          this.broadcast('preview', {
+            previewId,
+            previewUrl,
+            files: Object.keys(generatedFiles),
+            version,
+          });
+          this.broadcast('demo_stage_ready', { previewUrl, version });
 
-Respond ONLY with JSON (no markdown, no backticks, no explanation):
-{"framework":"vanilla","title":"App Name","description":"One sentence describing the app.","files":[{"path":"index.html","content":"..."},{"path":"styles.css","content":"..."},{"path":"data.js","content":"..."},{"path":"app.js","content":"..."}]}
-
-CRITICAL RULES:
-1. Every file must contain COMPLETE, WORKING code — no placeholders, no "// TODO", no "..."
-2. CSS in separate styles.css, JS in separate .js files, linked via <link> and <script> tags
-3. All file paths are relative: ./styles.css, ./data.js, ./app.js
-4. No build tools, no bundlers, no TypeScript — browser-ready vanilla JS only
-5. Use CDN imports only if truly needed (e.g., chart library for dashboards)
-6. Apply design tokens as CSS custom properties in :root
-7. The app MUST work immediately when index.html is opened — no setup required
-8. ${runtimeConfig ? 'Forms MUST actually save data via fetch() API calls, not just look pretty' : 'Forms MUST actually save data to localStorage, not just look pretty'}
-9. Navigation MUST actually switch between pages, not just highlight nav items
-10. ${runtimeConfig ? 'Data MUST persist via the API — test this mentally before returning code' : 'Data MUST persist across page refreshes — test this mentally before returning code'}`;
+          return { success: true, tokensUsed: 0, message: `Built ${Object.keys(generatedFiles).length} files` };
         }
 
         const response = await this.claude(frontendPrompt, 16000);
@@ -5929,8 +5838,8 @@ CRITICAL RULES:
 APP: ${prd?.productName || 'Web App'} — ${prd?.oneLiner || step.description}
 Respond with ONLY a valid JSON object — no markdown, no backticks, no explanation before or after the JSON.
 The JSON must have this exact shape:
-{"framework":"vanilla","title":"${prd?.productName || 'Web App'}","description":"${prd?.oneLiner || step.description}","files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"body{...}"},{"path":"data.js","content":"${runtimeConfig ? '// fetch API CRUD...' : '// localStorage CRUD...'}"},{"path":"app.js","content":"// routing and UI logic..."}]}
-CRITICAL: Every file content must be complete working code. ${runtimeConfig ? 'Data layer uses fetch() API calls to /api/ endpoints.' : 'Data layer uses localStorage.'} App uses hash routing. ${runtimeConfig ? '' : 'Include 3-5 seed records.'}`,
+{"framework":"vanilla","title":"${prd?.productName || 'Web App'}","description":"${prd?.oneLiner || step.description}","files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"body{...}"},{"path":"data.js","content":"${runtimeConfigRaw ? '// fetch API CRUD...' : '// localStorage CRUD...'}"},{"path":"app.js","content":"// routing and UI logic..."}]}
+CRITICAL: Every file content must be complete working code. ${runtimeConfigRaw ? 'Data layer uses fetch() API calls to /api/ endpoints.' : 'Data layer uses localStorage.'} App uses hash routing. ${runtimeConfigRaw ? '' : 'Include 3-5 seed records.'}`,
               16000
             );
             parsed = this.parseJsonObject(retryResponse.text, 'frontend build retry') as typeof parsed;
