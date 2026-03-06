@@ -52,6 +52,18 @@ describe('PostBuildCallout add-on billing', () => {
   });
 });
 
+describe('PostBuildCallout analytics add-on card', () => {
+  it('shows Analytics add-on card when showAnalyticsCard prop is true', () => {
+    render(<PostBuildCallout previewUrl="https://preview.box.j--a.net/abc" showAnalyticsCard />);
+    expect(screen.getByText(/track your visitors/i)).toBeDefined();
+  });
+
+  it('does not show Analytics add-on card by default', () => {
+    render(<PostBuildCallout previewUrl="https://preview.box.j--a.net/abc" />);
+    expect(screen.queryByText(/track your visitors/i)).toBeNull();
+  });
+});
+
 describe('PostBuildCallout navigation buttons', () => {
   it('renders Get Users and Set Up Monitoring buttons', () => {
     render(<PostBuildCallout previewUrl="https://preview.box.j--a.net/abc/" />);

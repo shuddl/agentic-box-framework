@@ -5755,6 +5755,16 @@ Return:
             manifest[safePath] = content;
           }
 
+          // Inject Plausible analytics script into index.html if PLAUSIBLE_DOMAIN is configured
+          if (this.appEnv.PLAUSIBLE_DOMAIN && manifest['index.html']) {
+            const analyticsScript = `<script defer data-domain="${previewId}.${this.appEnv.PLAUSIBLE_DOMAIN}" src="https://plausible.io/js/script.js"></script>`;
+            manifest['index.html'] = manifest['index.html'].replace('</head>', `${analyticsScript}\n</head>`);
+            await this.appEnv.WORKSPACES.put(`${r2Prefix}/index.html`, manifest['index.html'], {
+              httpMetadata: { contentType: 'text/html' },
+            });
+            console.log('analytics_injected', { taskId: this.state!.taskId, previewId, domain: this.appEnv.PLAUSIBLE_DOMAIN });
+          }
+
           // Save manifest and structured manifest
           const manifestJson = JSON.stringify(manifest);
           await this.appEnv.WORKSPACES.put(`${r2Prefix}/_manifest.json`, manifestJson, {
