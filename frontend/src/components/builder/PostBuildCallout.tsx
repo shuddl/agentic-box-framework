@@ -7,7 +7,7 @@ interface PostBuildCalloutProps {
   previewUrl?: string | null;
 }
 
-export default function PostBuildCallout({ taskId: _taskId, previewUrl }: PostBuildCalloutProps) {
+export default function PostBuildCallout({ previewUrl }: Pick<PostBuildCalloutProps, 'previewUrl'>) {
   const setActiveModule = useStore((s) => s.setActiveModule);
 
   return (
