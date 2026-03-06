@@ -989,6 +989,13 @@ export async function exportProject(taskId: string): Promise<{
   );
 }
 
+export async function exportProjectZip(taskId: string): Promise<{ downloadUrl: string }> {
+  return request<{ downloadUrl: string }>(
+    `/api/tasks/${encodeURIComponent(taskId)}/export-zip`,
+    { method: 'POST' }
+  );
+}
+
 // Task 4: Publish flow — marks a project as published and returns the permanent live URL.
 // Assumption: the existing preview_url IS the live URL; publish simply sets status=published
 // and records published_at so the frontend can show the "Published" state permanently.

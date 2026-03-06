@@ -6,6 +6,7 @@ import ShareModal from './ShareModal';
 vi.mock('@/lib/api', () => ({
   createShareLink: vi.fn().mockResolvedValue({ shareUrl: 'https://share.box.j--a.net/test-token' }),
   exportProject: vi.fn().mockResolvedValue({ files: [] }),
+  exportProjectZip: vi.fn().mockResolvedValue({ downloadUrl: 'https://r2.example.com/export.zip' }),
 }));
 
 afterEach(cleanup);
@@ -57,5 +58,14 @@ describe('ShareModal — build goalType support', () => {
       />
     );
     expect(screen.getByText(/publish share link/i)).toBeDefined();
+  });
+});
+
+describe('ShareModal — zip export', () => {
+  it('shows "Download Source Files" button in Agency Delivery section', () => {
+    render(
+      <ShareModal taskId="task-abc" module="build" onClose={vi.fn()} onPublished={vi.fn()} />
+    );
+    expect(screen.getByText(/download source files/i)).toBeDefined();
   });
 });

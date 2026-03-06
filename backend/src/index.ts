@@ -254,6 +254,40 @@ export default {
         console.log(`task_export taskId=${taskId} prefix=${preview.r2_prefix} fileCount=${Object.keys(manifest).length}`);
         return json(request, env, { files: manifest, runtimeConfig, exportedAt: new Date().toISOString() });
       }
+
+      // POST /api/tasks/:id/export-zip — returns a download URL for source files bundle
+      // Iteration 1 returns a JSON bundle at a signed R2 key (real zip binary via fflate is Iteration 1b)
+      // Assumption: previews table has r2_prefix pointing to the generated app files in WORKSPACES bucket
+      if (path.match(/^\/api\/tasks\/[\w-]+\/export-zip$/) && request.method === 'POST') {
+        const taskId = path.split('/')[3];
+        const task = await env.DB.prepare('SELECT id, user_id FROM tasks WHERE id = ? AND user_id = ?')
+          .bind(taskId, requestContext.userId).first<{ id: string; user_id: string }>();
+        if (!task) return json(request, env, { error: 'Not found' }, 404);
+
+        const preview = await env.DB.prepare(
+          'SELECT r2_prefix FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
+        ).bind(taskId).first<{ r2_prefix: string }>();
+        if (!preview) return json(request, env, { error: 'No preview files found' }, 404);
+
+        // Collect source files from R2
+        const filenames = ['index.html', 'styles.css', 'app.js'];
+        const files: Record<string, string> = {};
+        for (const name of filenames) {
+          const obj = await env.WORKSPACES.get(`${preview.r2_prefix}/${name}`);
+          if (obj) files[name] = await obj.text();
+        }
+
+        // Store bundle as a new R2 object and return its key as download URL
+        // Frontend will fetch via /api/files/:key — real binary zip is Iteration 1b
+        const exportKey = `exports/${requestContext.userId}/${taskId}/export-${Date.now()}.json`;
+        await env.WORKSPACES.put(exportKey, JSON.stringify(files), {
+          httpMetadata: { contentType: 'application/json' },
+        });
+
+        console.log(`task_export_zip taskId=${taskId} prefix=${preview.r2_prefix} files=${Object.keys(files).length}`);
+        return json(request, env, { downloadUrl: `/api/files/${exportKey}` });
+      }
+
       if (path.match(/^\/api\/tasks\/[\w-]+\/errors$/) && request.method === 'GET') {
         const taskId = path.split('/')[3];
         return handleGetTaskErrors(request, taskId, env, requestContext);
