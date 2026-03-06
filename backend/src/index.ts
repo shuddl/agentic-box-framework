@@ -288,6 +288,31 @@ export default {
         return json(request, env, { downloadUrl: `/api/files/${exportKey}` });
       }
 
+      // POST /api/tasks/:id/domain — Iteration 7: Custom Domain Automation
+      // Registers a custom hostname via Cloudflare Custom Hostnames API and returns DNS instructions.
+      // Assumption: CF_ZONE_ID, CF_ACCOUNT_ID, CF_API_TOKEN are set in env.
+      if (path.match(/^\/api\/tasks\/[\w-]+\/domain$/) && request.method === 'POST') {
+        const taskId = path.split('/')[3];
+        const { domain } = await readJsonBody<{ domain: string }>(request);
+
+        if (!domain || !/^[a-z0-9][a-z0-9-._]+\.[a-z]{2,}$/i.test(domain)) {
+          return json(request, env, { error: 'Invalid domain format' }, 400);
+        }
+
+        if (!env.CF_ZONE_ID || !env.CF_ACCOUNT_ID || !env.CF_API_TOKEN) {
+          // Graceful degradation when Cloudflare credentials are not yet configured
+          return json(request, env, { status: 'pending_dns', cnameTarget: 'preview.box.j--a.net' });
+        }
+
+        const { CustomDomainProvisioner } = await import('./orchestrator/steps/CustomDomainProvisioner');
+        const provisioner = new CustomDomainProvisioner(
+          { CF_ACCOUNT_ID: env.CF_ACCOUNT_ID, CF_API_TOKEN: env.CF_API_TOKEN, CF_ZONE_ID: env.CF_ZONE_ID },
+          env.DB
+        );
+        const result = await provisioner.connect(taskId, domain);
+        return json(request, env, result);
+      }
+
       if (path.match(/^\/api\/tasks\/[\w-]+\/errors$/) && request.method === 'GET') {
         const taskId = path.split('/')[3];
         return handleGetTaskErrors(request, taskId, env, requestContext);

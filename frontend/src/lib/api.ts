@@ -1007,6 +1007,20 @@ export async function exportProjectZip(taskId: string): Promise<{ downloadUrl: s
   );
 }
 
+export async function connectCustomDomain(
+  taskId: string,
+  domain: string
+): Promise<{ status: 'pending_dns' | 'active'; cnameTarget: string }> {
+  return request<{ status: 'pending_dns' | 'active'; cnameTarget: string }>(
+    `/api/tasks/${encodeURIComponent(taskId)}/domain`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ domain }),
+    }
+  );
+}
+
 // Task 4: Publish flow — marks a project as published and returns the permanent live URL.
 // Assumption: the existing preview_url IS the live URL; publish simply sets status=published
 // and records published_at so the frontend can show the "Published" state permanently.

@@ -151,7 +151,7 @@ export default function CustomDomainSettings({ taskId }: CustomDomainSettingsPro
                   disabled={saving || !domainInput.trim()}
                   className="shrink-0 border border-[var(--accent)] bg-transparent px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--accent)] transition-all hover:bg-[var(--accent)] hover:text-[var(--bg-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
                 >
-                  {saving ? '...' : hasDomain ? 'Update' : 'Set Domain'}
+                  {saving ? '...' : hasDomain ? 'Update' : 'Connect domain'}
                 </button>
               </div>
 
