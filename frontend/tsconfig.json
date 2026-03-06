@@ -18,9 +18,18 @@
       }
     ],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@features/*": ["../features/*"]
     }
   },
-  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
-  "exclude": ["node_modules"]
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts",
+    "../features/**/frontend/**/*.ts",
+    "../features/**/frontend/**/*.tsx",
+    "../features/**/shared/**/*.ts"
+  ],
+  "exclude": ["node_modules", "../features/**/backend/**"]
 }
