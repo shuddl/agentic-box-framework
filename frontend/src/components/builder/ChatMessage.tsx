@@ -5,7 +5,7 @@ import BuildProgress from './BuildProgress';
 import IntakePrdReview from './intake/IntakePrdReview';
 import PhaseCheckpoint from './intake/PhaseCheckpoint';
 import StripeWrapper from './StripeWrapper';
-import { completeHumanTask as completeHumanTaskApi, sendIntakeAction, createPaymentIntent } from '@/lib/api';
+import { completeHumanTask as completeHumanTaskApi, createGoal, sendIntakeAction, createPaymentIntent } from '@/lib/api';
 import { useStore } from '@/store';
 import { useState, useEffect } from 'react';
 
@@ -306,6 +306,43 @@ export default function ChatMessage({ message }: ChatMessageProps) {
           onRevise={handlePhaseRevise}
           isSubmitting={intakeSubmitting}
         />
+      </div>
+    );
+  }
+
+  // Plan review card (plan_only mode)
+  if (message.type === 'plan_review' && message.planReview) {
+    const { plan, message: reviewMsg } = message.planReview;
+    const handleApprovePlan = async () => {
+      if (message.approvalStatus === 'approved') return;
+      try {
+        await createGoal(message.content, message.content.slice(0, 60), 'build');
+        updateMessage(message.projectId, message.id, { approvalStatus: 'approved' });
+      } catch { /* ignore */ }
+    };
+    return (
+      <div className="animate-message-enter flex justify-start">
+        <div className="bg-[#111] border border-[#333] rounded-xl p-4 my-2 max-w-[85%]">
+          <p className="text-[#aaa] text-sm mb-3">{reviewMsg ?? 'Review your plan below.'}</p>
+          <ol className="space-y-1 mb-4">
+            {plan.steps.map((step, i) => (
+              <li key={i} className="text-[#888] text-xs font-mono flex gap-2">
+                <span className="text-[#555]">{i + 1}.</span>
+                <span>{step.description}</span>
+              </li>
+            ))}
+          </ol>
+          {message.approvalStatus !== 'approved' ? (
+            <button
+              onClick={handleApprovePlan}
+              className="bg-[#22c55e] hover:bg-[#16a34a] text-black font-mono text-sm font-semibold py-2 px-4 rounded-lg transition-colors"
+            >
+              Approve and Build
+            </button>
+          ) : (
+            <span className="font-mono text-xs text-[#22c55e]">Build started</span>
+          )}
+        </div>
       </div>
     );
   }

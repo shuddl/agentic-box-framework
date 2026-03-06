@@ -6,7 +6,7 @@ const CLERK_AUTH_ENABLED = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
 type AuthTokenProvider = () => Promise<string | null>;
 let authTokenProvider: AuthTokenProvider | null = null;
 
-type GoalType = 'build' | 'grow' | 'operate' | 'custom';
+type GoalType = 'build' | 'grow' | 'operate' | 'custom' | 'plan_only';
 type CheckpointMode = 'phase' | 'milestone';
 type SecretProvider = 'anthropic' | 'openai' | 'github' | 'stripe' | 'resend';
 
@@ -583,6 +583,10 @@ interface StreamHandlers {
   }) => void;
   onDeployPlanReady?: (data: { checklist: Array<{ phase: string; description: string; command?: string; verifyCommand?: string }> }) => void;
   onOpsChecksReady?: (data: { playbooks: Array<{ scenario: string; detect: string; diagnose: string; mitigate: string; escalate: string; postIncident: string }>; slos: Array<{ metric: string; target: number; unit: string; window: string }> }) => void;
+  onPlanReview?: (data: {
+    plan: { steps: Array<{ description: string; action: string }> };
+    message?: string;
+  }) => void;
 }
 
 export function streamGoal(goalId: string, handlers: StreamHandlers): () => void {
@@ -664,6 +668,7 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     operate_complete: { key: 'onOperateComplete', fallback: { runbookId: '', runbookMd: '', checklist: [], playbooks: [], slos: [] }, dedup: true },
     deploy_plan_ready: { key: 'onDeployPlanReady', fallback: { checklist: [] }, dedup: true },
     ops_checks_ready: { key: 'onOpsChecksReady', fallback: { playbooks: [], slos: [] }, dedup: true },
+    plan_review: { key: 'onPlanReview', fallback: { plan: { steps: [] }, message: '' }, dedup: true },
   };
 
   const dispatchEvent = (eventName: string, rawData: string) => {

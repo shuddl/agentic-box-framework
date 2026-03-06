@@ -12,7 +12,7 @@ export type GoalStatus =
   | 'paused'
   | 'published';
 
-export type GoalType = 'build' | 'grow' | 'operate' | 'custom';
+export type GoalType = 'build' | 'grow' | 'operate' | 'custom' | 'plan_only';
 export type GoalPriority = 'critical' | 'high' | 'medium' | 'low';
 export type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
 export type DemoStage = 'sandbox_ready' | 'deliver_preview' | 'unknown';
@@ -219,7 +219,8 @@ export type ChatMessageType =
   | 'variants'
   | 'intake_prd_review'
   | 'build_approval'
-  | 'phase_checkpoint';
+  | 'phase_checkpoint'
+  | 'plan_review';
 
 export interface BuildStep {
   id: string;
@@ -257,6 +258,11 @@ export interface ChatMessage {
   buildApproval?: {
     message: string;
     totalSteps: number;
+  };
+  // Plan review (plan_only mode)
+  planReview?: {
+    plan: { steps: Array<{ description: string; action: string }> };
+    message?: string;
   };
   // Completion fields
   hasPdf?: boolean;

@@ -4,7 +4,8 @@ import { useCallback, useState } from 'react';
 import { useStore } from '@/store';
 import { useSplitPane } from '@/hooks/useSplitPane';
 import { useStreamToChat } from '@/hooks/useStreamToChat';
-import { createGoalComment, sendIntakeAction } from '@/lib/api';
+import { createGoal, createGoalComment, sendIntakeAction } from '@/lib/api';
+import type { GoalType } from '@/types';
 import TopBar from './TopBar';
 import ChatPane from './ChatPane';
 import PreviewPane from './PreviewPane';
@@ -62,7 +63,7 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
   const isActive = project && !['completed', 'failed'].includes(project.status);
 
   const handleSend = useCallback(
-    async (message: string) => {
+    async (message: string, goalType?: GoalType) => {
       if (!selectedProjectId) return;
 
       addMessage(selectedProjectId, {
@@ -72,6 +73,14 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
         content: message,
         timestamp: new Date().toISOString(),
       });
+
+      // Plan-only mode: create a fresh task that stops after generating the plan
+      if (goalType === 'plan_only') {
+        try {
+          await createGoal(message, 'Plan: ' + message.slice(0, 60), 'plan_only');
+        } catch { /* ignore */ }
+        return;
+      }
 
       // During intake/planning, route through intake endpoint for conversational flow
       const isIntakePhase = project?.status === 'planning' || project?.status === 'queued';

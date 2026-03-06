@@ -675,6 +675,18 @@ export function useStreamToChat(projectId: string | null) {
           timestamp: new Date().toISOString(),
         });
       },
+
+      onPlanReview: (data) => {
+        if (!mounted) return;
+        addMessage(projectId, {
+          id: `plan_review_${Date.now()}`,
+          projectId,
+          type: 'plan_review',
+          content: data.message ?? 'Review your plan below.',
+          planReview: { plan: data.plan, message: data.message },
+          timestamp: new Date().toISOString(),
+        });
+      },
     });
 
     return () => {

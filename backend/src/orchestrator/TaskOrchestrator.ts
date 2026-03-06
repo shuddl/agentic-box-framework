@@ -810,6 +810,19 @@ export class TaskOrchestrator extends DurableObject {
             });
             await this.persist();
 
+            // plan_only mode — stop after planning, show plan for user approval
+            if (this.state.goalType === 'plan_only') {
+              this.broadcast('plan_review', {
+                plan: this.state.plan,
+                message: 'Here\'s your plan. Review and approve to start building.',
+              });
+              this.state.status = 'completed';
+              this.state.completedAt = new Date().toISOString();
+              await this.persist();
+              this.broadcast('status', { status: 'completed' });
+              return;
+            }
+
             // ── Build approval checkpoint (skip if already approved after rehydration) ──
             const alreadyBuildApproved = this.state.intakeState?.buildApproved === true;
             let buildAction = alreadyBuildApproved ? 'build_approve' : '';

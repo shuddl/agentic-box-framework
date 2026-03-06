@@ -1,4 +1,4 @@
-export type GoalType = 'build' | 'grow' | 'operate' | 'custom';
+export type GoalType = 'build' | 'grow' | 'operate' | 'custom' | 'plan_only';
 
 export interface AppEnv {
   DB: D1Database;

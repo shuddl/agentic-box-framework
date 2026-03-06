@@ -51,7 +51,7 @@ export default function ChatInput({
   const handleSend = useCallback(() => {
     const trimmed = input.trim();
     if (!trimmed || disabled) return;
-    onSend(trimmed, showGoalTypes ? goalType : undefined);
+    onSend(trimmed, planMode ? 'plan_only' : (showGoalTypes ? goalType : undefined));
     setInput('');
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
