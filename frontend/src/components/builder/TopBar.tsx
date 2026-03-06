@@ -8,6 +8,7 @@ import { SignInButton, SignedIn, SignedOut, UserButton } from '@clerk/nextjs';
 import { CollaborationModal } from '@features/collaboration/frontend';
 // M2.1 / M6 — Email notification settings (Wave 2B)
 import EmailSettings from '@features/email/frontend/EmailSettings';
+import ShareModal from './ShareModal';
 
 interface TopBarProps {
   projectTitle?: string;
@@ -32,6 +33,7 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
 
   const [rollingBack, setRollingBack] = useState(false);
   const [showCollab, setShowCollab] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   // Settings dropdown (email notifications panel — Wave 2B M6)
   const [showSettings, setShowSettings] = useState(false);
@@ -102,10 +104,9 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
   const handleShare = () => {
     const url = liveUrl ?? previewUrl;
     if (url) {
-      navigator.clipboard.writeText(url).then(() => {
-        setShareCopied(true);
-        setTimeout(() => setShareCopied(false), 2000);
-      }).catch(() => {});
+      // Open ShareModal to let user create a proper share link with options
+      // (email gate, expiry, watermark). Falls back to clipboard copy for no-project state.
+      setShowShareModal(true);
     } else {
       // No URL yet — open collaboration modal as fallback
       setShowCollab(true);
@@ -469,6 +470,23 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
         <CollaborationModal
           taskId={selectedProjectId}
           onClose={() => setShowCollab(false)}
+        />
+      )}
+
+      {/* Share modal — creates a public share link for the built app */}
+      {showShareModal && selectedProjectId && (
+        <ShareModal
+          taskId={selectedProjectId}
+          module="build"
+          onClose={() => setShowShareModal(false)}
+          onPublished={(shareUrl) => {
+            setShowShareModal(false);
+            // Copy the share link to clipboard for convenience
+            navigator.clipboard.writeText(shareUrl).then(() => {
+              setShareCopied(true);
+              setTimeout(() => setShareCopied(false), 2000);
+            }).catch(() => {});
+          }}
         />
       )}
     </header>

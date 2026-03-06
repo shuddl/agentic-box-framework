@@ -5,7 +5,7 @@ import { createShareLink, exportProject } from '@/lib/api';
 
 interface ShareModalProps {
   taskId: string;
-  module: 'pitch_deck' | 'prd' | 'growth' | 'operate';
+  module: 'pitch_deck' | 'prd' | 'growth' | 'operate' | 'build';
   onClose: () => void;
   onPublished: (shareUrl: string) => void;
 }
