@@ -44,6 +44,13 @@ export interface AppEnv {
   STRIPE_PRICE_AGENT_LITE?: string;
   STRIPE_PRICE_AGENT_STANDARD?: string;
   STRIPE_PRICE_AGENT_POWER?: string;
+  // Iteration 3 — Post-build add-on price IDs
+  // Create prices in Stripe: $29/mo custom domain, $19/mo real database, $29/mo payments, then paste IDs here
+  STRIPE_PRICE_CUSTOM_DOMAIN?: string;
+  STRIPE_PRICE_REAL_DATABASE?: string;
+  STRIPE_PRICE_PAYMENTS?: string;
+  // App URL for Stripe redirect — e.g. https://box.j--a.net
+  APP_URL?: string;
 }
 
 export function parseAllowedOrigins(raw: string | undefined): string[] {

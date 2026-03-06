@@ -710,6 +710,41 @@ export default {
         }
       }
 
+      // POST /api/billing/addon-checkout — Stripe Checkout Session for a single add-on purchase
+      // Assumption: STRIPE_PRICE_CUSTOM_DOMAIN / _REAL_DATABASE / _PAYMENTS env vars are set.
+      // After payment: Stripe webhook fires checkout.session.completed → apply add-on to project.
+      if (path === '/api/billing/addon-checkout' && request.method === 'POST') {
+        const body = await readJsonBody<{ taskId: string; addonId: string }>(request);
+        const { taskId, addonId } = body;
+
+        const ADDON_PRICE_IDS: Record<string, string | undefined> = {
+          'custom-domain': env.STRIPE_PRICE_CUSTOM_DOMAIN,
+          'real-database': env.STRIPE_PRICE_REAL_DATABASE,
+          'payments': env.STRIPE_PRICE_PAYMENTS,
+        };
+
+        const priceId = ADDON_PRICE_IDS[addonId];
+        if (!priceId) {
+          return json(request, env, { error: `Unknown or unconfigured add-on: ${addonId}` }, 400);
+        }
+
+        try {
+          const stripeService = createStripeService(env.STRIPE_SECRET_KEY ?? '');
+          const session = await stripeService.createAddonCheckoutSession({
+            priceId,
+            successUrl: `${env.APP_URL ?? 'https://box.j--a.net'}/?addon_success=${addonId}&task=${taskId}`,
+            cancelUrl: `${env.APP_URL ?? 'https://box.j--a.net'}/`,
+            metadata: { userId: requestContext.userId, taskId, addonId },
+          });
+          console.log('addon_checkout_initiated', { userId: requestContext.userId, addonId, taskId });
+          return json(request, env, { checkoutUrl: session.url });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Addon checkout failed';
+          console.error('addon_checkout_error', { userId: requestContext.userId, addonId, error: msg });
+          return json(request, env, { error: msg }, 500);
+        }
+      }
+
       // -----------------------------------------------------------------------
       // M4 — Growth experiments (Wave 3B)
       // -----------------------------------------------------------------------

@@ -989,6 +989,17 @@ export async function exportProject(taskId: string): Promise<{
   );
 }
 
+export async function createAddonCheckout(
+  taskId: string,
+  addonId: 'custom-domain' | 'real-database' | 'payments'
+): Promise<{ checkoutUrl: string }> {
+  return request<{ checkoutUrl: string }>('/api/billing/addon-checkout', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ taskId, addonId }),
+  });
+}
+
 export async function exportProjectZip(taskId: string): Promise<{ downloadUrl: string }> {
   return request<{ downloadUrl: string }>(
     `/api/tasks/${encodeURIComponent(taskId)}/export-zip`,

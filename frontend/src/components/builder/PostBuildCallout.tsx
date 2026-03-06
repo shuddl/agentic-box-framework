@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useStore } from '@/store';
+import { createAddonCheckout } from '@/lib/api';
 
 interface PostBuildCalloutProps {
   taskId?: string;
@@ -40,9 +41,23 @@ const ADD_ON_CARDS: AddOnCard[] = [
   },
 ];
 
-export default function PostBuildCallout({ previewUrl }: PostBuildCalloutProps) {
+export default function PostBuildCallout({ previewUrl, taskId }: PostBuildCalloutProps) {
   const setActiveModule = useStore((s) => s.setActiveModule);
   const [clickedAddon, setClickedAddon] = useState<string | null>(null);
+
+  const handleAddonClick = async (addonId: string) => {
+    if (!taskId) { setClickedAddon(addonId); return; }
+    try {
+      const { checkoutUrl } = await createAddonCheckout(
+        taskId,
+        addonId as 'custom-domain' | 'real-database' | 'payments'
+      );
+      window.location.href = checkoutUrl;
+    } catch {
+      // Fallback: show inline placeholder if checkout fails
+      setClickedAddon(addonId);
+    }
+  };
 
   return (
     <div className="animate-message-enter flex justify-start w-full">
@@ -86,7 +101,7 @@ export default function PostBuildCallout({ previewUrl }: PostBuildCalloutProps) 
                   )}
                 </div>
                 <button
-                  onClick={() => setClickedAddon(card.id)}
+                  onClick={() => handleAddonClick(card.id)}
                   className="shrink-0 border border-[var(--border)] px-2.5 py-1 font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
                 >
                   {card.cta}
