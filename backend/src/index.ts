@@ -988,8 +988,13 @@ async function handleCreateTask(
   if (!body.instruction || body.instruction.trim().length < 10) {
     return json(request, env, { error: 'Instruction must be at least 10 characters' }, 400);
   }
-  if (body.instruction.length > 5000) {
-    return json(request, env, { error: 'Instruction must be 5000 characters or fewer' }, 400);
+  if (body.instruction.length > 50000) {
+    const errorMsg = `Instruction must be 50000 characters or fewer (you sent ${body.instruction.length}).`;
+    console.error('handleCreateTask_validation_error', {
+      userId: requestContext.userId,
+      error: errorMsg,
+    });
+    return json(request, env, { error: errorMsg }, 400);
   }
 
   const title = (body.title || body.instruction.slice(0, 80)).trim();
@@ -1410,8 +1415,14 @@ async function handleCreateTaskComment(
   if (!message || message.length < 3) {
     return json(request, env, { error: 'Comment message must be at least 3 characters' }, 400);
   }
-  if (message.length > 4000) {
-    return json(request, env, { error: 'Comment message must be 4000 characters or fewer' }, 400);
+  if (message.length > 50000) {
+    const errorMsg = `Comment message must be 50000 characters or fewer (you sent ${message.length}).`;
+    console.error('handleCreateTaskComment_validation_error', {
+      userId: requestContext.userId,
+      taskId,
+      error: errorMsg,
+    });
+    return json(request, env, { error: errorMsg }, 400);
   }
 
   const existing = await env.DB.prepare('SELECT id FROM tasks WHERE id = ? AND user_id = ?')
