@@ -28,6 +28,7 @@ export function useStreamToChat(projectId: string | null) {
   const setActiveTheme = useStore((s) => s.setActiveTheme);
   const hydrated = useStore((s) => s.hydrated);
   const projectExists = useStore((s) => s.projects.some((p) => p.id === projectId));
+  const projectStatus = useStore((s) => s.projects.find((p) => p.id === projectId)?.status ?? null);
 
   // Track the current progress message so steps can update it
   const progressMsgIdRef = useRef<string | null>(null);
@@ -40,6 +41,11 @@ export function useStreamToChat(projectId: string | null) {
     // exists in the store. Both conditions must be true to avoid the race where
     // events arrive before project data is available, causing 299+ console errors.
     if (!hydrated || !projectExists) return;
+
+    // Don't open SSE for finished projects — all events were already processed
+    // during the original build session. Reconnecting would cause duplicate
+    // messages and rapid state updates that trigger React error #185.
+    if (projectStatus === 'completed' || projectStatus === 'failed') return;
 
     let mounted = true;
     setConnected(true);
@@ -697,5 +703,5 @@ export function useStreamToChat(projectId: string | null) {
       progressMsgIdRef.current = null;
       stepsRef.current = [];
     };
-  }, [projectId, hydrated, projectExists, addMessage, updateMessage, updateProject, setPreviewUrl, setPreviewLoading, setConnected, upsertHumanTask, setActiveTheme]);
+  }, [projectId, hydrated, projectExists, projectStatus, addMessage, updateMessage, updateProject, setPreviewUrl, setPreviewLoading, setConnected, upsertHumanTask, setActiveTheme]);
 }

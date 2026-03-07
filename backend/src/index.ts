@@ -137,6 +137,65 @@ export default {
         return json(request, env, { status: 'ok', timestamp: new Date().toISOString(), version: '1.1.0' });
       }
 
+        // ── Plan helpers ──────────────────────────────────────────────────────
+        if (path === '/api/user/plan' && request.method === 'GET') {
+          const plan = await getPlan(requestContext.userId, env.DB);
+          const sub = await env.DB
+            .prepare('SELECT * FROM subscriptions WHERE user_id = ? LIMIT 1')
+            .bind(requestContext.userId)
+            .first<{ plan: string; status: string; stripe_subscription_id: string | null; created_at: string }>();
+
+          const monthlyBuilds = await env.DB
+            .prepare("SELECT COUNT(*) as n FROM tasks WHERE user_id = ? AND created_at >= date('now','start of month')")
+            .bind(requestContext.userId)
+            .first<{ n: number }>();
+
+          console.log('plan_api_get', { userId: requestContext.userId, plan });
+          return json(request, env, {
+            plan,
+            status: sub?.status ?? 'inactive',
+            stripeSubscriptionId: sub?.stripe_subscription_id ?? null,
+            limits: {
+              buildsPerMonth: plan === 'free' ? 3 : -1,
+              buildsUsedThisMonth: monthlyBuilds?.n ?? 0,
+              agents: plan === 'free' ? 0 : plan === 'pro' ? 10 : plan === 'team' ? 25 : -1,
+              customDomain: plan !== 'free',
+              marketplaceSelling: plan !== 'free',
+            },
+            upgradeCta: plan === 'free'
+              ? 'Upgrade to Pro — $49/mo for unlimited builds, 10 agents, and custom domains'
+              : null,
+          });
+        }
+
+        // ── Plan-gating: agent creation requires Pro ───────────────────────
+        if (path.match(/^\/api\/tasks\/[^/]+\/automation-agents$/) && request.method === 'POST') {
+          const plan = await getPlan(requestContext.userId, env.DB);
+          if (plan === 'free') {
+            console.log('plan_gate_blocked', { route: 'create_agent', userId: requestContext.userId, plan });
+            return json(request, env, {
+              error: 'upgrade_required',
+              plan,
+              minPlan: 'pro',
+              message: 'Creating agents requires Pro plan ($49/mo)',
+            }, 403);
+          }
+        }
+
+        // ── Plan-gating: custom domain requires Pro ────────────────────────
+        if (path.match(/^\/api\/tasks\/[^/]+\/custom-domain$/) && request.method === 'POST') {
+          const plan = await getPlan(requestContext.userId, env.DB);
+          if (plan === 'free') {
+            console.log('plan_gate_blocked', { route: 'custom_domain', userId: requestContext.userId, plan });
+            return json(request, env, {
+              error: 'upgrade_required',
+              plan,
+              minPlan: 'pro',
+              message: 'Custom domains require Pro plan ($49/mo)',
+            }, 403);
+          }
+        }
+
       if (path === '/api/tasks' && request.method === 'POST') {
         return handleCreateTask(request, env, ctx, requestContext);
       }
@@ -1081,6 +1140,24 @@ async function handleCreateTask(
     .first<{ count: number }>();
   if ((perDay?.count || 0) >= 200) {
     return json(request, env, { error: 'Rate limit exceeded: max 200 goals/day' }, 429);
+  }
+
+  // ── Free plan: 3 builds/month limit ───────────────────────────────────
+  const userPlan = await getPlan(requestContext.userId, env.DB);
+  if (userPlan === 'free') {
+    const thisMonth = await env.DB
+      .prepare("SELECT COUNT(*) as n FROM tasks WHERE user_id = ? AND created_at >= date('now','start of month')")
+      .bind(requestContext.userId)
+      .first<{ n: number }>();
+    if ((thisMonth?.n ?? 0) >= 3) {
+      console.log('plan_gate_blocked', { route: 'create_task', userId: requestContext.userId, plan: userPlan, buildsThisMonth: thisMonth?.n });
+      return json(request, env, {
+        error: 'build_limit_reached',
+        plan: userPlan,
+        limit: 3,
+        message: 'Free plan: 3 builds/month. Upgrade to Pro for unlimited builds.',
+      }, 403);
+    }
   }
 
   const taskId = `task_${crypto.randomUUID().slice(0, 12)}`;
@@ -5105,6 +5182,22 @@ async function handleImageGenerate(
       error: err instanceof Error ? err.message : String(err),
     });
     return json(request, env, { error: 'Image generation failed unexpectedly' }, 500);
+  }
+}
+
+// ── Plan helper ───────────────────────────────────────────────────────────
+// Reads plan from subscriptions table. Defaults to 'free' if no row exists.
+// Note: requirePlan() is imported from subscription-service above.
+
+async function getPlan(userId: string, db: D1Database): Promise<string> {
+  try {
+    const sub = await db
+      .prepare('SELECT plan FROM subscriptions WHERE user_id = ? LIMIT 1')
+      .bind(userId)
+      .first<{ plan: string }>();
+    return sub?.plan ?? 'free';
+  } catch {
+    return 'free';
   }
 }
 

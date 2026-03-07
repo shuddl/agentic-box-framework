@@ -58,6 +58,32 @@ Suggested launch thresholds:
 - `runtime_policy_violation_count`: `0` per 15m window
 - `node_quality_gate_failed`: `< 10%` of evaluated nodes per 1h
 
+## Stage 2 MVP Metrics
+
+Persisted in `operational_metrics` from Stage 2 route handlers:
+
+- `stage2.render.idempotent_hit`
+- `stage2.render.created`
+- `stage2.render.completed`
+- `stage2.publish.idempotent_hit`
+- `stage2.publish.created`
+- `stage2.publish.completed`
+- `stage2.error.publish_invalid_render`
+
+Required dimensions:
+
+- `userId`
+- `renderId` or `publishJobId` when present
+- `sessionId` or `productId` when present
+- `status`
+- `idempotencyKey` (create operations)
+
+Suggested alerting for MVP:
+
+- `stage2.error.publish_invalid_render` > 5 in 15m
+- `stage2.render.created` to `stage2.render.completed` ratio < 0.95 over 1h
+- `stage2.publish.created` to `stage2.publish.completed` ratio < 0.98 over 1h
+
 ## Real-time Debugging
 
 ```bash

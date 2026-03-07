@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useStore } from '@/store';
 import { listGoals, createGoal, listTemplates, type AppTemplate } from '@/lib/api';
 import ChatInput from '@/components/builder/ChatInput';
@@ -404,6 +405,12 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
             <div className="mb-6 flex items-center gap-4">
               <span className="type-mono-label">Recent projects</span>
               <div className="flex-1 h-px bg-[var(--border)] animate-line-draw" style={{ animationDelay: '600ms' }} />
+              <Link
+                href="/billing"
+                className="shrink-0 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
+              >
+                Billing
+              </Link>
             </div>
 
             {isLoading ? (

@@ -203,3 +203,18 @@ test('CORS origin matching supports Pages preview domains and wildcard entries',
   assert.match(indexSource, /resolveAllowedOrigin/);
   assert.match(orchestratorSource, /resolveAllowedOrigin/);
 });
+
+test('stage 2 render and publish reliability guards are present', () => {
+  const stage2Source = readFileSync(new URL('../src/stage2/routes.ts', import.meta.url), 'utf8');
+  assert.match(stage2Source, /Idempotency-Key/);
+  assert.match(stage2Source, /stage2\.render\.idempotent_hit/);
+  assert.match(stage2Source, /stage2\.render\.created/);
+  assert.match(stage2Source, /stage2\.render\.completed/);
+  assert.match(stage2Source, /Render is not completed/);
+  assert.match(stage2Source, /stage2\.error\.publish_invalid_render/);
+  assert.match(stage2Source, /stage2\.publish\.created/);
+  assert.match(stage2Source, /stage2\.publish\.completed/);
+  assert.match(stage2Source, /'queued'/);
+  assert.match(stage2Source, /'pushing'/);
+  assert.match(stage2Source, /'published'/);
+});
