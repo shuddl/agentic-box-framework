@@ -17,6 +17,7 @@ import SpecialistAgentsPanel from './workspaces/SpecialistAgentsPanel';
 import AgentsPanel from './workspaces/AgentsPanel';
 import ControlPanel from './ControlPanel';
 import CustomDomainSettings from './CustomDomainSettings';
+import ErrorBoundary from '@/components/ErrorBoundary';
 
 interface BuilderViewProps {
   clerkEnabled: boolean;
@@ -219,7 +220,7 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
         {/* Right pane */}
         <div className="flex-1 overflow-hidden bg-[var(--bg-secondary)] animate-slide-in-right flex flex-col">
           <div className="flex-1 overflow-hidden">
-            {renderWorkspace()}
+            <ErrorBoundary>{renderWorkspace()}</ErrorBoundary>
           </div>
           {/* Custom Domain settings — visible when viewing the default preview workspace */}
           {selectedProjectId && activeModule === 'default' && (
@@ -245,7 +246,7 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
         ) : (
           <div className="flex-1 overflow-hidden bg-[var(--bg-secondary)] flex flex-col">
             <div className="flex-1 overflow-hidden">
-              {renderWorkspace()}
+              <ErrorBoundary>{renderWorkspace()}</ErrorBoundary>
             </div>
             {selectedProjectId && activeModule === 'default' && (
               <div className="shrink-0 border-t border-[var(--border)] bg-[var(--bg-primary)]">
