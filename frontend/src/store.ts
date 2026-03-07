@@ -117,7 +117,16 @@ export const useStore = create<BuilderState>((set) => ({
 
   setHydrated: (hydrated) => set({ hydrated }),
 
-  setSelectedProject: (id) => set({ selectedProjectId: id, previewUrl: null, previewLoading: false, buildVersion: null }),
+  setSelectedProject: (id) =>
+    set((state) => ({
+      selectedProjectId: id,
+      previewUrl: null,
+      previewLoading: false,
+      buildVersion: null,
+      // Reset workspace when switching to a different project — prevents showing
+      // the wrong workspace (e.g., DeckWorkspace) when navigating between projects.
+      activeModule: id !== state.selectedProjectId ? 'default' : state.activeModule,
+    })),
   setPreviewMode: (mode) => set({ previewMode: mode }),
   setMobilePane: (pane) => set({ mobilePane: pane }),
   setActiveTheme: (theme) => set({ activeTheme: theme }),
