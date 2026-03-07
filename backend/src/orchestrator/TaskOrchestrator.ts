@@ -5670,8 +5670,15 @@ Return:
           const logoObj = brandKitList.objects.find(o => o.key.match(/logo-\d+\.\w+$/));
           if (logoObj) {
             brandKitBlock = `\nBRAND KIT (user-provided logo — MUST integrate):\n- Logo URL: /${logoObj.key}\n- Add <img src="/${logoObj.key}" alt="Logo" class="app-logo"> in the header/nav\n`;
+            console.log('brand_kit_loaded', { taskId: this.state!.taskId, logoKey: logoObj.key });
           }
-        } catch { /* non-critical */ }
+        } catch (err) {
+          console.error('brand_kit_fetch_failed', {
+            taskId: this.state!.taskId,
+            error: err instanceof Error ? err.message : 'unknown',
+          });
+          this.broadcast('output', { content: 'Note: your uploaded logo could not be loaded — continuing without it.' });
+        }
 
         const prd = this.state!.intakeState?.canonicalPrd;
         const prdJson = prd ? JSON.stringify({
