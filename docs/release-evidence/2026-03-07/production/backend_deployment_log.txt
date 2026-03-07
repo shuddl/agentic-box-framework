@@ -1,0 +1,60 @@
+> agentbox-engine@1.1.0 deploy
+> wrangler deploy
+
+
+ ⛅️ wrangler 3.114.17 (update available 4.71.0)
+-----------------------------------------------
+
+▲ [WARNING] The version of Wrangler you are using is now out-of-date.
+
+  Please update to the latest version to prevent critical errors.
+  Run `npm install --save-dev wrangler@4` to update to the latest version.
+  After installation, run Wrangler with `npx wrangler`.
+
+
+Total Upload: 1547.67 KiB / gzip: 339.57 KiB
+Worker Startup Time: 31 ms
+Your worker has access to the following bindings:
+- Durable Objects:
+  - TASK_ORCHESTRATOR: TaskOrchestrator
+  - COLLABORATION: CollaborationDO
+- D1 Databases:
+  - DB: agentbox-core (a6996478-36e2-4863-b3d8-93c1617a87a6)
+- R2 Buckets:
+  - WORKSPACES: agentbox-workspaces
+- Vars:
+  - ENVIRONMENT: "production"
+  - ALLOWED_ORIGINS: "https://agentbox-app.pages.dev,https:..."
+  - REQUIRE_CLOUDFLARE_ACCESS: "false"
+  - ENABLE_CLERK_AUTH: "true"
+  - DEV_BYPASS_AUTH: "false"
+  - REQUIRE_PAYMENT: "false"
+  - INTEGRATIONS_ENABLED: "false"
+  - GROW_ENABLED: "false"
+  - ACCESS_TEAM_DOMAIN: "prettygood.cloudflareaccess.com"
+  - ACCESS_AUDIENCE: "replace-with-access-aud"
+  - CLERK_ISSUER: "https://clerk.box.j--a.net"
+  - CLERK_AUDIENCE: "agentbox-engine"
+  - CLERK_JWKS_URL: "https://clerk.box.j--a.net/.well-know..."
+  - RELEASE_OWNER: "spencer@prettygood.work"
+  - ROLLBACK_OWNER: "spencer@prettygood.work"
+  - ADMIN_USER_ID: ""
+  - ADMIN_USER_IDS: "user_3ACPIlpPYtyAcbMi6aQvIvWOY9p"
+  - APP_URL: "https://box.j--a.net"
+  - CF_ZONE_ID: "66e943def777998a8cff755b93546e1d"
+  - CF_ACCOUNT_ID: "1d40ee303e35970bbd47a10f8ad7d466"
+  - PLAUSIBLE_DOMAIN: ""
+  - STRIPE_PRICE_CUSTOM_DOMAIN: ""
+  - STRIPE_PRICE_REAL_DATABASE: ""
+  - STRIPE_PRICE_PAYMENTS_ADDON: ""
+  - STRIPE_PRICE_ANALYTICS: ""
+  - STRIPE_PRICE_AGENT_LITE: ""
+  - STRIPE_PRICE_AGENT_STANDARD: ""
+  - STRIPE_PRICE_AGENT_POWER: ""
+Uploaded agentbox-engine (5.62 sec)
+Deployed agentbox-engine triggers (0.75 sec)
+  https://agentbox-engine.spencer-1d4.workers.dev
+  api.box.j--a.net (custom domain)
+  schedule: */5 * * * *
+  schedule: 0 9 * * 1
+Current Version ID: e35e9ae0-f1cb-4e4a-afe6-af122f5e14ed

@@ -1,0 +1,50 @@
+⛅️ wrangler 4.63.0 (update available 4.71.0)
+─────────────────────────────────────────────
+▲ [WARNING] Warning: Your working directory is a git repo and has uncommitted changes
+
+  To silence this warning, pass in --commit-dirty=true
+
+
+Uploading... (52/52)
+✨ Success! Uploaded 0 files (52 already uploaded) (0.37 sec)
+
+✨ Uploading _headers
+Attaching additional modules:
+┌─────────────────────────────────────────────────────────────────────┬──────┬─────────────┐
+│ Name                                                                │ Type │ Size        │
+├─────────────────────────────────────────────────────────────────────┼──────┼─────────────┤
+│ __next-on-pages-dist__/cache/adaptor.js                             │ esm  │ 2.29 KiB    │
+├─────────────────────────────────────────────────────────────────────┼──────┼─────────────┤
+│ __next-on-pages-dist__/cache/cache-api.js                           │ esm  │ 0.43 KiB    │
+├─────────────────────────────────────────────────────────────────────┼──────┼─────────────┤
+│ __next-on-pages-dist__/cache/kv.js                                  │ esm  │ 0.35 KiB    │
+├─────────────────────────────────────────────────────────────────────┼──────┼─────────────┤
+│ __next-on-pages-dist__/functions/_not-found.func.js                 │ esm  │ 30.16 KiB   │
+├─────────────────────────────────────────────────────────────────────┼──────┼─────────────┤
+│ __next-on-pages-dist__/functions/api/proxy/[...path].func.js        │ esm  │ 82.47 KiB   │
+├─────────────────────────────────────────────────────────────────────┼──────┼─────────────┤
+│ __next-on-pages-dist__/functions/sign-in/[[...sign-in]].func.js     │ esm  │ 31.63 KiB   │
+├─────────────────────────────────────────────────────────────────────┼──────┼─────────────┤
+│ __next-on-pages-dist__/functions/sign-up/[[...sign-up]].func.js     │ esm  │ 31.63 KiB   │
+├─────────────────────────────────────────────────────────────────────┼──────┼─────────────┤
+│ __next-on-pages-dist__/functions/src/middleware.func.js             │ esm  │ 251.25 KiB  │
+├─────────────────────────────────────────────────────────────────────┼──────┼─────────────┤
+│ __next-on-pages-dist__/manifest/537259e2ed205f5a7994cb4f05664668.js │ esm  │ 0.70 KiB    │
+├─────────────────────────────────────────────────────────────────────┼──────┼─────────────┤
+│ __next-on-pages-dist__/manifest/__RSC_SERVER_MANIFEST.js            │ esm  │ 5.09 KiB    │
+├─────────────────────────────────────────────────────────────────────┼──────┼─────────────┤
+│ __next-on-pages-dist__/webpack/415448ea07ad029b050e161fa4c1a1b9.js  │ esm  │ 3.73 KiB    │
+├─────────────────────────────────────────────────────────────────────┼──────┼─────────────┤
+│ __next-on-pages-dist__/webpack/d3c3beddca81213f20c7aff32d487bea.js  │ esm  │ 817.86 KiB  │
+├─────────────────────────────────────────────────────────────────────┼──────┼─────────────┤
+│ __next-on-pages-dist__/webpack/d6830180ae0f03b84fd7a5e7248c5aa2.js  │ esm  │ 1.23 KiB    │
+├─────────────────────────────────────────────────────────────────────┼──────┼─────────────┤
+│ __next-on-pages-dist__/webpack/e285cad8dd8f87f9dcfe521ab9d9a0c1.js  │ esm  │ 100.60 KiB  │
+├─────────────────────────────────────────────────────────────────────┼──────┼─────────────┤
+│ Total (14 modules)                                                  │      │ 1359.40 KiB │
+└─────────────────────────────────────────────────────────────────────┴──────┴─────────────┘
+✨ Compiled Worker successfully
+✨ Uploading Worker bundle
+✨ Uploading _routes.json
+🌎 Deploying...
+✨ Deployment complete! Take a peek over at https://e367773d.agentbox-app.pages.dev
