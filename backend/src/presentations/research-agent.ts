@@ -1,7 +1,7 @@
-import type { DeckResearch } from './types';
+import type { PresentationResearch } from './types';
 
 const RESEARCH_PROMPT = (slideType: string, headline: string, bullets: string[]) =>
-  `You are a research analyst for a pitch deck. For this slide, find credible citations for every factual claim.
+  `You are a research analyst for a presentation. For this slide, find credible citations for every factual claim.
 
 SLIDE TYPE: ${slideType}
 HEADLINE: ${headline}
@@ -20,7 +20,7 @@ export function buildResearchPrompt(slideType: string, headline: string, bullets
   return RESEARCH_PROMPT(slideType, headline, bullets);
 }
 
-export function parseResearchResponse(text: string, slideIndex: number): DeckResearch {
+export function parseResearchResponse(text: string, slideIndex: number): PresentationResearch {
   const json = text.match(/\{[\s\S]*\}/)?.[0] ?? '{}';
   const parsed = JSON.parse(json);
   return {

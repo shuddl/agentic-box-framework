@@ -31,14 +31,26 @@ export interface BrandKit {
   customFontUrl?: string;
 }
 
-export interface DeckOutline {
+export interface PresentationOutline {
+
   slides: Array<{ slideType: SlideType; objective: string }>;
+
   narrativeArc: string;
+
   investorVariant: string;
+
 }
 
-export interface DeckResearch {
+
+
+export interface PresentationResearch {
+
   slideIndex: number;
+
   citations: Citation[];
+
   factChecks: Array<{ claim: string; verified: boolean; note: string }>;
+
 }
+
+

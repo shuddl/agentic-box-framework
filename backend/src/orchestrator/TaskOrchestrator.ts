@@ -2,9 +2,9 @@ import { DurableObject } from 'cloudflare:workers';
 import type { AppEnv, GoalType } from '../env';
 import { parseAllowedOrigins, resolveAllowedOrigin } from '../env';
 import { createStripeService } from '../stripe-service';
-import { buildOutlinePrompt, parseOutlineResponse } from '../pitch-deck/outline-agent';
-import { buildResearchPrompt, parseResearchResponse } from '../pitch-deck/research-agent';
-import type { DeckResearch } from '../pitch-deck/types';
+import { buildOutlinePrompt, parseOutlineResponse } from '../presentations/outline-agent';
+import { buildResearchPrompt, parseResearchResponse } from '../presentations/research-agent';
+import type { PresentationResearch } from '../presentations/types';
 import { PRD_OUTLINE_PROMPT, PRD_DRAFT_PROMPT, COMPETITIVE_ANALYSIS_PROMPT, getPrdIntakeQuestions } from '../prd-studio/orchestrator';
 import { checkAmbiguityScore } from '../prd-studio/evaluators';
 import { computeIceScore, getGrowthLabIntakeQuestions, FUNNEL_DIAGNOSIS_PROMPT, EXPERIMENT_GENERATOR_PROMPT, AD_CREATIVE_PROMPT } from '../growth-lab/orchestrator';
@@ -154,7 +154,7 @@ interface UserFacingProposal {
   nextSteps?: string[];
 }
 
-interface PitchDeckVariant {
+interface PresentationVariant {
   investorType: string;
   label: string;
   narrativeEmphasis: string;
@@ -179,7 +179,7 @@ interface Classification {
   estimatedTokens: number;
   priceCents: number;
   suggestedPhilosophy: DesignPhilosophy;
-  buildType?: 'general' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate';
+  buildType?: 'general' | 'presentation' | 'prd_studio' | 'growth_lab' | 'deploy_operate';
   integrations: IntegrationManifestItem[];
   addOnMonthlyCents: number;
 }
@@ -956,7 +956,7 @@ export class TaskOrchestrator extends DurableObject {
       }
 
       // Run investor cognitive attack simulation for pitch decks post-build
-      if (this.state?.intakeState?.classification?.buildType === 'pitch_deck') {
+      if (this.state?.intakeState?.classification?.buildType === 'presentation') {
         const answerMap = Object.fromEntries(
           (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
         );
@@ -1037,7 +1037,7 @@ export class TaskOrchestrator extends DurableObject {
       await this.runExecutionCycle(this.state.iterationCycle || 1);
 
       // Check if pitch deck simulation needed
-      if (this.state?.intakeState?.classification?.buildType === 'pitch_deck') {
+      if (this.state?.intakeState?.classification?.buildType === 'presentation') {
         const answerMap = Object.fromEntries(
           (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
         );
@@ -1322,7 +1322,7 @@ export class TaskOrchestrator extends DurableObject {
       growth_experiment: 'growth',
       build_presentation: 'presentation',
       generate_pdf: 'operations',
-      generate_deck_native: 'presentation',
+      generate_presentation_native: 'presentation',
       generate_brand_assets: 'design',
       mobile_release: 'mobile',
       write_file: 'operations',
@@ -1787,7 +1787,7 @@ Respond ONLY with JSON (no markdown fences):
   "missingRequirements": [],
   "estimatedTokens": 60000,
   "suggestedPhilosophy": "void_glass",
-  "buildType": "general|pitch_deck|growth_lab|deploy_operate",
+  "buildType": "general|presentation|growth_lab|deploy_operate",
   "rationale": "one sentence"
 }
 
@@ -1840,7 +1840,7 @@ PHILOSOPHY SELECTION:
         (raw.suggestedPhilosophy as DesignPhilosophy) ||
         PHILOSOPHY_AUTO_SELECT[raw.appType as string] ||
         'void_glass',
-      buildType: (raw.buildType as 'general' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate') || 'general',
+      buildType: (raw.buildType as 'general' | 'presentation' | 'prd_studio' | 'growth_lab' | 'deploy_operate') || 'general',
       integrations: [],
       addOnMonthlyCents: 0,
     };
@@ -1889,7 +1889,7 @@ PHILOSOPHY SELECTION:
     return parsed;
   }
 
-  private getPitchDeckQuestions(answeredIds: string[]): IntakeQuestion[] {
+  private getPresentationQuestions(answeredIds: string[]): IntakeQuestion[] {
     const allQuestions: IntakeQuestion[] = [
       { id: 'company_name', resolves: 'company identity', question: 'What is your company name and one-line description?', type: 'freeform', required: true, options: [] },
       { id: 'problem', resolves: 'problem definition', question: 'What specific problem do you solve, and who suffers from it most?', type: 'freeform', required: true, options: [] },
@@ -2800,10 +2800,10 @@ Respond with JSON only:
     }
   }
 
-  private async generatePitchDeckPrd(
+  private async generatePresentationPrd(
     classification: Classification,
     answers: IntakeAnswer[]
-  ): Promise<CanonicalPrd & { variants?: PitchDeckVariant[] }> {
+  ): Promise<CanonicalPrd & { variants?: PresentationVariant[] }> {
     const answerMap = Object.fromEntries(
       answers.map((a) => [a.questionId, a.freeformNote || a.selectedOption])
     );
@@ -2812,7 +2812,7 @@ Respond with JSON only:
     const estimatedTokens = 80000;
     const priceCents = Math.round(estimatedTokens * PRICE_PER_TOKEN_CENTS);
 
-    const PITCH_DECK_PRD_PROMPT = `You are an expert startup pitch deck architect. Given the founder's answers, generate a canonical pitch deck PRD.
+    const PRESENTATION_PRD_PROMPT = `You are an expert startup presentation architect. Given the founder's answers, generate a canonical presentation PRD.
 
 FOUNDER ANSWERS:
 ${Object.entries(answerMap).map(([k, v]) => `${k}: ${v}`).join('\n')}
@@ -2827,7 +2827,7 @@ Generate a JSON object with these exact fields:
   "designPhilosophy": "${philosophy}",
   "hasDataLayer": false,
   "hasAuth": false,
-  "pages": [{"name": "Pitch Deck", "route": "/deck", "purpose": "Main pitch deck presentation", "sections": [{"name": "title", "description": "Title slide"}, {"name": "problem", "description": "Problem statement"}, {"name": "solution", "description": "Solution overview"}, {"name": "why_now", "description": "Why now timing"}, {"name": "market", "description": "Market size"}, {"name": "product", "description": "Product demo"}, {"name": "traction", "description": "Traction metrics"}, {"name": "business_model", "description": "Business model"}, {"name": "team", "description": "Team slide"}, {"name": "ask", "description": "The ask"}], "priority": "must_have"}],
+  "pages": [{"name": "Presentation", "route": "/presentation", "purpose": "Main presentation slides", "sections": [{"name": "title", "description": "Title slide"}, {"name": "problem", "description": "Problem statement"}, {"name": "solution", "description": "Solution overview"}, {"name": "why_now", "description": "Why now timing"}, {"name": "market", "description": "Market size"}, {"name": "product", "description": "Product demo"}, {"name": "traction", "description": "Traction metrics"}, {"name": "business_model", "description": "Business model"}, {"name": "team", "description": "Team slide"}, {"name": "ask", "description": "The ask"}], "priority": "must_have"}],
   "phaseGates": [
     {"phase": 1, "name": "Narrative & Layout", "description": "Slide structure and narrative flow", "deliverables": ["All slides structured", "Navigation working"], "acceptanceCriteria": ["All 10 slides present and logically ordered", "Deck navigates with keyboard arrows"], "checkpoint": true},
     {"phase": 2, "name": "Visual Polish", "description": "Design system and visual refinement", "deliverables": ["Design tokens applied", "Typography finalized"], "acceptanceCriteria": ["Design philosophy applied consistently", "No placeholder text"], "checkpoint": true},
@@ -2862,19 +2862,19 @@ Generate a JSON object with these exact fields:
 
 Return JSON only. No markdown.`;
 
-    const response = await this.claude(PITCH_DECK_PRD_PROMPT, 3000);
+    const response = await this.claude(PRESENTATION_PRD_PROMPT, 3000);
 
     let raw: Record<string, unknown>;
     try {
-      raw = this.parseJsonObject(response.text, 'pitch deck PRD') as Record<string, unknown>;
+      raw = this.parseJsonObject(response.text, 'presentation PRD') as Record<string, unknown>;
     } catch {
-      console.log('pitch_deck_prd_parse_fallback', { taskId: this.state!.taskId });
-      raw = { productName: 'My Pitch Deck', oneLiner: this.state!.instruction.slice(0, 100), pages: [], phaseGates: [], outOfScope: [], successDefinition: '', variants: [] };
+      console.log('presentation_prd_parse_fallback', { taskId: this.state!.taskId });
+      raw = { productName: 'My Presentation', oneLiner: this.state!.instruction.slice(0, 100), pages: [], phaseGates: [], outOfScope: [], successDefinition: '', variants: [] };
     }
 
     return {
       version: '1.0',
-      productName: (raw.productName as string) || 'My Pitch Deck',
+      productName: (raw.productName as string) || 'My Presentation',
       oneLiner: (raw.oneLiner as string) || this.state!.instruction.slice(0, 100),
       pages: (raw.pages as PrdPage[]) || [],
       designPhilosophy: philosophy,
@@ -2887,7 +2887,7 @@ Return JSON only. No markdown.`;
       priceCents,
       outOfScope: (raw.outOfScope as string[]) || [],
       successDefinition: (raw.successDefinition as string) || '',
-      variants: (raw.variants as PitchDeckVariant[]) || [],
+      variants: (raw.variants as PresentationVariant[]) || [],
     };
   }
 
@@ -3046,7 +3046,7 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     });
   }
 
-  private buildPitchDeckSystemPrompt(prd: CanonicalPrd & { variants?: PitchDeckVariant[] }, selectedVariant: string): string {
+  private buildPresentationSystemPrompt(prd: CanonicalPrd & { variants?: PresentationVariant[] }, selectedVariant: string): string {
     const variant = prd.variants?.find(v => v.investorType === selectedVariant) ?? prd.variants?.[0];
     const tokens = prd.designTokens ?? {};
 
@@ -3158,7 +3158,7 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       const pdMaxRounds = 3;
 
       while (pdRound <= pdMaxRounds) {
-        const questions = this.getPitchDeckQuestions(intake.answers.map(a => a.questionId));
+        const questions = this.getPresentationQuestions(intake.answers.map(a => a.questionId));
         if (questions.length === 0) break;
 
         await this.waitForIntakeAction(['answers']);
@@ -3197,7 +3197,7 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       // Generate + confirm pitch deck PRD
       let pdConfirmed = false;
       while (!pdConfirmed && intake.prdRevisions <= 2) {
-        const prd = await this.generatePitchDeckPrd(classification, intake.answers);
+        const prd = await this.generatePresentationPrd(classification, intake.answers);
         intake.canonicalPrd = prd;
         intake.prdRevisions++;
         await this.persist();
@@ -5693,7 +5693,7 @@ Return:
 
         // Pitch deck path — falls through to the shared claude call below
         let frontendPrompt = '';
-        if (this.state?.intakeState?.classification?.buildType === 'pitch_deck') {
+        if (this.state?.intakeState?.classification?.buildType === 'presentation') {
           const answerMap = Object.fromEntries(
             (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
           );
@@ -5713,8 +5713,8 @@ Return:
             researchResults.push(...results);
           }
           this.broadcast('deck_research_ready', { research: researchResults });
-          frontendPrompt = this.buildPitchDeckSystemPrompt(
-            this.state.intakeState.canonicalPrd as CanonicalPrd & { variants?: PitchDeckVariant[] },
+          frontendPrompt = this.buildPresentationSystemPrompt(
+            this.state.intakeState.canonicalPrd as CanonicalPrd & { variants?: PresentationVariant[] },
             investorType
           );
         } else {
@@ -5832,7 +5832,7 @@ Return:
         let parsed: { framework?: string; title?: string; description?: string; files?: Array<{ path: string; content: string }> };
 
         // Pitch deck responses use ===FILE:filename=== delimited format
-        if (this.state?.intakeState?.classification?.buildType === 'pitch_deck' && response.text.includes('===FILE:')) {
+        if (this.state?.intakeState?.classification?.buildType === 'presentation' && response.text.includes('===FILE:')) {
           const fileRegex = /===FILE:([^=]+)===([\s\S]*?)(?====FILE:|$)/g;
           const files: Array<{ path: string; content: string }> = [];
           let match: RegExpExecArray | null;
@@ -5903,7 +5903,7 @@ CRITICAL: Every file content must be complete working code. ${runtimeConfigRaw ?
           // Each entry includes path + mimeType so the preview worker can set correct Content-Type
           // without an extra R2 HEAD request per file.
           files: fileManifest.map((f) => ({ path: f.path, mimeType: f.mimeType })),
-          entryFile: parsed.framework === 'pitch_deck' ? 'slide-1.html' : 'index.html',
+          entryFile: parsed.framework === 'presentation' ? 'slide-1.html' : 'index.html',
           taskId: this.state!.taskId,
           title: parsed.title || prd?.productName || '',
           description: parsed.description || prd?.oneLiner || '',
@@ -5952,7 +5952,7 @@ CRITICAL: Every file content must be complete working code. ${runtimeConfigRaw ?
           .run();
 
         // Persist pitch deck spec to D1 for versioning and export
-        if (this.state?.intakeState?.classification?.buildType === 'pitch_deck') {
+        if (this.state?.intakeState?.classification?.buildType === 'presentation') {
           const deckAnswerMap = Object.fromEntries(
             (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
           );

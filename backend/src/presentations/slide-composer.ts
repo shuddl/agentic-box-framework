@@ -1,15 +1,15 @@
-import type { SlideSpec, DeckOutline, DeckResearch, BrandKit } from './types';
+import type { SlideSpec, PresentationOutline, PresentationResearch, BrandKit } from './types';
 
 export function buildSlideComposerPrompt(
-  outline: DeckOutline,
-  research: DeckResearch[],
+  outline: PresentationOutline,
+  research: PresentationResearch[],
   answerMap: Record<string, string>,
   brandKit: BrandKit | null,
   investorVariant: string
 ): string {
-  return `You are an elite slide composer for investor pitch decks.
+  return `You are an elite slide composer for investor presentations.
 
-DECK OUTLINE:
+PRESENTATION OUTLINE:
 ${outline.slides.map((s, i) => `Slide ${i + 1}: ${s.slideType} — ${s.objective}`).join('\n')}
 
 NARRATIVE ARC: ${outline.narrativeArc}
