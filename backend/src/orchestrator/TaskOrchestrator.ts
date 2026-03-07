@@ -5742,6 +5742,21 @@ Return:
 
           if (!buildResult) throw new Error('Build pipeline returned no result');
 
+          // If all cascade attempts failed to resolve structural issues, surface the error
+          // to the user rather than writing broken files to R2 and showing a blank preview.
+          if (buildResult.remainingIssues.length > 0) {
+            const issueCount = buildResult.remainingIssues.length;
+            console.error('build_frontend_cascade_exhausted', {
+              taskId: this.state!.taskId,
+              remainingIssues: issueCount,
+              issues: buildResult.remainingIssues.slice(0, 3).map(i => i.detail),
+            });
+            this.broadcast('output', {
+              content: `Build could not complete after 3 attempts (${issueCount} structural issue${issueCount !== 1 ? 's' : ''} remain). Try describing your app differently or simplifying the requirements, then use the chat to ask me to rebuild.`,
+            });
+            return { success: false, tokensUsed: 0, message: `Build cascade exhausted: ${issueCount} issues remain` };
+          }
+
           const generatedFiles = buildResult.files;
           const manifestArray = buildResult.manifest;
 
