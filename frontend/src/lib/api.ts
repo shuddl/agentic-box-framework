@@ -118,11 +118,30 @@ async function request<T>(path: string, options: RequestInit = {}, attempts = 3)
       });
 
       if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: 'Request failed' }));
+        const err = await res.json().catch(() => ({ error: 'Request failed' })) as {
+          error?: string;
+          message?: string;
+          code?: string;
+          plan?: string;
+          minPlan?: string;
+          limit?: number;
+        };
         const retryable = method === 'GET' && (res.status === 429 || res.status >= 500);
         if (retryable && attempt < attempts) {
           await sleep(250 * attempt);
           continue;
+        }
+        // Surface upgrade-required and build-limit errors with structured metadata
+        // so callers can render an UpgradePrompt component with the right context.
+        if (res.status === 403 && (err.error === 'upgrade_required' || err.error === 'build_limit_reached')) {
+          const upgradeErr = new ApiError(
+            403,
+            err.message ?? 'Upgrade required',
+            err.error
+          ) as ApiError & { plan: string; minPlan: string };
+          upgradeErr.plan = err.plan ?? 'free';
+          upgradeErr.minPlan = err.minPlan ?? 'pro';
+          throw upgradeErr;
         }
         throw new ApiError(res.status, err.error || err.message || `HTTP ${res.status}`, err.code);
       }
@@ -1181,6 +1200,28 @@ export async function getAutomationAgentSubscription(
   } catch {
     return null;
   }
+}
+
+// ── Billing / Plan ────────────────────────────────────────────────────────
+// Mirrors the shape returned by GET /api/user/plan.
+// -1 in numeric limit fields means "unlimited".
+
+export interface UserPlan {
+  plan: string;
+  status: string;
+  stripeSubscriptionId: string | null;
+  limits: {
+    buildsPerMonth: number;
+    buildsUsedThisMonth: number;
+    agents: number;
+    customDomain: boolean;
+    marketplaceSelling: boolean;
+  };
+  upgradeCta: string | null;
+}
+
+export async function getUserPlan(): Promise<UserPlan> {
+  return request<UserPlan>('/api/user/plan');
 }
 
 export async function trackAnalytics(events: Array<{ name: string; properties?: Record<string, unknown> }>) {
