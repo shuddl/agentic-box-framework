@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import Link from 'next/link';
 import { useStore } from '@/store';
 import { rollbackVersion, getSecretStatus, publishProject, getCustomDomain } from '@/lib/api';
 import type { SecretStatusItem } from '@/lib/api';
@@ -488,6 +489,13 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
               </SignInButton>
             </SignedOut>
             <SignedIn>
+              <Link
+                href="/billing"
+                className="flex h-7 items-center border border-[var(--border)] px-2 font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                title="Billing & Plan"
+              >
+                Plan
+              </Link>
               <UserButton afterSignOutUrl="/sign-in" />
             </SignedIn>
           </>
