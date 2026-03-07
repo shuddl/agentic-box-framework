@@ -83,3 +83,39 @@ describe('ChatMessage plan_review — Approve and Build', () => {
     });
   });
 });
+
+describe('ChatMessage approval — handleApprove loading state recovery', () => {
+  it('resets approving to false when store action throws after API success', async () => {
+    const api = await import('@/lib/api');
+    // API call resolves successfully
+    vi.mocked(api.completeHumanTask).mockResolvedValueOnce(undefined);
+
+    // Override the store's completeHumanTask action to throw
+    const originalCompleteHumanTask = useStore.getState().completeHumanTask;
+    useStore.setState({
+      completeHumanTask: () => { throw new Error('store error'); },
+    });
+
+    const humanTaskMessage = {
+      id: 'msg-approval',
+      projectId: 'proj-1',
+      type: 'approval' as const,
+      content: 'Please approve this action',
+      timestamp: new Date().toISOString(),
+      humanTask: { id: 'ht-1', title: 'Approve step', description: 'Desc', priority: 'high' as const },
+    };
+
+    render(<ChatMessage message={humanTaskMessage} />);
+    const btn = screen.getByText('Approve') as HTMLButtonElement;
+    expect(btn.disabled).toBe(false);
+
+    fireEvent.click(btn);
+
+    // Button must recover to "Approve" — not permanently stuck in "Approving..."
+    await waitFor(() => expect(screen.queryByText('Approving...')).toBeNull());
+    expect((screen.getByText('Approve') as HTMLButtonElement).disabled).toBe(false);
+
+    // Restore store action
+    useStore.setState({ completeHumanTask: originalCompleteHumanTask });
+  });
+});

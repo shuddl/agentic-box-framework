@@ -55,6 +55,10 @@ export default function ChatMessage({ message }: ChatMessageProps) {
       completeHumanTask(message.humanTask.id);
       updateMessage(message.projectId, message.id, { approvalStatus: 'approved' });
     } catch {
+      // Error: allow retry
+    } finally {
+      // Always reset — if approval succeeded, the button stays disabled
+      // via approvalStatus === 'approved', not the approving flag.
       setApproving(false);
     }
   };
