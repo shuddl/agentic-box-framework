@@ -32,7 +32,9 @@ export const metadata: Metadata = {
     description: 'Describe your idea. AgentBox will plan, build, and deploy it — powered by AI.',
   },
 };
-export const runtime = 'edge';
+// NOTE: Do NOT set `export const runtime = 'edge'` here — Clerk requires Node.js
+// runtime for server-side initialization (fs access). Edge runtime is set
+// per-route where needed, not at the root layout level.
 
 export default function RootLayout({
   children,
