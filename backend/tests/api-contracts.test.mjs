@@ -11,10 +11,6 @@ const migration007 = readFileSync(new URL('../migrations/007_agent_force.sql', i
 const migration008 = readFileSync(new URL('../migrations/008_agent_os_runtime.sql', import.meta.url), 'utf8');
 const migration009 = readFileSync(new URL('../migrations/009_analytics_read_models.sql', import.meta.url), 'utf8');
 const migration010 = readFileSync(new URL('../migrations/010_task_collab_invites.sql', import.meta.url), 'utf8');
-const migration013 = readFileSync(new URL('../migrations/013_stage2_mvp_contracts.sql', import.meta.url), 'utf8');
-const stage2Source = readFileSync(new URL('../src/stage2/routes.ts', import.meta.url), 'utf8');
-const backendStage2Contracts = readFileSync(new URL('../src/stage2/contracts.ts', import.meta.url), 'utf8');
-const frontendStage2Contracts = readFileSync(new URL('../../frontend/src/lib/stage2-contracts.ts', import.meta.url), 'utf8');
 
 test('deliverables and sandbox APIs are wired', () => {
   assert.ok(indexSource.includes('handleListTaskDeliverables('));
@@ -91,30 +87,6 @@ test('task collaborator invite schema exists', () => {
   assert.match(migration010, /idx_task_collab_invites_pending_unique/);
 });
 
-test('stage 2 MVP schema exists', () => {
-  assert.match(migration013, /CREATE TABLE IF NOT EXISTS stage2_shopify_connections/);
-  assert.match(migration013, /CREATE TABLE IF NOT EXISTS stage2_studio_sessions/);
-  assert.match(migration013, /CREATE TABLE IF NOT EXISTS stage2_render_jobs/);
-  assert.match(migration013, /CREATE TABLE IF NOT EXISTS stage2_publish_jobs/);
-  assert.match(migration013, /idx_stage2_render_jobs_idempotency/);
-  assert.match(migration013, /idx_stage2_publish_jobs_idempotency/);
-});
-
-test('stage 2 routes are wired in dedicated handler', () => {
-  assert.match(stage2Source, /STAGE2_ROUTE_MAP\.shopifyConnection/);
-  assert.match(stage2Source, /STAGE2_ROUTE_MAP\.shopifyConnectStart/);
-  assert.match(stage2Source, /STAGE2_ROUTE_MAP\.shopifyProducts/);
-  assert.match(stage2Source, /STAGE2_ROUTE_MAP\.studioSessions/);
-  assert.match(stage2Source, /STAGE2_ROUTE_MAP\.renders/);
-  assert.match(stage2Source, /STAGE2_ROUTE_MAP\.publishShopify/);
-  assert.match(indexSource, /handleStage2Route/);
-});
-
-test('stage 2 frontend and backend contract route maps stay in sync', () => {
-  const backendRoutes = backendStage2Contracts.match(/'\/api\/[^']+'/g) || [];
-  const frontendRoutes = frontendStage2Contracts.match(/'\/api\/[^']+'/g) || [];
-  assert.deepEqual(backendRoutes.sort(), frontendRoutes.sort());
-});
 
 test('orchestrator emits required runtime events', () => {
   assert.match(orchestratorSource, /checkpoint_reached/);
@@ -202,19 +174,4 @@ test('CORS origin matching supports Pages preview domains and wildcard entries',
   assert.match(envSource, /resolveAllowedOrigin/);
   assert.match(indexSource, /resolveAllowedOrigin/);
   assert.match(orchestratorSource, /resolveAllowedOrigin/);
-});
-
-test('stage 2 render and publish reliability guards are present', () => {
-  const stage2Source = readFileSync(new URL('../src/stage2/routes.ts', import.meta.url), 'utf8');
-  assert.match(stage2Source, /Idempotency-Key/);
-  assert.match(stage2Source, /stage2\.render\.idempotent_hit/);
-  assert.match(stage2Source, /stage2\.render\.created/);
-  assert.match(stage2Source, /stage2\.render\.completed/);
-  assert.match(stage2Source, /Render is not completed/);
-  assert.match(stage2Source, /stage2\.error\.publish_invalid_render/);
-  assert.match(stage2Source, /stage2\.publish\.created/);
-  assert.match(stage2Source, /stage2\.publish\.completed/);
-  assert.match(stage2Source, /'queued'/);
-  assert.match(stage2Source, /'pushing'/);
-  assert.match(stage2Source, /'published'/);
 });

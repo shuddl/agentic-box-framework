@@ -7,7 +7,6 @@ import LandingPage from '@/components/landing/LandingPage';
 import { ClerkTokenBridge } from '@/components/ClerkTokenBridge';
 import { SignedIn, SignedOut, useAuth } from '@clerk/nextjs';
 import { useRouter } from 'next/navigation';
-import { StudioWorkflow } from '@/features/stage2/StudioWorkflow';
 
 const clerkEnabled = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
 
@@ -33,8 +32,6 @@ function AuthGatedApp() {
         ) : (
           <HomeView clerkEnabled={true} />
         )}
-        {/* Stage 2 Shopify workflow — pilot accounts only */}
-        {process.env.NEXT_PUBLIC_STAGE2_ENABLED === 'true' && <StudioWorkflow />}
       </SignedIn>
       <SignedOut>
         {/* Public marketing landing page — signed-out users see this first */}
