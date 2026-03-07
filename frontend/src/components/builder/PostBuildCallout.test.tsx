@@ -4,6 +4,10 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import PostBuildCallout from './PostBuildCallout';
 import { useStore } from '@/store';
 
+vi.mock('@/lib/api', () => ({
+  createAddonCheckout: vi.fn().mockResolvedValue({ checkoutUrl: 'https://checkout.stripe.com/test' }),
+}));
+
 afterEach(() => {
   cleanup();
   useStore.setState({ selectedProjectId: null });
@@ -35,6 +39,28 @@ describe('PostBuildCallout add-on upsell cards', () => {
     const cta = screen.getByText(/connect domain/i);
     fireEvent.click(cta);
     expect(screen.getByText(/upgrade to pro/i)).toBeDefined();
+  });
+});
+
+describe('PostBuildCallout add-on billing', () => {
+  it('CTA button is present and clickable for custom-domain add-on', () => {
+    const { getByText } = render(<PostBuildCallout previewUrl="https://preview.box.j--a.net/abc" />);
+    const btn = getByText('Connect domain');
+    expect(btn).toBeDefined();
+    // Clicking should not throw
+    fireEvent.click(btn);
+  });
+});
+
+describe('PostBuildCallout analytics add-on card', () => {
+  it('shows Analytics add-on card when showAnalyticsCard prop is true', () => {
+    render(<PostBuildCallout previewUrl="https://preview.box.j--a.net/abc" showAnalyticsCard />);
+    expect(screen.getByText(/track your visitors/i)).toBeDefined();
+  });
+
+  it('does not show Analytics add-on card by default', () => {
+    render(<PostBuildCallout previewUrl="https://preview.box.j--a.net/abc" />);
+    expect(screen.queryByText(/track your visitors/i)).toBeNull();
   });
 });
 

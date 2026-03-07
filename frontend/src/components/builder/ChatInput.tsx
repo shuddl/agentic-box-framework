@@ -16,6 +16,10 @@ interface ChatInputProps {
   onValueChange?: (value: string) => void;
   /** Show ghost-text completion suggestions */
   showGhostText?: boolean;
+  /** Free tier: how many iterative updates remain this billing period */
+  updatesRemaining?: number;
+  /** Free tier: total update limit for the billing period */
+  updatesLimit?: number;
 }
 
 const GOAL_TYPES: { key: GoalType; label: string; description: string }[] = [
@@ -33,6 +37,8 @@ export default function ChatInput({
   value: controlledValue,
   onValueChange,
   showGhostText = false,
+  updatesRemaining,
+  updatesLimit,
 }: ChatInputProps) {
   const [internalInput, setInternalInput] = useState('');
   const isControlled = controlledValue !== undefined;
@@ -99,6 +105,21 @@ export default function ChatInput({
           ${isCentered ? 'p-0' : 'p-0'}
         `}
       >
+        {/* Usage counter strip — shown for free tier users near their limit */}
+        {typeof updatesRemaining === 'number' && (
+          <div className="flex items-center justify-between px-3 py-1.5 border-b border-[var(--border)] bg-[var(--bg-secondary)]">
+            {updatesRemaining > 0 ? (
+              <span className="font-mono text-[9px] uppercase tracking-[0.15em] text-[var(--text-tertiary)]">
+                {updatesRemaining} of {updatesLimit} free updates remaining this month
+              </span>
+            ) : (
+              <span className="font-mono text-[9px] uppercase tracking-[0.15em] text-[var(--warning,#f59e0b)]">
+                Free update limit reached — upgrade for unlimited
+              </span>
+            )}
+          </div>
+        )}
+
         {/* Textarea with ghost text overlay */}
         <div className="relative">
           <textarea

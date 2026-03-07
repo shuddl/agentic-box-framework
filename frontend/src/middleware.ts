@@ -4,6 +4,7 @@ import { NextResponse, type NextFetchEvent, type NextRequest } from 'next/server
 const clerkEnabled = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
 
 const isPublicRoute = createRouteMatcher([
+  '/',
   '/sign-in(.*)',
   '/sign-up(.*)',
   '/api/proxy(.*)',

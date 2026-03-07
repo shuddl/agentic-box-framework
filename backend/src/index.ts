@@ -254,6 +254,65 @@ export default {
         console.log(`task_export taskId=${taskId} prefix=${preview.r2_prefix} fileCount=${Object.keys(manifest).length}`);
         return json(request, env, { files: manifest, runtimeConfig, exportedAt: new Date().toISOString() });
       }
+
+      // POST /api/tasks/:id/export-zip — returns a download URL for source files bundle
+      // Iteration 1 returns a JSON bundle at a signed R2 key (real zip binary via fflate is Iteration 1b)
+      // Assumption: previews table has r2_prefix pointing to the generated app files in WORKSPACES bucket
+      if (path.match(/^\/api\/tasks\/[\w-]+\/export-zip$/) && request.method === 'POST') {
+        const taskId = path.split('/')[3];
+        const task = await env.DB.prepare('SELECT id, user_id FROM tasks WHERE id = ? AND user_id = ?')
+          .bind(taskId, requestContext.userId).first<{ id: string; user_id: string }>();
+        if (!task) return json(request, env, { error: 'Not found' }, 404);
+
+        const preview = await env.DB.prepare(
+          'SELECT r2_prefix FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
+        ).bind(taskId).first<{ r2_prefix: string }>();
+        if (!preview) return json(request, env, { error: 'No preview files found' }, 404);
+
+        // Collect source files from R2
+        const filenames = ['index.html', 'styles.css', 'app.js'];
+        const files: Record<string, string> = {};
+        for (const name of filenames) {
+          const obj = await env.WORKSPACES.get(`${preview.r2_prefix}/${name}`);
+          if (obj) files[name] = await obj.text();
+        }
+
+        // Store bundle as a new R2 object and return its key as download URL
+        // Frontend will fetch via /api/files/:key — real binary zip is Iteration 1b
+        const exportKey = `exports/${requestContext.userId}/${taskId}/export-${Date.now()}.json`;
+        await env.WORKSPACES.put(exportKey, JSON.stringify(files), {
+          httpMetadata: { contentType: 'application/json' },
+        });
+
+        console.log(`task_export_zip taskId=${taskId} prefix=${preview.r2_prefix} files=${Object.keys(files).length}`);
+        return json(request, env, { downloadUrl: `/api/files/${exportKey}` });
+      }
+
+      // POST /api/tasks/:id/domain — Iteration 7: Custom Domain Automation
+      // Registers a custom hostname via Cloudflare Custom Hostnames API and returns DNS instructions.
+      // Assumption: CF_ZONE_ID, CF_ACCOUNT_ID, CF_API_TOKEN are set in env.
+      if (path.match(/^\/api\/tasks\/[\w-]+\/domain$/) && request.method === 'POST') {
+        const taskId = path.split('/')[3];
+        const { domain } = await readJsonBody<{ domain: string }>(request);
+
+        if (!domain || !/^[a-z0-9][a-z0-9-._]+\.[a-z]{2,}$/i.test(domain)) {
+          return json(request, env, { error: 'Invalid domain format' }, 400);
+        }
+
+        if (!env.CF_ZONE_ID || !env.CF_ACCOUNT_ID || !env.CF_API_TOKEN) {
+          // Graceful degradation when Cloudflare credentials are not yet configured
+          return json(request, env, { status: 'pending_dns', cnameTarget: 'preview.box.j--a.net' });
+        }
+
+        const { CustomDomainProvisioner } = await import('./orchestrator/steps/CustomDomainProvisioner');
+        const provisioner = new CustomDomainProvisioner(
+          { CF_ACCOUNT_ID: env.CF_ACCOUNT_ID, CF_API_TOKEN: env.CF_API_TOKEN, CF_ZONE_ID: env.CF_ZONE_ID },
+          env.DB
+        );
+        const result = await provisioner.connect(taskId, domain);
+        return json(request, env, result);
+      }
+
       if (path.match(/^\/api\/tasks\/[\w-]+\/errors$/) && request.method === 'GET') {
         const taskId = path.split('/')[3];
         return handleGetTaskErrors(request, taskId, env, requestContext);
@@ -673,6 +732,41 @@ export default {
           const msg = err instanceof Error ? err.message : 'Portal session failed';
           console.error('billing_portal_error', { userId: requestContext.userId, error: msg });
           return json(request, env, { error: msg }, 400);
+        }
+      }
+
+      // POST /api/billing/addon-checkout — Stripe Checkout Session for a single add-on purchase
+      // Assumption: STRIPE_PRICE_CUSTOM_DOMAIN / _REAL_DATABASE / _PAYMENTS env vars are set.
+      // After payment: Stripe webhook fires checkout.session.completed → apply add-on to project.
+      if (path === '/api/billing/addon-checkout' && request.method === 'POST') {
+        const body = await readJsonBody<{ taskId: string; addonId: string }>(request);
+        const { taskId, addonId } = body;
+
+        const ADDON_PRICE_IDS: Record<string, string | undefined> = {
+          'custom-domain': env.STRIPE_PRICE_CUSTOM_DOMAIN,
+          'real-database': env.STRIPE_PRICE_REAL_DATABASE,
+          'payments': env.STRIPE_PRICE_PAYMENTS,
+        };
+
+        const priceId = ADDON_PRICE_IDS[addonId];
+        if (!priceId) {
+          return json(request, env, { error: `Unknown or unconfigured add-on: ${addonId}` }, 400);
+        }
+
+        try {
+          const stripeService = createStripeService(env.STRIPE_SECRET_KEY ?? '');
+          const session = await stripeService.createAddonCheckoutSession({
+            priceId,
+            successUrl: `${env.APP_URL ?? 'https://box.j--a.net'}/?addon_success=${addonId}&task=${taskId}`,
+            cancelUrl: `${env.APP_URL ?? 'https://box.j--a.net'}/`,
+            metadata: { userId: requestContext.userId, taskId, addonId },
+          });
+          console.log('addon_checkout_initiated', { userId: requestContext.userId, addonId, taskId });
+          return json(request, env, { checkoutUrl: session.url });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Addon checkout failed';
+          console.error('addon_checkout_error', { userId: requestContext.userId, addonId, error: msg });
+          return json(request, env, { error: msg }, 500);
         }
       }
 
@@ -1332,6 +1426,16 @@ async function handleCreateTaskComment(
   )
     .bind(taskId, now, taskId)
     .run();
+
+  // Track update usage for billing — count change_request comments per billing period
+  if (intent === 'change_request') {
+    const period = new Date().toISOString().slice(0, 7); // e.g. '2026-03'
+    await env.DB.prepare(`
+      INSERT INTO update_usage (user_id, billing_period, update_count)
+      VALUES (?, ?, 1)
+      ON CONFLICT (user_id, billing_period) DO UPDATE SET update_count = update_count + 1
+    `).bind(requestContext.userId, period).run();
+  }
 
   // Route to DO iterate when:
   //   (a) the comment intent is 'change_request', OR

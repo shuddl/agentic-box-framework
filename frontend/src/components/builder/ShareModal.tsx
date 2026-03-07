@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { createShareLink, exportProject } from '@/lib/api';
+import { createShareLink, exportProject, exportProjectZip } from '@/lib/api';
 
 interface ShareModalProps {
   taskId: string;
@@ -77,14 +77,23 @@ export default function ShareModal({ taskId, module, onClose, onPublished }: Sha
             onClick={async () => {
               setExporting(true);
               try {
-                const data = await exportProject(taskId);
-                const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `export-${taskId.slice(0, 8)}.json`;
-                a.click();
-                URL.revokeObjectURL(url);
+                if (module === 'build' && taskId) {
+                  // Zip export for build projects — downloads source files for client handoff
+                  const { downloadUrl } = await exportProjectZip(taskId);
+                  const a = document.createElement('a');
+                  a.href = downloadUrl;
+                  a.download = `source-${taskId.slice(0, 8)}.zip`;
+                  a.click();
+                } else {
+                  const data = await exportProject(taskId);
+                  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `export-${taskId.slice(0, 8)}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }
               } catch {
                 // Non-critical — silently ignore; user can retry
               } finally {
@@ -94,7 +103,7 @@ export default function ShareModal({ taskId, module, onClose, onPublished }: Sha
             disabled={exporting}
             className="text-xs px-3 py-1.5 border-2 border-[var(--border)] hover:border-[var(--accent)] disabled:opacity-40 transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           >
-            {exporting ? 'Preparing...' : 'Download export.json'}
+            {exporting ? 'Preparing...' : module === 'build' ? 'Download Source Files' : 'Download export.json'}
           </button>
         </div>
 

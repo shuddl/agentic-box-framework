@@ -2,10 +2,13 @@
 
 import { useState } from 'react';
 import { useStore } from '@/store';
+import { createAddonCheckout } from '@/lib/api';
 
 interface PostBuildCalloutProps {
   taskId?: string;
   previewUrl?: string | null;
+  /** Show the optional analytics add-on card (rendered when PLAUSIBLE_DOMAIN is set server-side) */
+  showAnalyticsCard?: boolean;
 }
 
 interface AddOnCard {
@@ -40,9 +43,23 @@ const ADD_ON_CARDS: AddOnCard[] = [
   },
 ];
 
-export default function PostBuildCallout({ previewUrl }: PostBuildCalloutProps) {
+export default function PostBuildCallout({ previewUrl, taskId, showAnalyticsCard }: PostBuildCalloutProps) {
   const setActiveModule = useStore((s) => s.setActiveModule);
   const [clickedAddon, setClickedAddon] = useState<string | null>(null);
+
+  const handleAddonClick = async (addonId: string) => {
+    if (!taskId) { setClickedAddon(addonId); return; }
+    try {
+      const { checkoutUrl } = await createAddonCheckout(
+        taskId,
+        addonId as 'custom-domain' | 'real-database' | 'payments'
+      );
+      window.location.href = checkoutUrl;
+    } catch {
+      // Fallback: show inline placeholder if checkout fails
+      setClickedAddon(addonId);
+    }
+  };
 
   return (
     <div className="animate-message-enter flex justify-start w-full">
@@ -86,13 +103,41 @@ export default function PostBuildCallout({ previewUrl }: PostBuildCalloutProps) 
                   )}
                 </div>
                 <button
-                  onClick={() => setClickedAddon(card.id)}
+                  onClick={() => handleAddonClick(card.id)}
                   className="shrink-0 border border-[var(--border)] px-2.5 py-1 font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
                 >
                   {card.cta}
                 </button>
               </div>
             ))}
+
+            {/* Analytics add-on card — shown when Plausible is configured server-side */}
+            {showAnalyticsCard && (
+              <div className="flex items-start justify-between gap-3 border border-[var(--border)] bg-[var(--bg-primary)] px-3 py-2.5">
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-baseline gap-2">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-primary)]">
+                      Track your visitors
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--accent)]">$9/mo</span>
+                  </div>
+                  <p className="mt-0.5 font-mono text-[9px] text-[var(--text-tertiary)] leading-relaxed">
+                    Privacy-friendly analytics already injected — upgrade to keep your dashboard.
+                  </p>
+                  {clickedAddon === 'analytics' && (
+                    <p className="mt-1 font-mono text-[9px] text-[var(--accent)]">
+                      Available soon — upgrade to Pro to unlock add-ons.
+                    </p>
+                  )}
+                </div>
+                <button
+                  onClick={() => setClickedAddon('analytics')}
+                  className="shrink-0 border border-[var(--border)] px-2.5 py-1 font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
+                >
+                  Keep analytics
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Divider */}

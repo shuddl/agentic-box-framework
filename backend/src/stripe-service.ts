@@ -1,9 +1,17 @@
 import Stripe from 'stripe';
 
+export interface AddonCheckoutOptions {
+  priceId: string;
+  successUrl: string;
+  cancelUrl: string;
+  metadata: Record<string, string>;
+}
+
 export interface StripeService {
   createPaymentIntent(amountCents: number, taskId: string, userId: string): Promise<Stripe.PaymentIntent>;
   verifyPayment(paymentIntentId: string): Promise<boolean>;
   issueRefund(paymentIntentId: string): Promise<Stripe.Refund>;
+  createAddonCheckoutSession(opts: AddonCheckoutOptions): Promise<Stripe.Checkout.Session>;
 }
 
 export function createStripeService(secretKey: string): StripeService {
@@ -30,6 +38,16 @@ export function createStripeService(secretKey: string): StripeService {
 
     async issueRefund(paymentIntentId: string) {
       return stripe.refunds.create({ payment_intent: paymentIntentId });
+    },
+
+    async createAddonCheckoutSession(opts: AddonCheckoutOptions) {
+      return stripe.checkout.sessions.create({
+        mode: 'subscription',
+        line_items: [{ price: opts.priceId, quantity: 1 }],
+        success_url: opts.successUrl,
+        cancel_url: opts.cancelUrl,
+        metadata: opts.metadata,
+      });
     },
   };
 }

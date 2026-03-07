@@ -79,3 +79,19 @@ describe('ChatInput template picker', () => {
     expect(screen.queryByText('Import URL')).toBeNull();
   });
 });
+
+describe('ChatInput usage counter', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('shows update usage counter when updatesRemaining prop is provided', () => {
+    render(<ChatInput onSend={vi.fn()} updatesRemaining={2} updatesLimit={5} />);
+    expect(screen.getByText(/2 of 5 free updates/i)).toBeDefined();
+  });
+
+  it('shows upgrade prompt when updatesRemaining is 0', () => {
+    render(<ChatInput onSend={vi.fn()} updatesRemaining={0} updatesLimit={5} />);
+    expect(screen.getByText(/upgrade for unlimited/i)).toBeDefined();
+  });
+});
