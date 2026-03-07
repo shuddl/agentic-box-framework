@@ -1,4 +1,5 @@
 import { TaskOrchestrator } from './orchestrator/TaskOrchestrator';
+import { CollaborationDO } from './collaboration-do';
 import type { AppEnv, GoalType } from './env';
 import { parseAllowedOrigins, resolveAllowedOrigin } from './env';
 import { handleStage2Route } from './stage2/routes';
@@ -49,7 +50,7 @@ import {
 
 export type Env = AppEnv;
 
-export { TaskOrchestrator };
+export { TaskOrchestrator, CollaborationDO };
 
 const CORS_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
 const CORS_HEADERS =
@@ -150,6 +151,19 @@ export default {
       }
       if (path.match(/^\/api\/tasks\/[\w-]+\/stream$/)) {
         return handleTaskStream(request, path.split('/')[3], env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/collaboration\/.+/)) {
+        const taskId = path.split('/')[3];
+        const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+        if (!access) return json(request, env, { error: 'Task not found' }, 404);
+        
+        const doId = env.COLLABORATION.idFromName(taskId);
+        const stub = env.COLLABORATION.get(doId);
+        
+        const url = new URL(request.url);
+        url.pathname = url.pathname.replace(`/api/tasks/${taskId}/collaboration`, '');
+        
+        return stub.fetch(new Request(url.toString(), request));
       }
       if (path.match(/^\/api\/tasks\/[\w-]+\/diag$/) && request.method === 'GET') {
         const taskId = path.split('/')[3];

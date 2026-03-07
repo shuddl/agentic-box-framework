@@ -26,6 +26,15 @@ bucket_name = "agentbox-workspaces"
 name = "TASK_ORCHESTRATOR"
 class_name = "TaskOrchestrator"
 
+[[durable_objects.bindings]]
+name = "COLLABORATION"
+class_name = "CollaborationDO"
+
+
+[[migrations]]
+tag = "v1"
+new_classes = ["CollaborationDO"]
+
 
 [triggers]
 crons = ["*/5 * * * *", "0 9 * * 1"]
@@ -47,7 +56,7 @@ CLERK_JWKS_URL = "https://clerk.box.j--a.net/.well-known/jwks.json"
 RELEASE_OWNER = "spencer@prettygood.work"
 ROLLBACK_OWNER = "spencer@prettygood.work"
 ADMIN_USER_ID = ""
-ADMIN_USER_IDS = ""   # Set after first login: your Clerk user ID e.g. "user_abc"
+ADMIN_USER_IDS = "user_3ACPIlpPYtyAcbMi6aQvIvWOY9p"   # spencer@spencersteliga.com
 APP_URL = "https://box.j--a.net"
 CF_ZONE_ID = "66e943def777998a8cff755b93546e1d"
 CF_ACCOUNT_ID = "1d40ee303e35970bbd47a10f8ad7d466"
@@ -93,6 +102,14 @@ bucket_name = "agentbox-workspaces-staging"
 [[env.staging.durable_objects.bindings]]
 name = "TASK_ORCHESTRATOR"
 class_name = "TaskOrchestrator"
+
+[[env.staging.durable_objects.bindings]]
+name = "COLLABORATION"
+class_name = "CollaborationDO"
+
+[[env.staging.migrations]]
+tag = "v1"
+new_classes = ["CollaborationDO"]
 
 [env.staging.vars]
 ENVIRONMENT = "staging"

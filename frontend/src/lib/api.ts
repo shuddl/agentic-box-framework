@@ -969,7 +969,7 @@ export interface AppUser {
 
 export async function getAppUsers(taskId: string): Promise<AppUser[]> {
   try {
-    const d = await request<{ users: AppUser[] }>(`/api/tasks/${encodeURIComponent(taskId)}/users`);
+    const d = await request<{ users: AppUser[] }>(`/api/tasks/${encodeURIComponent(taskId)}/collaboration/users`);
     return d.users ?? [];
   } catch {
     return [];
