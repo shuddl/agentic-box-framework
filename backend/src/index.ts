@@ -157,6 +157,7 @@ export default {
         const access = await resolveTaskAccess(env, taskId, requestContext.userId);
         if (!access) return json(request, env, { error: 'Task not found' }, 404);
         
+        if (!env.COLLABORATION) return json(request, env, { error: 'Collaboration not available' }, 503);
         const doId = env.COLLABORATION.idFromName(taskId);
         const stub = env.COLLABORATION.get(doId);
         

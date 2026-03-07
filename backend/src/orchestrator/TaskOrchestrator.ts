@@ -260,6 +260,7 @@ interface Step {
   estimatedTokens: number;
   capabilityNodeId?: string;
   runtimePolicyId?: string;
+  parameters?: Record<string, unknown>;
   evaluatorPolicy?: {
     evaluators?: string[];
     minScore?: number;
