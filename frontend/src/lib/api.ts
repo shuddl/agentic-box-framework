@@ -1,4 +1,24 @@
 import { API_BASE } from '@/lib/api-base';
+import { STAGE2_ROUTE_MAP } from '@/lib/stage2-contracts';
+import type {
+  CreatePublishRequest,
+  CreatePublishResponse,
+  CreateRenderRequest,
+  CreateRenderResponse,
+  CreateStudioSessionRequest,
+  CreateStudioSessionResponse,
+  PublishResponse,
+  RenderAssetDownloadResponse,
+  RenderResponse,
+  SaveStudioConfigRequest,
+  SaveStudioConfigResponse,
+  ShopifyConnectStartResponse,
+  ShopifyConnectionResponse,
+  ShopifyProductsResponse,
+  ShopifyProductSummary,
+  Stage2ErrorPayload,
+  StudioSessionModelResponse,
+} from '@/lib/stage2-contracts';
 import type { CustomDomainConfig } from '@/types';
 
 const USER_ID = process.env.NEXT_PUBLIC_DEV_USER_ID || 'owner';
@@ -1161,6 +1181,129 @@ export async function getAutomationAgentSubscription(
   } catch {
     return null;
   }
+}
+
+export async function trackAnalytics(events: Array<{ name: string; properties?: Record<string, unknown> }>) {
+  return request('/api/analytics/events', {
+    method: 'POST',
+    body: JSON.stringify({ events }),
+  });
+}
+
+// ── Stage 2 — Shopify Workflow API ────────────────────────────────────────
+
+function buildStage2Path(template: string, params: Record<string, string>): string {
+  let path = template;
+  for (const [key, value] of Object.entries(params)) {
+    path = path.replace(`:${key}`, encodeURIComponent(value));
+  }
+  return path;
+}
+
+export async function getShopifyConnection(): Promise<ShopifyConnectionResponse> {
+  return request<ShopifyConnectionResponse>(STAGE2_ROUTE_MAP.shopifyConnection);
+}
+
+export async function startShopifyConnect(shopDomain?: string): Promise<ShopifyConnectStartResponse> {
+  return request<ShopifyConnectStartResponse>(STAGE2_ROUTE_MAP.shopifyConnectStart, {
+    method: 'POST',
+    body: JSON.stringify({ shopDomain }),
+  });
+}
+
+export async function listShopifyProducts(params: {
+  query?: string;
+  cursor?: string;
+  limit?: number;
+} = {}): Promise<ShopifyProductsResponse> {
+  const query = new URLSearchParams();
+  if (params.query) query.set('query', params.query);
+  if (params.cursor) query.set('cursor', params.cursor);
+  if (Number.isFinite(params.limit)) query.set('limit', String(params.limit));
+  const suffix = query.toString() ? `?${query.toString()}` : '';
+  return request<ShopifyProductsResponse>(`${STAGE2_ROUTE_MAP.shopifyProducts}${suffix}`);
+}
+
+export async function getShopifyProduct(productId: string): Promise<ShopifyProductSummary> {
+  const path = buildStage2Path(STAGE2_ROUTE_MAP.shopifyProductById, { id: productId });
+  return request<ShopifyProductSummary>(path);
+}
+
+export async function createStudioSession(payload: CreateStudioSessionRequest): Promise<CreateStudioSessionResponse> {
+  return request<CreateStudioSessionResponse>(STAGE2_ROUTE_MAP.studioSessions, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getStudioSessionModel(sessionId: string): Promise<StudioSessionModelResponse> {
+  const path = buildStage2Path(STAGE2_ROUTE_MAP.studioSessionModel, { id: sessionId });
+  return request<StudioSessionModelResponse>(path);
+}
+
+export async function saveStudioSessionConfig(
+  sessionId: string,
+  payload: SaveStudioConfigRequest
+): Promise<SaveStudioConfigResponse> {
+  const path = buildStage2Path(STAGE2_ROUTE_MAP.studioSessionConfig, { id: sessionId });
+  return request<SaveStudioConfigResponse>(path, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createRenderJob(
+  payload: CreateRenderRequest,
+  options: { idempotencyKey?: string } = {}
+): Promise<CreateRenderResponse> {
+  const headers: HeadersInit = {};
+  if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
+  return request<CreateRenderResponse>(STAGE2_ROUTE_MAP.renders, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getRenderJob(renderId: string): Promise<RenderResponse> {
+  const path = buildStage2Path(STAGE2_ROUTE_MAP.renderById, { id: renderId });
+  return request<RenderResponse>(path);
+}
+
+export async function getRenderAssetDownload(renderId: string, assetId: string): Promise<RenderAssetDownloadResponse> {
+  const path = buildStage2Path(STAGE2_ROUTE_MAP.renderAssetDownload, { id: renderId, assetId });
+  return request<RenderAssetDownloadResponse>(path);
+}
+
+export async function createPublishJob(
+  payload: CreatePublishRequest,
+  options: { idempotencyKey?: string } = {}
+): Promise<CreatePublishResponse> {
+  const headers: HeadersInit = {};
+  if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
+  return request<CreatePublishResponse>(STAGE2_ROUTE_MAP.publishShopify, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getPublishJob(publishJobId: string): Promise<PublishResponse> {
+  const path = buildStage2Path(STAGE2_ROUTE_MAP.publishById, { id: publishJobId });
+  return request<PublishResponse>(path);
+}
+
+export function isPublishTerminalStatus(status: PublishResponse['status']): boolean {
+  return status === 'published' || status === 'failed';
+}
+
+export function toStage2ErrorPayload(error: unknown): Stage2ErrorPayload | null {
+  if (!isApiError(error) || !error.code) return null;
+  return {
+    error: error.message,
+    code: error.code as Stage2ErrorPayload['code'],
+    retryable: error.status === 429 || error.status >= 500,
+  };
 }
 
 export { API_BASE };
