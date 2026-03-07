@@ -58,6 +58,8 @@ export interface AppEnv {
   CF_ACCOUNT_ID?: string;
   CF_API_TOKEN?: string;
   CF_ZONE_ID?: string;
+  // Collaboration Durable Object — real-time co-editing presence
+  COLLABORATION?: DurableObjectNamespace;
 }
 
 export function parseAllowedOrigins(raw: string | undefined): string[] {

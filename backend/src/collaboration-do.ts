@@ -45,6 +45,15 @@ export class CollaborationDO implements DurableObject {
       return new Response(null, { status: 101, webSocket: client });
     }
 
+    if (url.pathname === '/users' && request.method === 'GET') {
+      const users = Array.from(this.sessions.values());
+      return new Response(JSON.stringify({ users }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+
     return new Response('Not found', { status: 404 });
   }
 
