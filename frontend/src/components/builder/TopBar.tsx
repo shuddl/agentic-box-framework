@@ -2,8 +2,9 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useStore } from '@/store';
-import { rollbackVersion, getSecretStatus, publishProject } from '@/lib/api';
+import { rollbackVersion, getSecretStatus, publishProject, getCustomDomain } from '@/lib/api';
 import type { SecretStatusItem } from '@/lib/api';
+import type { CustomDomainConfig } from '@/types';
 import { SignInButton, SignedIn, SignedOut, UserButton } from '@clerk/nextjs';
 import { CollaborationModal } from '@features/collaboration/frontend';
 // M2.1 / M6 — Email notification settings (Wave 2B)
@@ -31,6 +32,7 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
   const updateProject = useStore((s) => s.updateProject);
   const project = selectedProjectId ? projects.find((p) => p.id === selectedProjectId) ?? null : null;
 
+  const [customDomain, setCustomDomain] = useState<CustomDomainConfig | null>(null);
   const [rollingBack, setRollingBack] = useState(false);
   const [showCollab, setShowCollab] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
@@ -53,6 +55,18 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
       })
       .catch(() => {}); // Non-critical — missing secrets are also surfaced via SSE
   }, []);
+
+  // Load custom domain config whenever the selected project changes.
+  // Shown in the TopBar right section as a domain indicator (verified ✓ or Pending).
+  useEffect(() => {
+    if (!selectedProjectId) {
+      setCustomDomain(null);
+      return;
+    }
+    getCustomDomain(selectedProjectId)
+      .then(setCustomDomain)
+      .catch(() => setCustomDomain(null));
+  }, [selectedProjectId]);
 
   // Close settings dropdown when clicking outside
   useEffect(() => {
@@ -345,6 +359,23 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
 
       {/* Right */}
       <div className="flex items-center gap-3">
+        {/* Custom domain indicator — shows domain with verified ✓ or amber Pending badge */}
+        {selectedProjectId && customDomain?.domain && (
+          <div className="flex items-center gap-1.5 border border-[var(--border)] px-2 py-1 font-mono text-[9px]">
+            <span className="text-[var(--text-secondary)]">{customDomain.domain}</span>
+            {customDomain.status === 'pending_verification' && (
+              <span className="uppercase tracking-[0.1em] text-[var(--warning,#f59e0b)]">
+                Pending
+              </span>
+            )}
+            {customDomain.status === 'verified' && (
+              <span className="uppercase tracking-[0.1em] text-[var(--accent)]">
+                ✓
+              </span>
+            )}
+          </div>
+        )}
+
         {selectedProjectId && (
           <button
             onClick={handleShare}
