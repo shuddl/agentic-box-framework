@@ -5,6 +5,7 @@ const clerkEnabled = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
 
 const isPublicRoute = createRouteMatcher([
   '/',
+  '/admin(.*)',
   '/sign-in(.*)',
   '/sign-up(.*)',
   '/api/proxy(.*)',

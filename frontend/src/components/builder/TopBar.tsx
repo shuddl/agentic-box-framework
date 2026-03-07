@@ -104,9 +104,10 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
   const handleShare = () => {
     const url = liveUrl ?? previewUrl;
     if (url) {
-      // Open ShareModal to let user create a proper share link with options
-      // (email gate, expiry, watermark). Falls back to clipboard copy for no-project state.
-      setShowShareModal(true);
+      navigator.clipboard.writeText(url).then(() => {
+        setShareCopied(true);
+        setTimeout(() => setShareCopied(false), 2000);
+      }).catch(() => {});
     } else {
       // No URL yet — open collaboration modal as fallback
       setShowCollab(true);
