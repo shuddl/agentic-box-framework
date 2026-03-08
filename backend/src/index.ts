@@ -7,7 +7,7 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { createStripeService } from './stripe-service';
 import { generateShareToken, hashViewer, isExpired, detectForwarded } from './share-links';
 import type { ShareLinkRow } from './share-links';
-import type { SlideSpec } from './pitch-deck/types';
+import type { SlideSpec } from './presentations/types';
 import {
   handleSetCustomDomain as routeSetCustomDomain,
   handleGetCustomDomain as routeGetCustomDomain,
@@ -1872,7 +1872,7 @@ async function handleExportPptx(
   const slides = JSON.parse(deck.deck_spec_json) as SlideSpec[];
   const brandKit = deck.brand_kit_json ? JSON.parse(deck.brand_kit_json) : null;
 
-  const { generatePptx } = await import('./pitch-deck/pptx-export');
+  const { generatePptx } = await import('./presentations/pptx-export');
   const pptxBuffer = await generatePptx(slides, task.title, brandKit);
 
   const pptxKey = `deliverables/${taskId}/deck-v${Date.now()}.pptx`;
@@ -4766,7 +4766,7 @@ async function handleCreateShareLink(
   if (!body.taskId || !body.module) {
     return json(request, env, { error: 'taskId and module are required' }, 400);
   }
-  const validModules = ['pitch_deck', 'prd', 'growth', 'operate'];
+  const validModules = ['presentation', 'prd', 'growth', 'operate'];
   if (!validModules.includes(body.module)) {
     return json(request, env, { error: `module must be one of: ${validModules.join(', ')}` }, 400);
   }

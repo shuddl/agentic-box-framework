@@ -443,26 +443,26 @@ export class TaskOrchestrator extends DurableObject {
   private static readonly MAX_BUILD_RETRIES = 2;
   private static readonly MAX_TOKENS_PER_TASK = 200_000;
 
-  private static readonly INVESTOR_PROFILES: Record<string, {
+  private static readonly AUDIENCE_PROFILES: Record<string, {
     label: string; priorBeliefs: string; riskBias: string; dominantFears: string[];
   }> = {
-    seed: {
-      label: 'Seed investor (YC-style)',
+    internal: {
+      label: 'Internal Team',
+      priorBeliefs: 'Familiar with the project and company context. Looking for updates and alignment.',
+      riskBias: 'Low tolerance for internal misalignment. Fears project delays and resource misallocation.',
+      dominantFears: ['scope creep', 'unclear goals', 'lack of progress'],
+    },
+    external: {
+      label: 'External General',
+      priorBeliefs: 'May not be familiar with the topic. Looking for a clear and compelling story.',
+      riskBias: 'Varies depending on the audience. Generally, fears confusion and lack of clarity.',
+      dominantFears: ['confusing message', 'lack of clear call to action', 'unprofessional design'],
+    },
+    investor: {
+      label: 'Investors',
       priorBeliefs: 'Teams matter more than traction at this stage. Story and vision are signals.',
       riskBias: 'Accepts high execution risk. Fears founder mismatch and market size issues.',
       dominantFears: ['founder-market fit', 'market too small', 'feature not product'],
-    },
-    series_a: {
-      label: 'Series A institutional investor',
-      priorBeliefs: 'Need to see repeatable growth engine. CAC/LTV must be visible.',
-      riskBias: 'Low tolerance for execution risk. Fears premature scaling.',
-      dominantFears: ['unit economics unclear', 'GTM not proven', 'churn not measured'],
-    },
-    strategic: {
-      label: 'Corporate strategic investor',
-      priorBeliefs: 'Need to see integration path and strategic fit. Financial upside secondary.',
-      riskBias: 'Fears integration complexity and IP overlap.',
-      dominantFears: ['integration cost', 'IP conflict', 'channel conflict with existing products'],
     },
   };
 
@@ -1889,19 +1889,19 @@ PHILOSOPHY SELECTION:
     return parsed;
   }
 
-  private getPresentationQuestions(answeredIds: string[]): IntakeQuestion[] {
+  private getPresentationIntakeQuestions(answeredIds: string[]): IntakeQuestion[] {
     const allQuestions: IntakeQuestion[] = [
-      { id: 'company_name', resolves: 'company identity', question: 'What is your company name and one-line description?', type: 'freeform', required: true, options: [] },
-      { id: 'problem', resolves: 'problem definition', question: 'What specific problem do you solve, and who suffers from it most?', type: 'freeform', required: true, options: [] },
-      { id: 'solution', resolves: 'solution clarity', question: 'What is your solution and key differentiator?', type: 'freeform', required: true, options: [] },
-      { id: 'market', resolves: 'market sizing', question: 'What is your target market size? (rough TAM/SAM/SOM OK)', type: 'freeform', required: true, options: [] },
-      { id: 'traction', resolves: 'traction evidence', question: 'What traction do you have so far? (revenue, users, LOIs, waitlist)', type: 'freeform', required: true, options: [] },
-      { id: 'team', resolves: 'team credibility', question: 'Who are the founders and why are you the right team?', type: 'freeform', required: true, options: [] },
-      { id: 'ask', resolves: 'fundraising details', question: 'How much are you raising and what will you use it for?', type: 'freeform', required: true, options: [] },
-      { id: 'investor_type', resolves: 'audience targeting', question: 'Who are you primarily pitching?', type: 'single_choice', required: true, options: [
-        { id: 'seed', label: 'Seed / Pre-seed', description: 'Angel investors, pre-seed funds, YC' },
-        { id: 'series_a', label: 'Series A / Growth', description: 'Institutional VCs with >$20M fund' },
-        { id: 'strategic', label: 'Strategic / Corp Dev', description: 'Corporate partners, potential acquirers' },
+      { id: 'company_name', resolves: 'company identity', question: 'What is your organization/project name and a one-line description?', type: 'freeform', required: true, options: [] },
+      { id: 'problem', resolves: 'problem definition', question: 'What specific problem does this presentation address, and who is the audience?', type: 'freeform', required: true, options: [] },
+      { id: 'solution', resolves: 'solution clarity', question: 'What is the key message or solution being presented?', type: 'freeform', required: true, options: [] },
+      { id: 'market', resolves: 'market context', question: 'What is the context or background for this presentation?', type: 'freeform', required: true, options: [] },
+      { id: 'traction', resolves: 'supporting data', question: 'What data, evidence, or traction supports your message?', type: 'freeform', required: true, options: [] },
+      { id: 'team', resolves: 'presenter credibility', question: 'Who is presenting this and why are they credible?', type: 'freeform', required: true, options: [] },
+      { id: 'ask', resolves: 'presentation goals', question: 'What is the primary goal or call to action for this presentation?', type: 'freeform', required: true, options: [] },
+      { id: 'audience_type', resolves: 'audience targeting', question: 'Who is the primary audience for this presentation?', type: 'single_choice', required: true, options: [
+        { id: 'internal', label: 'Internal Team', description: 'Employees, stakeholders within the company' },
+        { id: 'external', label: 'External General', description: 'Customers, partners, or a general audience' },
+        { id: 'investor', label: 'Investors', description: 'VCs, angel investors, for fundraising' },
       ]},
       { id: 'brand_kit', resolves: 'brand identity assets', question: 'Do you have brand assets? Upload your logo and set your brand colors.', type: 'brand_upload', required: false, options: [], subfields: [
         { id: 'logo', label: 'Logo (PNG/SVG)', type: 'file' },
@@ -1909,7 +1909,7 @@ PHILOSOPHY SELECTION:
         { id: 'accent_color', label: 'Accent color', type: 'color', default: '#3b82f6' },
         { id: 'font_family', label: 'Font', type: 'text', default: 'Inter' },
       ]},
-      { id: 'design_philosophy', resolves: 'visual design direction', question: 'Choose the visual aesthetic for your deck', type: 'philosophy', required: true, isPhilosophyQuestion: true, options: [
+      { id: 'design_philosophy', resolves: 'visual design direction', question: 'Choose the visual aesthetic for your presentation', type: 'philosophy', required: true, isPhilosophyQuestion: true, options: [
         { id: 'void_glass', label: 'Void Glass', description: 'Dark, precise, glass surfaces — like Linear or Vercel' },
         { id: 'editorial_precision', label: 'Editorial', description: 'Clean, white, typographic — like Stripe or Apple' },
         { id: 'raw_signal', label: 'Raw Signal', description: 'Bold, black borders, hard shadows — brutalist & confident' },
@@ -2531,7 +2531,7 @@ RULES:
       answers.map((a) => [a.questionId, a.freeformNote || a.selectedOption])
     );
 
-    const COHERENCE_PROMPT = `You are a pitch deck narrative analyst. Given a founder's pitch deck content, identify logical contradictions between slides that would undermine investor confidence.
+    const COHERENCE_PROMPT = `You are a presentation narrative analyst. Given a founder's presentation content, identify logical contradictions between slides that would undermine audience confidence.
 
 FOUNDER ANSWERS:
 ${Object.entries(answerMap)
@@ -2731,7 +2731,7 @@ Respond with JSON only:
     const profile = TaskOrchestrator.INVESTOR_PROFILES[investorType]
       ?? TaskOrchestrator.INVESTOR_PROFILES.seed;
 
-    const COGNITIVE_ATTACK_PROMPT = `You are a ruthless ${profile.label} evaluating a pitch deck. Your job is to stress-test every claim for credibility.
+    const COGNITIVE_ATTACK_PROMPT = `You are a ruthless ${profile.label} evaluating a presentation. Your job is to stress-test every claim for credibility.
 
 YOUR PRIOR BELIEFS: ${profile.priorBeliefs}
 YOUR RISK BIAS: ${profile.riskBias}
@@ -3050,7 +3050,7 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     const variant = prd.variants?.find(v => v.investorType === selectedVariant) ?? prd.variants?.[0];
     const tokens = prd.designTokens ?? {};
 
-    return `You are an elite pitch deck engineer. Generate a complete, investor-ready pitch deck as three files.
+    return `You are an elite presentation engineer. Generate a complete presentation as three files.
 
 COMPANY: ${prd.productName}
 ONE-LINER: ${prd.oneLiner}
@@ -3158,7 +3158,7 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       const pdMaxRounds = 3;
 
       while (pdRound <= pdMaxRounds) {
-        const questions = this.getPresentationQuestions(intake.answers.map(a => a.questionId));
+        const questions = this.getPresentationIntakeQuestions(intake.answers.map(a => a.questionId));
         if (questions.length === 0) break;
 
         await this.waitForIntakeAction(['answers']);
@@ -5702,7 +5702,7 @@ Return:
           const outlineResp = await this.claude(outlinePrompt, 2000);
           const outline = parseOutlineResponse(outlineResp.text);
           this.broadcast('deck_outline_ready', { outline: outline.slides });
-          const researchResults: DeckResearch[] = [];
+          const researchResults: PresentationResearch[] = [];
           for (let i = 0; i < outline.slides.length; i += 3) {
             const batch = outline.slides.slice(i, i + 3);
             const results = await Promise.all(batch.map(async (s, j) => {
@@ -5958,7 +5958,7 @@ CRITICAL: Every file content must be complete working code. ${runtimeConfigRaw ?
           );
           const deckId = crypto.randomUUID();
           await this.appEnv.DB.prepare(
-            `INSERT INTO pitch_decks (id, task_id, version, investor_variant, deck_spec_json, brand_kit_json, created_at, updated_at)
+            `INSERT INTO presentations (id, task_id, version, investor_variant, deck_spec_json, brand_kit_json, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
           ).bind(
             deckId,
