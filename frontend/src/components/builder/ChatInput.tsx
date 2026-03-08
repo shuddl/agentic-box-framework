@@ -23,9 +23,10 @@ interface ChatInputProps {
 }
 
 const GOAL_TYPES: { key: GoalType; label: string; description: string }[] = [
-  { key: 'build', label: 'Build', description: 'Generate a complete web application' },
-  { key: 'grow', label: 'Growth Lab', description: 'Generate growth experiments, landing pages, and ad creative' },
-  { key: 'operate', label: 'Operate', description: 'Runbooks, health checks, and maintenance playbooks' },
+  { key: 'build', label: 'Build App', description: 'Turn your idea into a working web app' },
+  { key: 'pitch_deck', label: 'Pitch Deck', description: 'Generate an investor-ready presentation' },
+  { key: 'grow', label: 'Grow Users', description: 'Growth experiments, ad creative, and funnel analysis' },
+  { key: 'operate', label: 'Stay Live', description: 'Runbooks, monitoring, and incident playbooks' },
 ];
 
 export default function ChatInput({

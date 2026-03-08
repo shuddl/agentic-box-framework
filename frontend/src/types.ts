@@ -12,7 +12,7 @@ export type GoalStatus =
   | 'paused'
   | 'published';
 
-export type GoalType = 'build' | 'grow' | 'operate' | 'custom' | 'plan_only';
+export type GoalType = 'build' | 'grow' | 'operate' | 'pitch_deck' | 'custom' | 'plan_only';
 export type GoalPriority = 'critical' | 'high' | 'medium' | 'low';
 export type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
 export type DemoStage = 'sandbox_ready' | 'deliver_preview' | 'unknown';

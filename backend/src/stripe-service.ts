@@ -12,6 +12,8 @@ export interface StripeService {
   verifyPayment(paymentIntentId: string): Promise<boolean>;
   issueRefund(paymentIntentId: string): Promise<Stripe.Refund>;
   createAddonCheckoutSession(opts: AddonCheckoutOptions): Promise<Stripe.Checkout.Session>;
+  createHostingSubscription(customerId: string, hostingPriceId: string, taskId: string): Promise<Stripe.Subscription>;
+  getOrCreateCustomer(userId: string, email?: string): Promise<string>;
 }
 
 export function createStripeService(secretKey: string): StripeService {
@@ -47,6 +49,26 @@ export function createStripeService(secretKey: string): StripeService {
         success_url: opts.successUrl,
         cancel_url: opts.cancelUrl,
         metadata: opts.metadata,
+      });
+    },
+
+    async getOrCreateCustomer(userId: string, email?: string) {
+      // Look up existing customer by metadata
+      const existing = await stripe.customers.list({ limit: 1 });
+      const found = (await stripe.customers.search({ query: `metadata['userId']:'${userId}'` })).data[0];
+      if (found) return found.id;
+      const customer = await stripe.customers.create({
+        metadata: { userId },
+        ...(email ? { email } : {}),
+      });
+      return customer.id;
+    },
+
+    async createHostingSubscription(customerId: string, hostingPriceId: string, taskId: string) {
+      return stripe.subscriptions.create({
+        customer: customerId,
+        items: [{ price: hostingPriceId }],
+        metadata: { taskId },
       });
     },
   };

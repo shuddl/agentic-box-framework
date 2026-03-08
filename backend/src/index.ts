@@ -168,6 +168,26 @@ export default {
           });
         }
 
+        // ── User builds list ─────────────────────────────────────────────
+        if (path === '/api/user/builds' && request.method === 'GET') {
+          const rows = await env.DB.prepare(
+            `SELECT t.id, t.title, t.status, t.created_at,
+                    t.hosting_stripe_sub_id, t.hosting_active,
+                    bp.amount_cents, bp.stripe_payment_intent_id,
+                    bp.status as payment_status, bp.refunded_at
+             FROM tasks t
+             LEFT JOIN build_payments bp ON bp.task_id = t.id
+             WHERE t.user_id = ?
+             ORDER BY t.created_at DESC
+             LIMIT 50`
+          )
+            .bind(requestContext.userId)
+            .all();
+
+          console.log('user_builds_list', { userId: requestContext.userId, count: rows.results?.length ?? 0 });
+          return json(request, env, rows.results ?? []);
+        }
+
         // ── Plan-gating: agent creation requires Pro ───────────────────────
         if (path.match(/^\/api\/tasks\/[^/]+\/automation-agents$/) && request.method === 'POST') {
           const plan = await getPlan(requestContext.userId, env.DB);
@@ -1693,6 +1713,17 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
       await env.DB.prepare(
         'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ? AND status = ?'
       ).bind('succeeded', new Date().toISOString(), pi, 'pending').run();
+    }
+  }
+
+  // Hosting subscription cancellation — deactivate hosted app
+  if (event.type === 'customer.subscription.deleted') {
+    const subId = (event.data.object as { id?: string }).id;
+    if (subId) {
+      const result = await env.DB.prepare(
+        'UPDATE tasks SET hosting_active = 0 WHERE hosting_stripe_sub_id = ?'
+      ).bind(subId).run();
+      console.log('hosting_subscription_cancelled', { subscriptionId: subId, rowsAffected: result.meta?.changes ?? 0 });
     }
   }
 

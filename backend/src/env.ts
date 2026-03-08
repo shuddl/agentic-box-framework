@@ -51,6 +51,8 @@ export interface AppEnv {
   STRIPE_PRICE_PAYMENTS?: string;
   // App URL for Stripe redirect — e.g. https://box.j--a.net
   APP_URL?: string;
+  // Per-build pricing — $23/mo flat hosting subscription after successful build
+  STRIPE_HOSTING_PRICE_ID?: string;
   // Iteration 4 — Plausible analytics injection into generated apps
   // Set to the Plausible instance domain (e.g. plausible.io) to auto-inject analytics into each built app
   PLAUSIBLE_DOMAIN?: string;

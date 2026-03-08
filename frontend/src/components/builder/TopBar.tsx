@@ -335,6 +335,25 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
                 Grow
               </button>
 
+              {/* Pitch Deck workspace toggle */}
+              <button
+                onClick={() => setActiveModule(activeModule === 'pitch_deck' ? 'default' : 'pitch_deck')}
+                className={`
+                  flex items-center gap-1.5 px-3 py-1 font-mono text-[10px] uppercase tracking-[0.15em] border-y border-r transition-all
+                  ${activeModule === 'pitch_deck'
+                    ? 'border-[var(--border-strong)] bg-[var(--accent)] text-white'
+                    : 'border-[var(--border)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }
+                `}
+                title="Pitch Deck — Investor-ready presentations"
+              >
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                  <rect x="1" y="2" width="8" height="6" rx="0.5" stroke="currentColor" strokeWidth="1" />
+                  <path d="M3.5 5h3M3.5 6.5h2" stroke="currentColor" strokeWidth="0.8" strokeLinecap="round" />
+                </svg>
+                Deck
+              </button>
+
               {/* Operate workspace toggle */}
               <button
                 onClick={() => setActiveModule(activeModule === 'deploy_operate' ? 'default' : 'deploy_operate')}

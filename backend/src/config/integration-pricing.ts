@@ -39,10 +39,10 @@ export interface BuildPricing {
 /**
  * Determine build fee based on complexity classification.
  */
-export function calculateBuildFee(complexity: 'simple' | 'moderate' | 'complex'): number {
+export function calculateBuildFee(complexity: 'simple' | 'medium' | 'complex'): number {
   switch (complexity) {
     case 'simple': return 4900;    // $49
-    case 'moderate': return 9900;  // $99
+    case 'medium': return 9900;    // $99
     case 'complex': return 29900;  // $299
     default: return 9900;
   }

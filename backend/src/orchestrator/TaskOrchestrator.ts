@@ -433,6 +433,8 @@ export class TaskOrchestrator extends DurableObject {
   private activeAbortControllers: Set<AbortController> = new Set();
   private intakeResolver: ((action: Record<string, unknown>) => void) | null = null;
   private intakeAllowedActions: string[] | null = null;
+  /** Queued intake action received while DO was hibernated (no resolver yet) */
+  private pendingIntakeAction: Record<string, unknown> | null = null;
   private connections: Set<ReadableStreamDefaultController<Uint8Array>> = new Set();
   private appEnv: AppEnv;
   private queuedComments: QueuedComment[] = [];
@@ -1857,7 +1859,7 @@ PHILOSOPHY SELECTION:
 
     const tokensByComplexity = { simple: 20000, medium: 60000, complex: 150000 };
     const estimatedTokens = (raw.estimatedTokens as number) || tokensByComplexity[complexity];
-    const priceCents = Math.round(estimatedTokens * PRICE_PER_TOKEN_CENTS);
+    const priceCents = calculateBuildFee(complexity);
 
     const parsed: Classification = {
       appType: (raw.appType as string) || 'web_app',
@@ -2537,7 +2539,7 @@ RULES:
       };
     }
     const tokens = classification.estimatedTokens;
-    const priceCents = Math.round(tokens * PRICE_PER_TOKEN_CENTS);
+    const priceCents = calculateBuildFee(classification.complexity);
 
     return {
       version: '1.0',
@@ -2845,7 +2847,8 @@ Respond with JSON only:
     const philosophy = (answerMap.design_philosophy || 'editorial_precision') as DesignPhilosophy;
     const investorType = answerMap.investor_type || 'seed';
     const estimatedTokens = 80000;
-    const priceCents = Math.round(estimatedTokens * PRICE_PER_TOKEN_CENTS);
+    // Presentations are medium complexity builds
+    const priceCents = calculateBuildFee('medium');
 
     const PRESENTATION_PRD_PROMPT = `You are an expert startup presentation architect. Given the founder's answers, generate a canonical presentation PRD.
 
@@ -3122,6 +3125,17 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
 
   private waitForIntakeAction(allowedActions: string[]): Promise<string> {
     this.intakeAllowedActions = allowedActions;
+
+    // If a message arrived while we had no resolver (DO hibernation recovery),
+    // consume it immediately instead of waiting.
+    if (this.pendingIntakeAction && allowedActions.includes(this.pendingIntakeAction.type as string)) {
+      const actionType = this.pendingIntakeAction.type as string;
+      console.log('intake_consuming_pending_action', { taskId: this.state?.taskId, actionType });
+      this.pendingIntakeAction = null;
+      this.intakeAllowedActions = null;
+      return Promise.resolve(actionType);
+    }
+
     return new Promise((resolve) => {
       this.intakeResolver = (action) => {
         if (allowedActions.includes(action.type as string)) {
@@ -4079,10 +4093,9 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       if (this.intakeResolver) {
         this.intakeResolver({ type: 'approve' });
       } else {
-        // Execution flow was lost (DO hibernated). Persist and restart.
-        console.log('approve_without_resolver', { taskId: this.state.taskId, restarting: true });
+        console.log('approve_queued_pending', { taskId: this.state.taskId });
+        this.pendingIntakeAction = { type: 'approve' };
         await this.persist();
-        this.ctx.waitUntil(this.execute());
       }
       return new Response(JSON.stringify({ ok: true, agreedPriceCents: intake.agreedPriceCents }));
     }
@@ -4109,9 +4122,9 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       if (this.intakeResolver) {
         this.intakeResolver({ type: 'build_approve' });
       } else {
-        console.log('build_approve_without_resolver', { taskId: this.state.taskId, restarting: true });
+        console.log('build_approve_queued_pending', { taskId: this.state.taskId });
+        this.pendingIntakeAction = { type: 'build_approve' };
         await this.persist();
-        this.ctx.waitUntil(this.execute());
       }
       return new Response(JSON.stringify({ ok: true, message: 'Build approved, execution starting.' }));
     }
@@ -4126,9 +4139,9 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       if (this.intakeResolver) {
         this.intakeResolver({ type: 'build_revise' });
       } else {
-        console.log('build_revise_without_resolver', { taskId: this.state.taskId, restarting: true });
+        console.log('build_revise_queued_pending', { taskId: this.state.taskId });
+        this.pendingIntakeAction = { type: 'build_revise' };
         await this.persist();
-        this.ctx.waitUntil(this.execute());
       }
       return new Response(JSON.stringify({ ok: true, message: 'Build revision noted, replanning.' }));
     }
@@ -4161,8 +4174,10 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       if (this.intakeResolver) {
         this.intakeResolver({ type: 'message', text });
       } else {
-        console.log('message_without_resolver', { taskId: this.state!.taskId, restarting: true });
-        this.ctx.waitUntil(this.execute());
+        // DO was hibernated — queue the action so waitForIntakeAction() picks it up
+        // when execute() resumes (auto-resume in fetch() handles restarting execute).
+        console.log('message_queued_pending', { taskId: this.state!.taskId });
+        this.pendingIntakeAction = { type: 'message', text };
       }
       return new Response(JSON.stringify({ ok: true }));
     }
@@ -4171,8 +4186,8 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       if (this.intakeResolver) {
         this.intakeResolver({ type: 'generate_prd' });
       } else {
-        console.log('generate_prd_without_resolver', { taskId: this.state!.taskId, restarting: true });
-        this.ctx.waitUntil(this.execute());
+        console.log('generate_prd_queued_pending', { taskId: this.state!.taskId });
+        this.pendingIntakeAction = { type: 'generate_prd' };
       }
       return new Response(JSON.stringify({ ok: true }));
     }
@@ -5873,6 +5888,7 @@ Return:
         } else {
           // Never-fail cascade: attempt 1 → 2 (simpler) → 3 (core only)
           let buildResult: Awaited<ReturnType<typeof runBuildPipeline>> | null = null;
+          let priorIssueContext = '';
           for (let attempt = 1; attempt <= 3; attempt++) {
             const pipelineParams: BuildPipelineParams = {
               prd: prdJson,
@@ -5881,7 +5897,7 @@ Return:
               designTokenBlock,
               brandKitBlock,
               instruction: this.state!.instruction,
-              stepDescription: step.description,
+              stepDescription: step.description + priorIssueContext,
               attempt,
               callClaude: (prompt, maxTokens) => this.claude(prompt, maxTokens),
               callGemini: (prompt, maxTokens) => this.callGemini(prompt, maxTokens),
@@ -5891,6 +5907,8 @@ Return:
               buildResult = await runBuildPipeline(pipelineParams);
               if (buildResult.remainingIssues.length === 0) break;
               if (attempt < 3) {
+                // Thread validation errors into next attempt so Claude avoids same patterns
+                priorIssueContext = `\n\nPREVIOUS ATTEMPT FAILED — avoid these patterns:\n${buildResult.remainingIssues.map(i => `- [${i.type}] ${i.detail}`).join('\n')}`;
                 console.log('build_pipeline_cascade', { taskId: this.state!.taskId, attempt, remainingIssues: buildResult.remainingIssues.length });
                 this.broadcast('output', { content: `Retrying with simplified approach (attempt ${attempt + 1})...` });
               }
@@ -5968,6 +5986,27 @@ Return:
             files: Object.keys(generatedFiles).length,
             remainingIssues: buildResult.remainingIssues.length,
           });
+
+          // Create hosting subscription if Stripe is configured
+          if (this.appEnv.STRIPE_SECRET_KEY && this.appEnv.STRIPE_HOSTING_PRICE_ID) {
+            try {
+              const { createStripeService } = await import('../stripe-service');
+              const stripeSvc = createStripeService(this.appEnv.STRIPE_SECRET_KEY);
+              const customerId = await stripeSvc.getOrCreateCustomer(this.state!.userId);
+              const subscription = await stripeSvc.createHostingSubscription(
+                customerId,
+                this.appEnv.STRIPE_HOSTING_PRICE_ID,
+                this.state!.taskId
+              );
+              await this.appEnv.DB.prepare(
+                'UPDATE tasks SET hosting_stripe_sub_id = ? WHERE id = ?'
+              ).bind(subscription.id, this.state!.taskId).run();
+              console.log('hosting_subscription_created', { taskId: this.state!.taskId, subscriptionId: subscription.id });
+            } catch (subErr) {
+              // Non-blocking — don't fail the build over billing
+              console.error('hosting_subscription_error', { taskId: this.state!.taskId, error: subErr instanceof Error ? subErr.message : 'unknown' });
+            }
+          }
 
           this.broadcast('preview', {
             previewId,

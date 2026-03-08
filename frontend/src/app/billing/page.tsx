@@ -1,189 +1,326 @@
 'use client';
 
-// Billing & Plan settings page.
+// Billing page — per-build pricing model.
 //
 // Assumptions:
-// - Upgrade CTA calls POST /api/billing/checkout to create a Stripe Checkout
-//   Session, then redirects the browser to the returned Stripe URL.
-// - Only 'pro' and 'team' plans are self-serve; 'business' uses Contact Sales.
-// - Page is accessible at /billing; linked from TopBar and HomeView.
+// - GET /api/user/builds returns { builds: UserBuild[], hostedApps: HostedApp[] }
+// - POST /api/user/builds/:taskId/cancel-hosting cancels hosting for a deployed app.
+// - Build costs are stored in cents; displayed as dollars.
+// - Hosting is $23/mo per deployed app (2300 cents).
 // - Auth is enforced by middleware (Clerk); unauthenticated users are
 //   redirected to /sign-in before reaching this page.
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { getUserPlan, createCheckoutSession, isApiError, type UserPlan } from '@/lib/api';
-import PlanSelector from '@features/billing/frontend/PlanSelector';
+import {
+  getUserBuilds,
+  cancelHosting,
+  isApiError,
+  type UserBuild,
+  type HostedApp,
+} from '@/lib/api';
 
-function BuildProgressBar({ used, max }: { used: number; max: number }) {
-  const pct = max > 0 ? Math.min(100, Math.round((used / max) * 100)) : 0;
-  const isNearLimit = pct >= 67;
-  const isAtLimit = pct >= 100;
+function formatCents(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const colorMap: Record<string, string> = {
+    paid: 'bg-[#22c55e22] text-[#22c55e]',
+    refunded: 'bg-yellow-500/10 text-yellow-400',
+    building: 'bg-blue-500/10 text-blue-400',
+    active: 'bg-[#22c55e22] text-[#22c55e]',
+    inactive: 'bg-zinc-800 text-zinc-400',
+  };
   return (
-    <div className="mt-3">
-      <div className="flex items-center justify-between mb-1">
-        <span className="font-mono text-[11px] text-[var(--text-muted)] uppercase tracking-[0.1em]">
-          Builds this month
-        </span>
-        <span className={`font-mono text-[11px] ${isAtLimit ? 'text-red-400' : isNearLimit ? 'text-yellow-400' : 'text-[var(--text-muted)]'}`}>
-          {used} / {max}
-        </span>
-      </div>
-      <div className="w-full h-1.5 bg-[var(--bg-tertiary,#1a1a1a)] rounded-full overflow-hidden">
+    <span
+      className={`font-mono text-[10px] uppercase tracking-[0.1em] px-2 py-0.5 rounded ${
+        colorMap[status] ?? 'bg-zinc-800 text-zinc-400'
+      }`}
+    >
+      {status}
+    </span>
+  );
+}
+
+// ── Pricing info cards ──────────────────────────────────────────────────────
+
+const PRICING_TIERS = [
+  { label: 'Standard', price: '$49', description: 'Simple apps & landing pages' },
+  { label: 'Advanced', price: '$99', description: 'Multi-page apps with integrations' },
+  { label: 'Complex', price: '$299', description: 'Full-stack apps with databases & auth' },
+];
+
+function PricingCards() {
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-10">
+      {PRICING_TIERS.map((tier) => (
         <div
-          className={`h-full rounded-full transition-all ${
-            isAtLimit ? 'bg-red-500' : isNearLimit ? 'bg-yellow-400' : 'bg-[#22c55e]'
-          }`}
-          style={{ width: `${pct}%` }}
-        />
-      </div>
+          key={tier.label}
+          className="rounded-lg border border-zinc-800 bg-zinc-900 p-4 text-center"
+        >
+          <p className="font-mono text-[11px] uppercase tracking-[0.15em] text-zinc-400 mb-1">
+            {tier.label}
+          </p>
+          <p className="text-2xl font-bold text-white mb-1">{tier.price}</p>
+          <p className="text-xs text-zinc-500">{tier.description}</p>
+        </div>
+      ))}
     </div>
   );
 }
 
+// ── Builds table ────────────────────────────────────────────────────────────
+
+function BuildsSection({ builds }: { builds: UserBuild[] }) {
+  return (
+    <section className="mb-10">
+      <h2 className="font-mono text-[11px] uppercase tracking-[0.15em] text-zinc-400 mb-4">
+        Your Builds
+      </h2>
+
+      {builds.length === 0 ? (
+        <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-8 text-center">
+          <p className="text-sm text-zinc-500">No builds yet</p>
+          <p className="text-xs text-zinc-600 mt-1">
+            Your build history will appear here after your first project.
+          </p>
+        </div>
+      ) : (
+        <div className="rounded-lg border border-zinc-800 bg-zinc-900 overflow-hidden">
+          {/* Header */}
+          <div className="grid grid-cols-[1fr_140px_100px_90px] gap-4 px-4 py-2.5 border-b border-zinc-800">
+            <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-zinc-500">
+              Project
+            </span>
+            <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-zinc-500">
+              Date
+            </span>
+            <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-zinc-500 text-right">
+              Cost
+            </span>
+            <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-zinc-500 text-right">
+              Status
+            </span>
+          </div>
+
+          {/* Rows */}
+          {builds.map((build) => (
+            <div
+              key={build.taskId}
+              className="grid grid-cols-[1fr_140px_100px_90px] gap-4 px-4 py-3 border-b border-zinc-800/50 last:border-b-0 hover:bg-zinc-800/30 transition-colors"
+            >
+              <span className="text-sm text-zinc-200 truncate">{build.projectName}</span>
+              <span className="text-sm text-zinc-400 font-mono">
+                {new Date(build.date).toLocaleDateString('en-US', {
+                  month: 'short',
+                  day: 'numeric',
+                  year: 'numeric',
+                })}
+              </span>
+              <span
+                className={`text-sm font-mono text-right ${
+                  build.status === 'refunded' ? 'text-zinc-500 line-through' : 'text-zinc-200'
+                }`}
+              >
+                {formatCents(build.costCents)}
+              </span>
+              <span className="text-right">
+                <StatusBadge status={build.status} />
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ── Hosted apps section ─────────────────────────────────────────────────────
+
+function HostedAppsSection({
+  apps,
+  onCancel,
+  cancellingId,
+}: {
+  apps: HostedApp[];
+  onCancel: (taskId: string) => void;
+  cancellingId: string | null;
+}) {
+  return (
+    <section className="mb-10">
+      <h2 className="font-mono text-[11px] uppercase tracking-[0.15em] text-zinc-400 mb-4">
+        Hosted Apps
+      </h2>
+
+      {apps.length === 0 ? (
+        <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-8 text-center">
+          <p className="text-sm text-zinc-500">No hosted apps</p>
+          <p className="text-xs text-zinc-600 mt-1">
+            Deploy an app to see hosting details here.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {apps.map((app) => (
+            <div
+              key={app.taskId}
+              className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="text-sm text-zinc-200 truncate">{app.appName}</span>
+                <StatusBadge status={app.status} />
+              </div>
+
+              <div className="flex items-center gap-4 shrink-0">
+                <span className="font-mono text-sm text-zinc-300">
+                  {formatCents(app.monthlyCostCents)}
+                  <span className="text-zinc-500">/mo</span>
+                </span>
+
+                {app.status === 'active' && (
+                  <button
+                    onClick={() => onCancel(app.taskId)}
+                    disabled={cancellingId === app.taskId}
+                    className="font-mono text-[11px] uppercase tracking-[0.1em] px-3 py-1.5 rounded border border-zinc-700 text-zinc-400 hover:text-red-400 hover:border-red-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {cancellingId === app.taskId ? 'Cancelling...' : 'Cancel'}
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+
+          {/* Monthly total */}
+          {apps.filter((a) => a.status === 'active').length > 0 && (
+            <div className="flex items-center justify-between px-4 py-2">
+              <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-zinc-500">
+                Monthly hosting total
+              </span>
+              <span className="font-mono text-sm font-semibold text-[#22c55e]">
+                {formatCents(
+                  apps
+                    .filter((a) => a.status === 'active')
+                    .reduce((sum, a) => sum + a.monthlyCostCents, 0)
+                )}
+                /mo
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ── Page ─────────────────────────────────────────────────────────────────────
+
 export default function BillingPage() {
-  const [userPlan, setUserPlan] = useState<UserPlan | null>(null);
+  const [builds, setBuilds] = useState<UserBuild[]>([]);
+  const [hostedApps, setHostedApps] = useState<HostedApp[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [upgrading, setUpgrading] = useState(false);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   useEffect(() => {
     setLoading(true);
-    getUserPlan()
-      .then((p) => {
-        setUserPlan(p);
+    getUserBuilds()
+      .then((data) => {
+        setBuilds(data.builds);
+        setHostedApps(data.hostedApps);
         setLoading(false);
+        console.log('[billing] loaded builds and hosted apps', {
+          buildCount: data.builds.length,
+          hostedCount: data.hostedApps.length,
+        });
       })
       .catch((err) => {
-        console.error('billing_page_load_error', err);
-        setError('Failed to load plan details. Please try refreshing.');
+        console.error('[billing] page_load_error', err);
+        setError('Failed to load billing data. Please try refreshing.');
         setLoading(false);
       });
   }, []);
 
-  const handleUpgrade = async (plan: string) => {
-    // Assumption: plan values from PlanSelector are 'pro' or 'team'.
-    // The backend validates this and returns 400 for invalid values.
-    if (plan !== 'pro' && plan !== 'team') {
-      setError(`Invalid plan "${plan}". Please select Pro or Team.`);
-      return;
-    }
-
-    setUpgrading(true);
+  const handleCancelHosting = async (taskId: string) => {
+    setCancellingId(taskId);
     setError(null);
 
     try {
-      const { url } = await createCheckoutSession(plan);
-      console.log('[billing] checkout_session_created', { plan });
-      window.location.href = url;
+      await cancelHosting(taskId);
+      console.log('[billing] hosting_cancelled', { taskId });
+      // Update local state — mark the app as inactive
+      setHostedApps((prev) =>
+        prev.map((app) => (app.taskId === taskId ? { ...app, status: 'inactive' as const } : app))
+      );
     } catch (err) {
       const message = isApiError(err)
         ? err.message
-        : 'Something went wrong creating your checkout session. Please try again.';
-      console.error('[billing] checkout_session_error', { plan, error: err });
+        : 'Failed to cancel hosting. Please try again.';
+      console.error('[billing] cancel_hosting_error', { taskId, error: err });
       setError(message);
-      setUpgrading(false);
+    } finally {
+      setCancellingId(null);
     }
   };
 
   return (
-    <div className="min-h-screen bg-[var(--bg-primary,#0a0a0a)] p-6 md:p-8">
+    <div className="min-h-screen bg-[#0a0a0a] p-6 md:p-8">
       <div className="max-w-5xl mx-auto">
         {/* Breadcrumb */}
         <div className="flex items-center gap-2 mb-6">
           <Link
             href="/"
-            className="font-mono text-[11px] uppercase tracking-[0.15em] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+            className="font-mono text-[11px] uppercase tracking-[0.15em] text-zinc-500 hover:text-zinc-200 transition-colors"
           >
             Home
           </Link>
-          <span className="text-[var(--text-muted)] text-xs">/</span>
-          <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-[var(--text-primary)]">
+          <span className="text-zinc-600 text-xs">/</span>
+          <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-zinc-200">
             Billing
           </span>
         </div>
 
-        <h1 className="text-2xl font-bold text-[var(--text-primary)] mb-1">Billing & Plan</h1>
-        <p className="text-sm text-[var(--text-muted)] mb-8">
-          Manage your subscription and usage limits.
+        <h1 className="text-2xl font-bold text-white mb-1">Billing</h1>
+        <p className="text-sm text-zinc-400 mb-8">
+          Pay per build. No subscriptions. Failed builds are refunded automatically.
         </p>
 
-        {/* Current plan summary card */}
-        {loading ? (
-          <div className="mb-8 p-4 rounded-lg bg-[var(--bg-secondary,#111)] border border-[var(--border)] animate-pulse">
-            <div className="h-4 w-32 bg-[var(--bg-hover,#1a1a1a)] rounded" />
+        {/* Pricing tiers */}
+        <PricingCards />
+
+        {/* Loading state */}
+        {loading && (
+          <div className="space-y-4">
+            <div className="h-32 rounded-lg bg-zinc-900 border border-zinc-800 animate-pulse" />
+            <div className="h-24 rounded-lg bg-zinc-900 border border-zinc-800 animate-pulse" />
           </div>
-        ) : error ? (
-          <div className="mb-8 p-4 rounded-lg bg-[var(--bg-secondary,#111)] border border-red-900 text-red-400 text-sm">
+        )}
+
+        {/* Error banner */}
+        {error && (
+          <div className="mb-6 p-4 rounded-lg bg-zinc-900 border border-red-900 text-red-400 text-sm">
             {error}
           </div>
-        ) : userPlan ? (
-          <div className="mb-8 p-5 rounded-lg bg-[var(--bg-secondary,#111)] border border-[var(--border)]">
-            <div className="flex items-center gap-3 mb-1">
-              <span className="text-sm text-[var(--text-muted)]">Current plan</span>
-              <span className="font-mono text-sm font-semibold text-[#22c55e] capitalize">
-                {userPlan.plan}
-              </span>
-              <span className={`font-mono text-[9px] uppercase tracking-[0.1em] px-1.5 py-0.5 rounded ${
-                userPlan.status === 'active'
-                  ? 'bg-[#22c55e22] text-[#22c55e]'
-                  : 'bg-[var(--bg-hover,#1a1a1a)] text-[var(--text-muted)]'
-              }`}>
-                {userPlan.status}
-              </span>
-            </div>
+        )}
 
-            {userPlan.plan === 'free' && userPlan.limits.buildsPerMonth > 0 && (
-              <BuildProgressBar
-                used={userPlan.limits.buildsUsedThisMonth}
-                max={userPlan.limits.buildsPerMonth}
-              />
-            )}
+        {/* Content */}
+        {!loading && (
+          <>
+            <BuildsSection builds={builds} />
+            <HostedAppsSection
+              apps={hostedApps}
+              onCancel={handleCancelHosting}
+              cancellingId={cancellingId}
+            />
+          </>
+        )}
 
-            {userPlan.upgradeCta && (
-              <p className="mt-3 text-sm text-[var(--text-muted)]">{userPlan.upgradeCta}</p>
-            )}
-
-            {/* Quick-access limits */}
-            <div className="mt-4 flex flex-wrap gap-x-6 gap-y-1">
-              <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                Agents:{' '}
-                <span className="text-[var(--text-secondary)]">
-                  {userPlan.limits.agents === -1 ? 'Unlimited' : userPlan.limits.agents === 0 ? 'None' : userPlan.limits.agents}
-                </span>
-              </span>
-              <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                Custom domain:{' '}
-                <span className={userPlan.limits.customDomain ? 'text-[#22c55e]' : 'text-[var(--text-secondary)]'}>
-                  {userPlan.limits.customDomain ? 'Enabled' : 'Locked'}
-                </span>
-              </span>
-              <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                Marketplace:{' '}
-                <span className={userPlan.limits.marketplaceSelling ? 'text-[#22c55e]' : 'text-[var(--text-secondary)]'}>
-                  {userPlan.limits.marketplaceSelling ? 'Enabled' : 'Locked'}
-                </span>
-              </span>
-            </div>
-          </div>
-        ) : null}
-
-        {/* Plan selector */}
-        <h2 className="font-mono text-[11px] uppercase tracking-[0.15em] text-[var(--text-muted)] mb-4">
-          Choose a plan
-        </h2>
-        <PlanSelector
-          currentPlan={userPlan?.plan ?? 'free'}
-          onUpgrade={handleUpgrade}
-          disabled={upgrading}
-        />
-
-        {/* Footer note */}
-        <p className="mt-8 text-xs text-[var(--text-muted)] text-center">
+        {/* Footer */}
+        <p className="mt-8 text-xs text-zinc-500 text-center">
           Questions?{' '}
           <a
             href="mailto:support@box.j--a.net"
-            className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline transition-colors"
+            className="text-zinc-400 hover:text-zinc-200 underline transition-colors"
           >
             Contact support
           </a>

@@ -7,7 +7,7 @@ const CLERK_AUTH_ENABLED = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
 type AuthTokenProvider = () => Promise<string | null>;
 let authTokenProvider: AuthTokenProvider | null = null;
 
-type GoalType = 'build' | 'grow' | 'operate' | 'custom' | 'plan_only';
+type GoalType = 'build' | 'grow' | 'operate' | 'pitch_deck' | 'custom' | 'plan_only';
 type CheckpointMode = 'phase' | 'milestone';
 type SecretProvider = 'anthropic' | 'openai' | 'github' | 'stripe' | 'resend';
 
@@ -1220,6 +1220,40 @@ export async function trackAnalytics(events: Array<{ name: string; properties?: 
   return request('/api/analytics/events', {
     method: 'POST',
     body: JSON.stringify({ events }),
+  });
+}
+
+// ── Per-Build Billing APIs ──────────────────────────────────────────────────
+
+export interface UserBuild {
+  taskId: string;
+  projectName: string;
+  date: string;
+  costCents: number;
+  status: 'paid' | 'refunded' | 'building';
+}
+
+export interface HostedApp {
+  taskId: string;
+  appName: string;
+  status: 'active' | 'inactive';
+  monthlyCostCents: number;
+}
+
+export interface UserBuildsResponse {
+  builds: UserBuild[];
+  hostedApps: HostedApp[];
+}
+
+/** Fetches all builds and hosted apps for the current user. */
+export async function getUserBuilds(): Promise<UserBuildsResponse> {
+  return request<UserBuildsResponse>('/api/user/builds');
+}
+
+/** Cancels hosting for a deployed app. */
+export async function cancelHosting(taskId: string): Promise<{ success: boolean }> {
+  return request<{ success: boolean }>(`/api/user/builds/${taskId}/cancel-hosting`, {
+    method: 'POST',
   });
 }
 

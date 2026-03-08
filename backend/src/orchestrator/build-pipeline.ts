@@ -440,5 +440,78 @@ export async function runBuildPipeline(params: BuildPipelineParams): Promise<Bui
   // Pass 5: Gemini (non-blocking — runs regardless of remaining issues)
   files = await runGeminiPass(files, manifest, params);
 
+  // Pass 6: Lightweight parse check — catch malformed output before serving
+  const parseIssues = runParseCheck(files);
+  if (parseIssues.length > 0) {
+    params.broadcast('step_progress', { subStep: 'parse_repair', issues: parseIssues.length });
+    const parseRepair = await runRepairPass(
+      files,
+      parseIssues,
+      manifest,
+      params,
+      1 // single repair iteration for parse issues
+    );
+    files = parseRepair.files;
+    remainingIssues = [...remainingIssues, ...parseRepair.remainingIssues];
+  }
+
   return { files, manifest, remainingIssues };
+}
+
+// ---------------------------------------------------------------------------
+// Pass 6: Lightweight parse check — no Puppeteer, just string analysis
+// ---------------------------------------------------------------------------
+
+function runParseCheck(files: Record<string, string>): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const html = files['index.html'];
+
+  if (html) {
+    // Check <body> has content (not just whitespace)
+    const bodyMatch = html.match(/<body[^>]*>([\s\S]*)<\/body>/i);
+    if (!bodyMatch || bodyMatch[1].trim().length === 0) {
+      issues.push({ file: 'index.html', type: 'empty_function', detail: '<body> is empty — app will show blank page' });
+    }
+  }
+
+  // Check JS files for balanced braces and unclosed strings
+  for (const [path, content] of Object.entries(files)) {
+    if (!path.endsWith('.js')) continue;
+
+    // Balanced braces check — strip strings/comments first
+    const stripped = content
+      .replace(/\/\/[^\n]*/g, '')        // line comments
+      .replace(/\/\*[\s\S]*?\*\//g, '')  // block comments
+      .replace(/'(?:[^'\\]|\\.)*'/g, '') // single-quoted strings
+      .replace(/"(?:[^"\\]|\\.)*"/g, '') // double-quoted strings
+      .replace(/`(?:[^`\\]|\\.)*`/g, '');// template literals
+
+    const opens = (stripped.match(/\{/g) || []).length;
+    const closes = (stripped.match(/\}/g) || []).length;
+    if (opens !== closes) {
+      issues.push({ file: path, type: 'missing_file_ref', detail: `Unbalanced braces: ${opens} opening vs ${closes} closing — likely truncated or malformed` });
+    }
+
+    const openParens = (stripped.match(/\(/g) || []).length;
+    const closeParens = (stripped.match(/\)/g) || []).length;
+    if (Math.abs(openParens - closeParens) > 2) {
+      issues.push({ file: path, type: 'missing_file_ref', detail: `Unbalanced parentheses: ${openParens} opening vs ${closeParens} closing` });
+    }
+  }
+
+  // Check inline <script> blocks in HTML for unclosed strings
+  for (const [path, content] of Object.entries(files)) {
+    if (!path.endsWith('.html')) continue;
+    const inlineScripts = [...content.matchAll(/<script(?![^>]*src=)[^>]*>([\s\S]*?)<\/script>/gi)];
+    for (const match of inlineScripts) {
+      const scriptContent = match[1];
+      const opens = (scriptContent.match(/\{/g) || []).length;
+      const closes = (scriptContent.match(/\}/g) || []).length;
+      if (opens !== closes) {
+        issues.push({ file: path, type: 'missing_file_ref', detail: `Inline <script> has unbalanced braces: ${opens} vs ${closes}` });
+      }
+    }
+  }
+
+  return issues;
 }
