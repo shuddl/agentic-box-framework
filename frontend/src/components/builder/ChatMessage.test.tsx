@@ -102,7 +102,19 @@ describe('ChatMessage approval — handleApprove loading state recovery', () => 
       type: 'approval' as const,
       content: 'Please approve this action',
       timestamp: new Date().toISOString(),
-      humanTask: { id: 'ht-1', title: 'Approve step', description: 'Desc', priority: 'high' as const },
+      humanTask: {
+        id: 'ht-1',
+        goalId: 'goal-1',
+        goalTitle: 'Test Goal',
+        task: 'Approve step',
+        reason: 'Needs approval',
+        context: 'Test context',
+        afterCompletion: 'Continue',
+        priority: 'high' as const,
+        timeSensitive: false,
+        status: 'pending' as const,
+        createdAt: new Date().toISOString(),
+      },
     };
 
     render(<ChatMessage message={humanTaskMessage} />);

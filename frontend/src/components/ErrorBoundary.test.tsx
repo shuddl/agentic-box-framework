@@ -10,7 +10,7 @@ const originalError = console.error;
 beforeEach(() => { console.error = vi.fn(); });
 afterEach(() => { console.error = originalError; });
 
-function Bomb() {
+function Bomb(): React.ReactNode {
   throw new Error('Test explosion');
 }
 

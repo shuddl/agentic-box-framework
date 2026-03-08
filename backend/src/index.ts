@@ -5397,13 +5397,14 @@ async function handleVideoGenerate(
 
     // Step 2: Poll the operation until done or timeout
     const pollStart = Date.now();
-    let pollResult: {
+    interface VeoPollResult {
       done?: boolean;
       response?: {
         generatedSamples?: Array<{ video?: { uri?: string } }>;
       };
       error?: { message?: string };
-    } | null = null;
+    }
+    let pollResult: VeoPollResult | null = null;
 
     while (Date.now() - pollStart < VIDEO_POLL_TIMEOUT_MS) {
       await new Promise((resolve) => setTimeout(resolve, VIDEO_POLL_INTERVAL_MS));
@@ -5415,7 +5416,7 @@ async function handleVideoGenerate(
         continue; // Retry polling on transient errors
       }
 
-      pollResult = (await pollResp.json()) as typeof pollResult;
+      pollResult = (await pollResp.json()) as VeoPollResult;
       if (pollResult?.done) break;
     }
 
