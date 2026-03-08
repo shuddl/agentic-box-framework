@@ -1928,7 +1928,7 @@ async function handleDeckAction(
 
   // Load the current deck spec from D1
   const deck = await env.DB.prepare(
-    'SELECT id, deck_spec_json FROM pitch_decks WHERE task_id = ? ORDER BY version DESC LIMIT 1'
+    'SELECT id, deck_spec_json FROM presentations WHERE task_id = ? ORDER BY version DESC LIMIT 1'
   ).bind(taskId).first() as { id: string; deck_spec_json: string } | null;
   if (!deck?.deck_spec_json) return json(request, env, { error: 'No deck found for this task' }, 404);
 
@@ -1987,7 +1987,7 @@ Respond with JSON only — one SlideSpec object:
 
     // Persist updated deck spec
     await env.DB.prepare(
-      'UPDATE pitch_decks SET deck_spec_json = ? WHERE id = ?'
+      'UPDATE presentations SET deck_spec_json = ? WHERE id = ?'
     ).bind(JSON.stringify(slides), deck.id).run();
 
     console.log('[presentation] deck_action_complete', { taskId, slideIndex, action });

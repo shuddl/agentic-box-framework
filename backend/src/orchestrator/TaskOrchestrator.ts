@@ -448,6 +448,35 @@ export class TaskOrchestrator extends DurableObject {
   private static readonly MAX_BUILD_RETRIES = 2;
   private static readonly MAX_TOKENS_PER_TASK = 200_000;
 
+  private static readonly INVESTOR_PROFILES: Record<string, {
+    label: string; priorBeliefs: string; riskBias: string; dominantFears: string[];
+  }> = {
+    seed: {
+      label: 'Seed-Stage Investor',
+      priorBeliefs: 'Teams matter more than traction at this stage. Story and vision are signals.',
+      riskBias: 'Accepts high execution risk. Fears founder mismatch and market size issues.',
+      dominantFears: ['founder-market fit', 'market too small', 'feature not product'],
+    },
+    series_a: {
+      label: 'Series A Investor',
+      priorBeliefs: 'Needs evidence of product-market fit. Traction metrics are paramount.',
+      riskBias: 'Moderate risk tolerance. Fears capital inefficiency and slow growth.',
+      dominantFears: ['weak unit economics', 'no clear moat', 'high burn with low growth'],
+    },
+    series_b: {
+      label: 'Series B+ Investor',
+      priorBeliefs: 'Expects proven model and path to profitability. Market leadership matters.',
+      riskBias: 'Low risk tolerance. Fears competitive threats and margin compression.',
+      dominantFears: ['market saturation', 'competition from incumbents', 'inability to scale ops'],
+    },
+    angel: {
+      label: 'Angel Investor',
+      priorBeliefs: 'Invests in people and ideas. Wants to feel the founder passion.',
+      riskBias: 'Highest risk tolerance. Fears wasted time more than lost capital.',
+      dominantFears: ['uncommitted founder', 'unclear problem', 'no personal conviction'],
+    },
+  };
+
   private static readonly AUDIENCE_PROFILES: Record<string, {
     label: string; priorBeliefs: string; riskBias: string; dominantFears: string[];
   }> = {
@@ -5950,176 +5979,6 @@ Return:
 
           return { success: true, tokensUsed: 0, message: `Built ${Object.keys(generatedFiles).length} files` };
         }
-
-        const response = await this.claude(frontendPrompt, 16000);
-
-        let parsed: { framework?: string; title?: string; description?: string; files?: Array<{ path: string; content: string }> };
-
-        // Pitch deck responses use ===FILE:filename=== delimited format
-        if (this.state?.intakeState?.classification?.buildType === 'presentation' && response.text.includes('===FILE:')) {
-          const fileRegex = /===FILE:([^=]+)===([\s\S]*?)(?====FILE:|$)/g;
-          const files: Array<{ path: string; content: string }> = [];
-          let match: RegExpExecArray | null;
-          while ((match = fileRegex.exec(response.text)) !== null) {
-            files.push({ path: match[1].trim(), content: match[2].trim() });
-          }
-          parsed = { framework: 'vanilla', files };
-        } else {
-          try {
-            parsed = this.parseJsonObject(response.text, 'frontend build response') as typeof parsed;
-          } catch (parseErr) {
-            // Retry with a tighter prompt focused on getting valid JSON
-            console.log('build_frontend_parse_retry', { taskId: this.state!.taskId, error: parseErr instanceof Error ? parseErr.message : 'unknown' });
-            this.broadcast('output', { content: 'Retrying build with simplified output...\n' });
-            const retryResponse = await this.claude(
-              `Your previous response was not valid JSON. Generate the app files again.
-APP: ${prd?.productName || 'Web App'} — ${prd?.oneLiner || step.description}
-Respond with ONLY a valid JSON object — no markdown, no backticks, no explanation before or after the JSON.
-The JSON must have this exact shape:
-{"framework":"vanilla","title":"${prd?.productName || 'Web App'}","description":"${prd?.oneLiner || step.description}","files":[{"path":"index.html","content":"<!DOCTYPE html>..."},{"path":"styles.css","content":"body{...}"},{"path":"data.js","content":"${runtimeConfigRaw ? '// fetch API CRUD...' : '// localStorage CRUD...'}"},{"path":"app.js","content":"// routing and UI logic..."}]}
-CRITICAL: Every file content must be complete working code. ${runtimeConfigRaw ? 'Data layer uses fetch() API calls to /api/ endpoints.' : 'Data layer uses localStorage.'} App uses hash routing. ${runtimeConfigRaw ? '' : 'Include 3-5 seed records.'}`,
-              16000
-            );
-            parsed = this.parseJsonObject(retryResponse.text, 'frontend build retry') as typeof parsed;
-          }
-        }
-
-        if (!Array.isArray(parsed.files) || parsed.files.length === 0) {
-          throw new Error('Frontend build response did not include files');
-        }
-
-        const fileManifest: Array<{ path: string; size: number; mimeType: string }> = [];
-        const contentsManifest: Record<string, string> = {};
-        for (const file of parsed.files) {
-          const safePath = file.path
-            .split('/')
-            .filter((s) => s !== '.' && s !== '..' && s !== '')
-            .join('/');
-          if (!safePath) continue;
-          const r2Key = `${r2Prefix}/${safePath}`;
-          await this.appEnv.WORKSPACES.put(r2Key, file.content, {
-            httpMetadata: { contentType: this.mimeType(safePath) },
-          });
-          const size = new TextEncoder().encode(file.content).length;
-          fileManifest.push({ path: safePath, size, mimeType: this.mimeType(safePath) });
-          contentsManifest[safePath] = file.content;
-          this.broadcast('output', { content: `Created: ${safePath}\n` });
-        }
-
-        // Upload index mapping for preview-serving Worker
-        await this.appEnv.WORKSPACES.put(
-          `previews/_index/${previewId}.json`,
-          JSON.stringify({ prefix: r2Prefix }),
-          { httpMetadata: { contentType: 'application/json' } }
-        );
-
-        // Store full file contents manifest for iterative refinement
-        const manifestJson = JSON.stringify(contentsManifest);
-        await this.appEnv.WORKSPACES.put(
-          `${r2Prefix}/_manifest.json`,
-          manifestJson,
-          { httpMetadata: { contentType: 'application/json' } }
-        );
-
-        // Store structured manifest for multi-file preview support (M1.1)
-        const structuredManifestKey = `${r2Prefix}/_structured_manifest.json`;
-        const structuredManifest = {
-          // Each entry includes path + mimeType so the preview worker can set correct Content-Type
-          // without an extra R2 HEAD request per file.
-          files: fileManifest.map((f) => ({ path: f.path, mimeType: f.mimeType })),
-          entryFile: parsed.framework === 'presentation' ? 'slide-1.html' : 'index.html',
-          taskId: this.state!.taskId,
-          title: parsed.title || prd?.productName || '',
-          description: parsed.description || prd?.oneLiner || '',
-          generatedAt: new Date().toISOString(),
-          framework: parsed.framework || 'vanilla',
-          fileCount: fileManifest.length,
-        };
-        await this.appEnv.WORKSPACES.put(
-          structuredManifestKey,
-          JSON.stringify(structuredManifest),
-          { httpMetadata: { contentType: 'application/json' } }
-        );
-        console.log('build_structured_manifest_saved', { taskId: this.state!.taskId, previewId, fileCount: fileManifest.length });
-
-        // Increment build version and save checkpoint snapshot to R2
-        this.state!.buildVersion += 1;
-        this.state!.activePreviewId = previewId;
-        const version = this.state!.buildVersion;
-        await this.appEnv.WORKSPACES.put(
-          `${r2Prefix}/_checkpoints/v${version}/_manifest.json`,
-          manifestJson,
-          { httpMetadata: { contentType: 'application/json' } }
-        );
-        console.log('build_checkpoint_saved', { taskId: this.state!.taskId, version, previewId, fileCount: fileManifest.length });
-
-        const previewUrl = `https://preview.box.j--a.net/${previewId}/`;
-        const manifestUrl = structuredManifestKey;
-        const now = new Date().toISOString();
-        await this.appEnv.DB.prepare(
-          `INSERT INTO previews (id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, manifest_url, file_count, created_at, updated_at) VALUES (?, ?, ?, ?, 'live', ?, 'index.html', ?, ?, '[]', ?, ?, ?, ?, ?)`
-        )
-          .bind(
-            previewId,
-            this.state!.taskId,
-            this.state!.userId,
-            step.description.slice(0, 100),
-            parsed.framework || 'static',
-            r2Prefix,
-            previewUrl,
-            JSON.stringify(fileManifest),
-            manifestUrl,
-            fileManifest.length,
-            now,
-            now
-          )
-          .run();
-
-        // Persist pitch deck spec to D1 for versioning and export
-        if (this.state?.intakeState?.classification?.buildType === 'presentation') {
-          const deckAnswerMap = Object.fromEntries(
-            (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
-          );
-          const deckId = crypto.randomUUID();
-          await this.appEnv.DB.prepare(
-            `INSERT INTO presentations (id, task_id, version, investor_variant, deck_spec_json, brand_kit_json, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-          ).bind(
-            deckId,
-            this.state!.taskId,
-            version,
-            deckAnswerMap.investor_type ?? 'seed',
-            JSON.stringify(contentsManifest),
-            JSON.stringify(null),
-            now,
-            now
-          ).run();
-        }
-
-        this.broadcast('preview', { previewId, previewUrl, status: 'live', files: fileManifest.map((f) => f.path), version, manifestUrl });
-        this.broadcast('demo_stage_ready', {
-          stage: 'deliver_preview',
-          status: 'ready',
-          previewId,
-          previewUrl,
-          version,
-        });
-
-        const totalSize = fileManifest.reduce((s, f) => s + f.size, 0);
-        const artifact: Artifact = {
-          id: previewId,
-          filename: 'index.html',
-          mimeType: 'text/html',
-          size: totalSize,
-          r2Key: `${r2Prefix}/index.html`,
-          createdAt: now,
-        };
-        return {
-          success: true,
-          tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens),
-          message: `Preview live at ${previewUrl} (${fileManifest.length} files)`,
-          artifact,
-        };
       }
 
       if (step.action === 'build_backend') {
