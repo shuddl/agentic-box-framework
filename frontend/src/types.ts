@@ -266,6 +266,8 @@ export interface ChatMessage {
     plan: { steps: Array<{ description: string; action: string }> };
     message?: string;
   };
+  // Iteration / preview_updated fields
+  changedFiles?: string[];
   // Completion fields
   hasPdf?: boolean;
   taskIdForPdf?: string;

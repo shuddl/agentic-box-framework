@@ -270,6 +270,10 @@ export default {
         const taskId = path.split('/')[3];
         return handleExportPptx(request, taskId, env, requestContext);
       }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/deck-action$/) && request.method === 'POST') {
+        const taskId = path.split('/')[3];
+        return handleDeckAction(request, taskId, env, requestContext);
+      }
       if (path.match(/^\/api\/tasks\/[\w-]+\/brand-kit$/) && request.method === 'POST') {
         const taskId = path.split('/')[3];
         return handleBrandKitUpload(request, taskId, env, requestContext);
@@ -645,6 +649,15 @@ export default {
       // Image generation via Gemini
       if (path === '/api/image/generate' && request.method === 'POST') {
         return handleImageGenerate(request, env, requestContext);
+      }
+
+      // Video generation via Google Veo
+      if (path === '/api/video/generate' && request.method === 'POST') {
+        return handleVideoGenerate(request, env, requestContext);
+      }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/generate-video$/) && request.method === 'POST') {
+        const taskId = path.split('/')[3];
+        return handleVideoGenerate(request, env, requestContext, taskId);
       }
 
       // -----------------------------------------------------------------------
@@ -1888,6 +1901,99 @@ async function handleExportPptx(
   ).bind(deliverableId, taskId, requestContext.userId, 'pptx', 'pitch-deck.pptx', pptxKey, downloadUrl, now).run();
 
   return json(request, env, { downloadUrl, deliverableId });
+}
+
+/**
+ * POST /api/tasks/:id/deck-action
+ * Accepts { slideIndex: number, action: string } and reruns the slide-composer
+ * for a single slide, returning the updated SlideSpec.
+ * Valid actions: rewrite_headline, reduce_text, add_proof, add_citation
+ */
+async function handleDeckAction(
+  request: Request, taskId: string, env: Env, requestContext: RequestContext
+): Promise<Response> {
+  const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+  if (!access) return json(request, env, { error: 'Task not found' }, 404);
+
+  const body = await request.json() as { slideIndex?: number; action?: string };
+  const { slideIndex, action } = body;
+  if (typeof slideIndex !== 'number' || !action) {
+    return json(request, env, { error: 'slideIndex (number) and action (string) are required' }, 400);
+  }
+
+  const validActions = ['rewrite_headline', 'reduce_text', 'add_proof', 'add_citation', 'add_chart', 'change_layout'];
+  if (!validActions.includes(action)) {
+    return json(request, env, { error: `Invalid action. Valid: ${validActions.join(', ')}` }, 400);
+  }
+
+  // Load the current deck spec from D1
+  const deck = await env.DB.prepare(
+    'SELECT id, deck_spec_json FROM pitch_decks WHERE task_id = ? ORDER BY version DESC LIMIT 1'
+  ).bind(taskId).first() as { id: string; deck_spec_json: string } | null;
+  if (!deck?.deck_spec_json) return json(request, env, { error: 'No deck found for this task' }, 404);
+
+  const slides = JSON.parse(deck.deck_spec_json) as SlideSpec[];
+  if (slideIndex < 0 || slideIndex >= slides.length) {
+    return json(request, env, { error: `slideIndex out of range (0-${slides.length - 1})` }, 400);
+  }
+
+  const slide = slides[slideIndex];
+
+  // Forward to the Durable Object to rerun slide-composer for a single slide
+  const orchestratorId = env.TASK_ORCHESTRATOR.idFromName(taskId);
+  const orchestrator = env.TASK_ORCHESTRATOR.get(orchestratorId);
+
+  // Build a targeted rewrite prompt via the DO's claude() method
+  const rewritePrompt = `You are an elite slide rewriter. Apply the action "${action}" to this slide.
+
+CURRENT SLIDE (index ${slideIndex}, type: ${slide.slideType}):
+Headline: ${slide.headline}
+Bullets: ${slide.bullets.join(' | ')}
+Visual: ${slide.visualSlot}
+Speaker notes: ${slide.speakerNotes}
+
+ACTION: ${action}
+${action === 'rewrite_headline' ? 'Rewrite the headline to be clearer, more compelling, max 80 chars.' : ''}
+${action === 'reduce_text' ? 'Reduce bullets to max 4, each max 100 chars. Remove fluff.' : ''}
+${action === 'add_proof' ? 'Add a concrete data point or proof to support the claim.' : ''}
+${action === 'add_citation' ? 'Add a credible citation for the key claim.' : ''}
+${action === 'add_chart' ? 'Update the visualSlot with a specific chart description.' : ''}
+${action === 'change_layout' ? 'Suggest a different visual layout in visualSlot.' : ''}
+
+Respond with JSON only — one SlideSpec object:
+{"index":${slideIndex},"slideType":"${slide.slideType}","headline":"...","bullets":["..."],"visualSlot":"...","speakerNotes":"...","citations":[{"claim":"...","source":"...","url":"..."}],"lintStatus":"pass","lintIssues":[]}`;
+
+  // Use the orchestrator to call claude
+  const resp = await orchestrator.fetch(new Request('https://internal/claude', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: rewritePrompt, maxTokens: 2000 }),
+  }));
+
+  if (!resp.ok) {
+    console.log('[presentation] deck_action_error', { taskId, slideIndex, action, status: resp.status });
+    return json(request, env, { error: 'Failed to rewrite slide' }, 500);
+  }
+
+  const result = await resp.json() as { text: string };
+  const { parseSlideComposerResponse } = await import('./presentations/slide-composer');
+  const rewrittenSlides = parseSlideComposerResponse(`[${result.text.match(/\{[\s\S]*\}/)?.[0] ?? '{}'}]`);
+  const updatedSlide = rewrittenSlides[0];
+
+  if (updatedSlide) {
+    updatedSlide.index = slideIndex;
+    updatedSlide.slideType = slide.slideType as any;
+    slides[slideIndex] = updatedSlide;
+
+    // Persist updated deck spec
+    await env.DB.prepare(
+      'UPDATE pitch_decks SET deck_spec_json = ? WHERE id = ?'
+    ).bind(JSON.stringify(slides), deck.id).run();
+
+    console.log('[presentation] deck_action_complete', { taskId, slideIndex, action });
+  }
+
+  return json(request, env, { slide: updatedSlide ?? slide });
 }
 
 async function handleBrandKitUpload(
@@ -4968,6 +5074,14 @@ const IMAGE_PROMPT_MAX_LEN = 2000;
 const IMAGE_RATE_LIMIT = new Map<string, number>();
 const IMAGE_RATE_LIMIT_MS = 3000;
 
+// ── Video generation via Google Veo ──────────────────────────────────────
+const VEO_MODEL = 'veo-2.0-generate-001';
+const VIDEO_PROMPT_MAX_LEN = 2000;
+const VIDEO_RATE_LIMIT = new Map<string, number>();
+const VIDEO_RATE_LIMIT_MS = 10_000; // 1 request per 10 seconds (stricter than image due to cost)
+const VIDEO_POLL_INTERVAL_MS = 5_000;
+const VIDEO_POLL_TIMEOUT_MS = 120_000;
+
 interface DesignPhilosophy {
   id: string;
   name: string;
@@ -5182,6 +5296,186 @@ async function handleImageGenerate(
       error: err instanceof Error ? err.message : String(err),
     });
     return json(request, env, { error: 'Image generation failed unexpectedly' }, 500);
+  }
+}
+
+// ── Video generation via Google Veo ───────────────────────────────────────
+// Assumptions:
+// - Veo API uses the same GEMINI_API_KEY as image generation.
+// - The predictLongRunning endpoint returns an operation name for polling.
+// - The API shape below is based on available documentation and may need
+//   adjustment once tested against the live Veo API.
+async function handleVideoGenerate(
+  request: Request,
+  env: Env,
+  requestContext: RequestContext,
+  taskId?: string
+): Promise<Response> {
+  console.log('handleVideoGenerate_entry', { userId: requestContext.userId, taskId });
+
+  if (!env.GEMINI_API_KEY) {
+    return json(request, env, { error: 'Video generation is not configured' }, 503);
+  }
+
+  const body = await readJsonBody<{
+    prompt: string;
+    aspectRatio?: string;
+    duration?: number;
+  }>(request);
+
+  // Validate prompt
+  if (!body.prompt || typeof body.prompt !== 'string') {
+    return json(request, env, { error: 'prompt is required' }, 400);
+  }
+  if (body.prompt.length > VIDEO_PROMPT_MAX_LEN) {
+    return json(request, env, { error: `Prompt must be under ${VIDEO_PROMPT_MAX_LEN} characters` }, 400);
+  }
+
+  // Validate aspectRatio
+  const ALLOWED_VIDEO_RATIOS = ['9:16', '16:9', '1:1'] as const;
+  type AllowedVideoRatio = typeof ALLOWED_VIDEO_RATIOS[number];
+  let validatedAspectRatio: AllowedVideoRatio = '16:9';
+  if (body.aspectRatio !== undefined) {
+    if (!(ALLOWED_VIDEO_RATIOS as readonly string[]).includes(body.aspectRatio)) {
+      return json(request, env, { error: `aspectRatio must be one of: ${ALLOWED_VIDEO_RATIOS.join(', ')}` }, 400);
+    }
+    validatedAspectRatio = body.aspectRatio as AllowedVideoRatio;
+  }
+
+  // Validate duration
+  const ALLOWED_DURATIONS = [5, 10] as const;
+  let validatedDuration: 5 | 10 = 5;
+  if (body.duration !== undefined) {
+    if (!ALLOWED_DURATIONS.includes(body.duration as 5 | 10)) {
+      return json(request, env, { error: 'duration must be 5 or 10' }, 400);
+    }
+    validatedDuration = body.duration as 5 | 10;
+  }
+
+  // Rate limiting — stricter than image (1 req per 10s)
+  const lastRequest = VIDEO_RATE_LIMIT.get(requestContext.userId);
+  const now = Date.now();
+  if (lastRequest && now - lastRequest < VIDEO_RATE_LIMIT_MS) {
+    return json(request, env, { error: 'Please wait a few seconds between video requests' }, 429);
+  }
+  VIDEO_RATE_LIMIT.set(requestContext.userId, now);
+
+  const apiKey = env.GEMINI_API_KEY;
+  const resolvedTaskId = taskId || crypto.randomUUID();
+
+  try {
+    // Step 1: Start the long-running video generation operation
+    const veoUrl = `${GEMINI_API_BASE}/models/${VEO_MODEL}:predictLongRunning?key=${apiKey}`;
+    const veoResp = await fetch(veoUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        instances: [{ prompt: body.prompt }],
+        parameters: {
+          aspectRatio: validatedAspectRatio,
+          durationSeconds: validatedDuration,
+          personGeneration: 'dont_allow',
+          sampleCount: 1,
+        },
+      }),
+    });
+
+    if (!veoResp.ok) {
+      const errText = await veoResp.text().catch(() => 'Unknown Veo error');
+      console.error('veo_api_error', { status: veoResp.status, body: errText.slice(0, 500) });
+      if (veoResp.status === 400) {
+        return json(request, env, { error: 'Prompt was blocked by content filters. Try rephrasing.' }, 400);
+      }
+      return json(request, env, { error: 'Video generation failed' }, 502);
+    }
+
+    const operationData = (await veoResp.json()) as { name?: string };
+    if (!operationData.name) {
+      console.error('veo_no_operation_name', { response: JSON.stringify(operationData).slice(0, 500) });
+      return json(request, env, { error: 'Video generation failed — no operation returned' }, 502);
+    }
+
+    // Step 2: Poll the operation until done or timeout
+    const pollStart = Date.now();
+    let pollResult: {
+      done?: boolean;
+      response?: {
+        generatedSamples?: Array<{ video?: { uri?: string } }>;
+      };
+      error?: { message?: string };
+    } | null = null;
+
+    while (Date.now() - pollStart < VIDEO_POLL_TIMEOUT_MS) {
+      await new Promise((resolve) => setTimeout(resolve, VIDEO_POLL_INTERVAL_MS));
+
+      const pollUrl = `${GEMINI_API_BASE}/${operationData.name}?key=${apiKey}`;
+      const pollResp = await fetch(pollUrl);
+      if (!pollResp.ok) {
+        console.error('veo_poll_error', { status: pollResp.status });
+        continue; // Retry polling on transient errors
+      }
+
+      pollResult = (await pollResp.json()) as typeof pollResult;
+      if (pollResult?.done) break;
+    }
+
+    if (!pollResult?.done) {
+      console.error('veo_poll_timeout', { operationName: operationData.name, elapsed: Date.now() - pollStart });
+      return json(request, env, { error: 'Video generation timed out — try a simpler prompt' }, 504);
+    }
+
+    if (pollResult.error) {
+      console.error('veo_operation_error', { error: pollResult.error.message });
+      return json(request, env, { error: 'Video generation failed' }, 502);
+    }
+
+    // Step 3: Fetch the generated video bytes
+    const videoUri = pollResult.response?.generatedSamples?.[0]?.video?.uri;
+    if (!videoUri) {
+      console.error('veo_no_video_uri', { response: JSON.stringify(pollResult.response).slice(0, 500) });
+      return json(request, env, { error: 'No video was generated' }, 502);
+    }
+
+    const videoResp = await fetch(videoUri);
+    if (!videoResp.ok) {
+      console.error('veo_video_fetch_failed', { status: videoResp.status, uri: videoUri.slice(0, 200) });
+      return json(request, env, { error: 'Failed to retrieve generated video' }, 502);
+    }
+
+    const videoBytes = await videoResp.arrayBuffer();
+
+    // Step 4: Store in R2
+    const timestamp = Date.now();
+    const r2Key = `deliverables/${resolvedTaskId}/video-v${timestamp}.mp4`;
+    try {
+      await env.WORKSPACES.put(r2Key, videoBytes, {
+        httpMetadata: { contentType: 'video/mp4' },
+      });
+    } catch (r2Err) {
+      console.error('video_r2_persist_failed', { error: r2Err instanceof Error ? r2Err.message : String(r2Err) });
+      // Non-critical — still return success if we have the video
+    }
+
+    console.log('handleVideoGenerate_success', {
+      userId: requestContext.userId,
+      taskId: resolvedTaskId,
+      duration: validatedDuration,
+      aspectRatio: validatedAspectRatio,
+      sizeKb: Math.round(videoBytes.byteLength / 1024),
+      r2Key,
+    });
+
+    return json(request, env, {
+      success: true,
+      videoUrl: `/${r2Key}`,
+      duration: validatedDuration,
+      aspectRatio: validatedAspectRatio,
+    });
+  } catch (err) {
+    console.error('handleVideoGenerate_crash', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return json(request, env, { error: 'Video generation failed unexpectedly' }, 500);
   }
 }
 

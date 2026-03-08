@@ -92,9 +92,11 @@ function isDowngrade(currentPlan: string, targetPlan: string): boolean {
 interface Props {
   currentPlan: string;
   onUpgrade: (plan: string) => void;
+  /** When true, all upgrade/downgrade buttons are disabled (e.g. during checkout redirect). */
+  disabled?: boolean;
 }
 
-export default function PlanSelector({ currentPlan, onUpgrade }: Props) {
+export default function PlanSelector({ currentPlan, onUpgrade, disabled = false }: Props) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       {PLANS.map((plan) => {
@@ -172,16 +174,18 @@ export default function PlanSelector({ currentPlan, onUpgrade }: Props) {
             ) : isDowngradeTarget ? (
               <button
                 onClick={() => onUpgrade(plan.id)}
-                className="w-full py-2 rounded font-mono text-[11px] uppercase tracking-[0.15em] border border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-secondary)] transition-colors"
+                disabled={disabled}
+                className="w-full py-2 rounded font-mono text-[11px] uppercase tracking-[0.15em] border border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-secondary)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Downgrade
+                {disabled ? 'Redirecting…' : 'Downgrade'}
               </button>
             ) : (
               <button
                 onClick={() => onUpgrade(plan.id)}
-                className="w-full py-2 rounded font-mono text-[11px] uppercase tracking-[0.15em] bg-[#22c55e] text-black font-medium hover:bg-[#16a34a] transition-colors active:scale-95"
+                disabled={disabled}
+                className="w-full py-2 rounded font-mono text-[11px] uppercase tracking-[0.15em] bg-[#22c55e] text-black font-medium hover:bg-[#16a34a] transition-colors active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {plan.cta}
+                {disabled ? 'Redirecting…' : plan.cta}
               </button>
             )}
           </div>

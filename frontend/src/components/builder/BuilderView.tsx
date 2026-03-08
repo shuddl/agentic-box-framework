@@ -1,10 +1,10 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { useStore } from '@/store';
+import { useStore, type DeckSlideSpec } from '@/store';
 import { useSplitPane } from '@/hooks/useSplitPane';
 import { useStreamToChat } from '@/hooks/useStreamToChat';
-import { createGoalComment, sendIntakeAction } from '@/lib/api';
+import { createGoalComment, sendIntakeAction, deckAction } from '@/lib/api';
 import TopBar from './TopBar';
 import ChatPane from './ChatPane';
 import PreviewPane from './PreviewPane';
@@ -116,17 +116,24 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
   );
 
   const handleSlideAction = useCallback(
-    (slideIndex: number, action: string) => {
+    async (slideIndex: number, action: string) => {
       if (!selectedProjectId) return;
-      const message = `[slide-action] slide=${slideIndex} action=${action}`;
-      createGoalComment(selectedProjectId, message, 'change_request').catch(() => {});
+      try {
+        const { slide } = await deckAction(selectedProjectId, slideIndex, action);
+        if (slide) {
+          useStore.getState().updateDeckSlide(slideIndex, slide as Partial<DeckSlideSpec>);
+        }
+      } catch {
+        // Fallback: post as a comment so the orchestrator can pick it up
+        createGoalComment(selectedProjectId, `[slide-action] slide=${slideIndex} action=${action}`, 'change_request').catch(() => {});
+      }
     },
     [selectedProjectId],
   );
 
   const renderWorkspace = () => {
-    if (activeModule === 'pitch_deck' && deckSlides.length > 0) {
-      return <DeckWorkspace slides={deckSlides} onSlideAction={handleSlideAction} />;
+    if (activeModule === 'pitch_deck' && deckSlides.length > 0 && selectedProjectId) {
+      return <DeckWorkspace slides={deckSlides} taskId={selectedProjectId} onSlideAction={handleSlideAction} />;
     }
     if (activeModule === 'prd_studio' && selectedProjectId) {
       return <PrdWorkspace prdMarkdown="" taskId={selectedProjectId} evaluatorScores={{}} />;

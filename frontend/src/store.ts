@@ -1,17 +1,9 @@
 import { create } from 'zustand';
 import type { Goal, HumanTask, ChatMessage, DesignPhilosophy, ConsultantState, OperateData, GrowthData } from './types';
+import type { SlideSpec } from '@/types/presentation-types';
 
-export interface DeckSlideSpec {
-  index: number;
-  slideType: string;
-  headline: string;
-  bullets: string[];
-  visualSlot: string;
-  speakerNotes: string;
-  citations: Array<{ claim: string; source: string; url: string }>;
-  lintStatus: 'pass' | 'warn' | 'needs_work';
-  lintIssues: string[];
-}
+// Re-export as DeckSlideSpec for backward compat with existing consumers
+export type DeckSlideSpec = SlideSpec;
 
 export type ActiveModule = 'default' | 'pitch_deck' | 'prd_studio' | 'growth_lab' | 'deploy_operate' | 'image_generator' | 'agents' | 'control_panel';
 
@@ -28,6 +20,7 @@ interface BuilderState {
 
   // Deck workspace
   deckSlides: DeckSlideSpec[];
+  deckLintResults: { warnings: string[]; fixesApplied: string[]; requiresInput: boolean } | null;
 
   // Projects (renamed from goals for builder framing, same data)
   projects: Goal[];
@@ -90,6 +83,7 @@ interface BuilderState {
   setActiveModule: (module: ActiveModule) => void;
   setDeckSlides: (slides: DeckSlideSpec[]) => void;
   updateDeckSlide: (index: number, slide: Partial<DeckSlideSpec>) => void;
+  setDeckLintResults: (results: { warnings: string[]; fixesApplied: string[]; requiresInput: boolean } | null) => void;
 
   // Actions: operate & growth workspace data
   setOperateData: (data: OperateData) => void;
@@ -112,6 +106,7 @@ export const useStore = create<BuilderState>((set) => ({
   buildVersion: null,
   consultantState: null,
   deckSlides: [],
+  deckLintResults: null,
   operateData: null,
   growthData: null,
 
@@ -187,12 +182,32 @@ export const useStore = create<BuilderState>((set) => ({
   setActiveModule: (module) => set({ activeModule: module }),
   setDeckSlides: (slides) => set({ deckSlides: slides }),
   updateDeckSlide: (index, partial) =>
-    set((s) => ({
-      deckSlides: s.deckSlides.map((slide, i) =>
-        i === index ? { ...slide, ...partial } : slide,
-      ),
-    })),
+    set((s) => {
+      const slides = [...s.deckSlides];
+      if (index < slides.length) {
+        slides[index] = { ...slides[index], ...partial };
+      } else {
+        // Pad with empty slots then set — fixes accumulation bug where
+        // slides arrive out of order or append beyond current length.
+        while (slides.length <= index) {
+          slides.push({
+            index: slides.length,
+            slideType: 'title',
+            headline: '',
+            bullets: [],
+            visualSlot: '',
+            speakerNotes: '',
+            citations: [],
+            lintStatus: 'pass' as const,
+            lintIssues: [],
+          });
+        }
+        slides[index] = { ...partial } as DeckSlideSpec;
+      }
+      return { deckSlides: slides };
+    }),
 
+  setDeckLintResults: (results) => set({ deckLintResults: results }),
   setOperateData: (data) => set({ operateData: data }),
   setGrowthData: (data) => set({ growthData: data }),
 }));

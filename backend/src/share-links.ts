@@ -28,7 +28,7 @@ export function detectForwarded(
 export interface CreateShareLinkInput {
   taskId: string;
   deliverableId?: string;
-  module: 'pitch_deck' | 'prd' | 'growth' | 'operate';
+  module: 'presentation' | 'prd' | 'growth' | 'operate';
   requireEmail?: boolean;
   verifyEmail?: boolean;
   watermark?: boolean;

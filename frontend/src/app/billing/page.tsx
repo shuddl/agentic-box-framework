@@ -3,15 +3,16 @@
 // Billing & Plan settings page.
 //
 // Assumptions:
-// - Full Stripe checkout is a future task (M11.2). For now, the upgrade CTA
-//   shows an email prompt so users can contact support to upgrade.
+// - Upgrade CTA calls POST /api/billing/checkout to create a Stripe Checkout
+//   Session, then redirects the browser to the returned Stripe URL.
+// - Only 'pro' and 'team' plans are self-serve; 'business' uses Contact Sales.
 // - Page is accessible at /billing; linked from TopBar and HomeView.
 // - Auth is enforced by middleware (Clerk); unauthenticated users are
 //   redirected to /sign-in before reaching this page.
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { getUserPlan, type UserPlan } from '@/lib/api';
+import { getUserPlan, createCheckoutSession, isApiError, type UserPlan } from '@/lib/api';
 import PlanSelector from '@features/billing/frontend/PlanSelector';
 
 function BuildProgressBar({ used, max }: { used: number; max: number }) {
@@ -44,6 +45,7 @@ export default function BillingPage() {
   const [userPlan, setUserPlan] = useState<UserPlan | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [upgrading, setUpgrading] = useState(false);
 
   useEffect(() => {
     setLoading(true);
@@ -59,16 +61,29 @@ export default function BillingPage() {
       });
   }, []);
 
-  const handleUpgrade = (plan: string) => {
-    // Assumption: Stripe checkout integration ships in M11.2.
-    // For now, direct users to email so no build is blocked.
-    // This decision point is isolated to this handler — swap in
-    // a Stripe redirect once STRIPE_PUBLISHABLE_KEY is wired.
-    const subject = encodeURIComponent(`AgentBox — Upgrade to ${plan.charAt(0).toUpperCase() + plan.slice(1)} Plan`);
-    const body = encodeURIComponent(
-      `Hi,\n\nI'd like to upgrade my AgentBox account to the ${plan} plan.\n\nMy email is: \n\nThanks`
-    );
-    window.location.href = `mailto:support@box.j--a.net?subject=${subject}&body=${body}`;
+  const handleUpgrade = async (plan: string) => {
+    // Assumption: plan values from PlanSelector are 'pro' or 'team'.
+    // The backend validates this and returns 400 for invalid values.
+    if (plan !== 'pro' && plan !== 'team') {
+      setError(`Invalid plan "${plan}". Please select Pro or Team.`);
+      return;
+    }
+
+    setUpgrading(true);
+    setError(null);
+
+    try {
+      const { url } = await createCheckoutSession(plan);
+      console.log('[billing] checkout_session_created', { plan });
+      window.location.href = url;
+    } catch (err) {
+      const message = isApiError(err)
+        ? err.message
+        : 'Something went wrong creating your checkout session. Please try again.';
+      console.error('[billing] checkout_session_error', { plan, error: err });
+      setError(message);
+      setUpgrading(false);
+    }
   };
 
   return (
@@ -160,6 +175,7 @@ export default function BillingPage() {
         <PlanSelector
           currentPlan={userPlan?.plan ?? 'free'}
           onUpgrade={handleUpgrade}
+          disabled={upgrading}
         />
 
         {/* Footer note */}

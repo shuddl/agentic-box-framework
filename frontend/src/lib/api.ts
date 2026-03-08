@@ -1,5 +1,6 @@
 import { API_BASE } from '@/lib/api-base';
 import type { CustomDomainConfig } from '@/types';
+import type { SlideSpec } from '@/types/presentation-types';
 
 const USER_ID = process.env.NEXT_PUBLIC_DEV_USER_ID || 'owner';
 const CLERK_AUTH_ENABLED = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
@@ -1204,6 +1205,17 @@ export async function getUserPlan(): Promise<UserPlan> {
   return request<UserPlan>('/api/user/plan');
 }
 
+/**
+ * Creates a Stripe Checkout Session for upgrading to a paid plan.
+ * Returns { url } — the caller should redirect the browser to this URL.
+ */
+export async function createCheckoutSession(plan: 'pro' | 'team'): Promise<{ url: string }> {
+  return request<{ url: string }>('/api/billing/checkout', {
+    method: 'POST',
+    body: JSON.stringify({ plan }),
+  });
+}
+
 export async function trackAnalytics(events: Array<{ name: string; properties?: Record<string, unknown> }>) {
   return request('/api/analytics/events', {
     method: 'POST',
@@ -1211,6 +1223,75 @@ export async function trackAnalytics(events: Array<{ name: string; properties?: 
   });
 }
 
+
+// ── Presentation / Deck APIs ──────────────────────────────────────────────
+
+export type DeckSlideSpec = SlideSpec;
+
+/**
+ * POST /api/tasks/:id/export-pptx
+ * Triggers PPTX generation from the stored deck spec and returns a download URL.
+ */
+export async function exportPptx(taskId: string): Promise<{ downloadUrl: string; deliverableId: string }> {
+  return request<{ downloadUrl: string; deliverableId: string }>(
+    `/api/tasks/${encodeURIComponent(taskId)}/export-pptx`,
+    { method: 'POST' }
+  );
+}
+
+/**
+ * POST /api/tasks/:id/deck-action
+ * Reruns the slide-composer for a single slide with a specific action.
+ * Returns the updated slide.
+ */
+export async function deckAction(
+  taskId: string,
+  slideIndex: number,
+  action: string
+): Promise<{ slide: DeckSlideSpec }> {
+  return request<{ slide: DeckSlideSpec }>(
+    `/api/tasks/${encodeURIComponent(taskId)}/deck-action`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ slideIndex, action }),
+    }
+  );
+}
+
+// ── Video generation via Google Veo ──────────────────────────────────────
+
+export interface GenerateVideoParams {
+  taskId?: string;
+  prompt: string;
+  aspectRatio?: '9:16' | '16:9' | '1:1';
+  duration?: 5 | 10;
+}
+
+export interface GenerateVideoResult {
+  success: boolean;
+  videoUrl: string;
+  duration: number;
+  aspectRatio: string;
+}
+
+/**
+ * Generate a video using Google Veo.
+ * If taskId is provided, the video is stored under that task's deliverables.
+ * Note: This is a long-running operation — the request may take up to ~2 minutes.
+ */
+export async function generateVideo(params: GenerateVideoParams): Promise<GenerateVideoResult> {
+  const url = params.taskId
+    ? `/api/tasks/${encodeURIComponent(params.taskId)}/generate-video`
+    : '/api/video/generate';
+  return request<GenerateVideoResult>(url, {
+    method: 'POST',
+    body: JSON.stringify({
+      prompt: params.prompt,
+      aspectRatio: params.aspectRatio || '16:9',
+      duration: params.duration || 5,
+    }),
+  });
+}
 
 export { API_BASE };
 export { USER_ID };

@@ -25,6 +25,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
   const [intakeSubmitting, setIntakeSubmitting] = useState(false);
   const [stripeClientSecret, setStripeClientSecret] = useState<string | null>(null);
   const [paymentLoading, setPaymentLoading] = useState(false);
+  const [filesExpanded, setFilesExpanded] = useState(false);
 
   const priceCents = message.intakePriceCents ?? message.intakePrd?.priceCents;
   useEffect(() => {
@@ -142,8 +143,9 @@ export default function ChatMessage({ message }: ChatMessageProps) {
 
   // Version / preview message — centered structural stamp
   if (message.type === 'version') {
+    const changedFiles = message.changedFiles;
     return (
-      <div className="animate-message-enter flex justify-center py-3">
+      <div className="animate-message-enter flex flex-col items-center py-3 gap-1">
         <div className="flex items-center gap-3 border border-[var(--border)] px-4 py-2">
           <div className="h-2 w-2 bg-[var(--success)]" />
           <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-secondary)]">
@@ -159,7 +161,29 @@ export default function ChatMessage({ message }: ChatMessageProps) {
               Open
             </a>
           )}
+          {changedFiles && changedFiles.length > 0 && (
+            <button
+              onClick={() => setFilesExpanded(!filesExpanded)}
+              className="font-mono text-[9px] uppercase tracking-[0.15em] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors"
+            >
+              {changedFiles.length} file{changedFiles.length !== 1 ? 's' : ''} {filesExpanded ? '▴' : '▾'}
+            </button>
+          )}
         </div>
+        {changedFiles && changedFiles.length > 0 && filesExpanded && (
+          <div className="w-full max-w-md border border-[var(--border)] bg-[#0a0a0a] px-3 py-2">
+            <span className="font-mono text-[9px] uppercase tracking-[0.15em] text-[var(--text-tertiary)] block mb-1">
+              Files changed
+            </span>
+            <ul className="space-y-0.5">
+              {changedFiles.map((file, i) => (
+                <li key={i} className="font-mono text-[10px] text-[var(--text-tertiary)]">
+                  {file}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
     );
   }

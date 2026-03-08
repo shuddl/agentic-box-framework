@@ -11,6 +11,17 @@ export interface Citation {
   url: string;
 }
 
+export type LayoutVariant =
+  | 'hero-centered' | 'hero-split' | 'hero-stat'
+  | 'statement' | 'two-column' | 'full-bleed-image'
+  | 'demo-screenshot' | 'feature-grid' | 'narrative'
+  | 'timeline' | 'stat-highlight'
+  | 'tam-sam-som'
+  | 'metrics-grid' | 'chart'
+  | 'headshots-grid' | 'bio-cards'
+  | 'breakdown'
+  | 'matrix' | 'positioning';
+
 export interface SlideSpec {
   index: number;
   slideType: SlideType;
@@ -21,6 +32,12 @@ export interface SlideSpec {
   citations: Citation[];
   lintStatus: 'pass' | 'warn' | 'needs_work';
   lintIssues: string[];
+  /** Layout variant for Obsidian Codex template selection */
+  layoutVariant?: LayoutVariant;
+  /** AI intent for image generation (e.g., "TAM/SAM/SOM concentric diagram") */
+  imageIntent?: string;
+  /** R2 URL of generated image, filled after image pipeline runs */
+  imageUrl?: string;
 }
 
 export interface BrandKit {

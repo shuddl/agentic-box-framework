@@ -7,7 +7,7 @@ export function buildSlideComposerPrompt(
   brandKit: BrandKit | null,
   investorVariant: string
 ): string {
-  return `You are an elite slide composer for investor presentations.
+  return `You are an elite slide composer for presentations.
 
 PRESENTATION OUTLINE:
 ${outline.slides.map((s, i) => `Slide ${i + 1}: ${s.slideType} — ${s.objective}`).join('\n')}
@@ -30,6 +30,22 @@ RULES:
 - Every number must be real (from founder answers) or marked [TK]
 - One claim per sentence, active voice only
 - speakerNotes: 2-3 sentence talk track for this slide
+- layoutVariant: pick the BEST layout for each slide's content (see options below)
+- imageIntent: describe a specific image/infographic to generate for visual slides (or null if no image needed). At least 1 slide MUST have an imageIntent.
+
+LAYOUT VARIANTS (pick one per slide based on content):
+  title: "hero-centered" | "hero-split" | "hero-stat"
+  problem: "statement" | "two-column" | "full-bleed-image"
+  solution: "demo-screenshot" | "feature-grid" | "narrative"
+  why_now: "timeline" | "stat-highlight" | "narrative"
+  market: "tam-sam-som" | "two-column" | "stat-highlight"
+  traction: "metrics-grid" | "chart" | "timeline"
+  team: "headshots-grid" | "bio-cards" | "narrative"
+  ask: "hero-centered" | "breakdown" | "timeline"
+  competition: "matrix" | "two-column" | "positioning"
+  financials: "chart" | "metrics-grid" | "breakdown"
+  product: "demo-screenshot" | "feature-grid" | "full-bleed-image"
+  business_model: "breakdown" | "two-column" | "narrative"
 
 Respond with JSON array only — one SlideSpec per slide:
 [
@@ -42,7 +58,9 @@ Respond with JSON array only — one SlideSpec per slide:
     "speakerNotes": "...",
     "citations": [{"claim": "...", "source": "...", "url": "..."}],
     "lintStatus": "pass",
-    "lintIssues": []
+    "lintIssues": [],
+    "layoutVariant": "hero-centered",
+    "imageIntent": null
   },
   ...
 ]`;
@@ -58,5 +76,7 @@ export function parseSlideComposerResponse(text: string): SlideSpec[] {
     citations: s.citations ?? [],
     lintStatus: s.lintStatus ?? 'pass',
     lintIssues: s.lintIssues ?? [],
+    layoutVariant: s.layoutVariant ?? undefined,
+    imageIntent: s.imageIntent ?? undefined,
   }));
 }

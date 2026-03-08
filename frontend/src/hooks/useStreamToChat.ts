@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import { useStore } from '@/store';
 import { streamGoal } from '@/lib/api';
 import type { BuildStep, GoalStatus, CheckpointState, HumanTaskPriority, DesignPhilosophy, CanonicalPrd } from '@/types';
+import type { SlideSpec } from '@/types/presentation-types';
 
 function makeId() {
   return `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -299,6 +300,7 @@ export function useStreamToChat(projectId: string | null) {
           content: data.explanation || 'Preview updated',
           versionLabel: version ? `v${version}` : `Updated ${data.changedFiles?.length || 0} file(s)`,
           previewUrl: data.previewUrl,
+          changedFiles: data.changedFiles,
           timestamp: new Date().toISOString(),
         });
       },
@@ -437,17 +439,29 @@ export function useStreamToChat(projectId: string | null) {
       onDeckSlideDraft: (data) => {
         if (!mounted) return;
         const setDeckSlides = useStore.getState().setDeckSlides;
-        const updateDeckSlide = useStore.getState().updateDeckSlide;
         const current = useStore.getState().deckSlides;
-        if (current.length === 0) {
-          setDeckSlides([data.slide]);
-        } else {
-          updateDeckSlide(data.slideIndex, data.slide);
+        // Accumulate slides into the array — extend if needed, update if exists.
+        // The old code only created a 1-element array on first slide, then tried
+        // to update by index — which failed for slides beyond index 0.
+        const idx = data.slideIndex ?? current.length;
+        const updated = [...current];
+        // Extend array with nullish placeholders if needed
+        while (updated.length <= idx) {
+          updated.push({ index: updated.length, slideType: 'title', headline: '', bullets: [], visualSlot: '', speakerNotes: '', citations: [], lintStatus: 'pass' as const, lintIssues: [] });
         }
+        updated[idx] = data.slide as SlideSpec;
+        setDeckSlides(updated);
       },
 
       onDeckDesignLint: (data) => {
         if (!mounted) return;
+        // Store lint results in Zustand so SlidePanel can render lint status indicators
+        const setDeckLintResults = useStore.getState().setDeckLintResults;
+        setDeckLintResults({
+          warnings: data.warnings,
+          fixesApplied: data.fixesApplied,
+          requiresInput: data.requiresInput,
+        });
         const content = data.requiresInput
           ? `Design lint found issues that need your input:\n${data.warnings.map((w) => `- ${w}`).join('\n')}`
           : `Design lint passed.${data.fixesApplied.length > 0 ? ` Auto-fixes applied: ${data.fixesApplied.join(', ')}` : ''}`;

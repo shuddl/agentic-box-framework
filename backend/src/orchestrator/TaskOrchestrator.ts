@@ -4,7 +4,12 @@ import { parseAllowedOrigins, resolveAllowedOrigin } from '../env';
 import { createStripeService } from '../stripe-service';
 import { buildOutlinePrompt, parseOutlineResponse } from '../presentations/outline-agent';
 import { buildResearchPrompt, parseResearchResponse } from '../presentations/research-agent';
-import type { PresentationResearch } from '../presentations/types';
+import { buildSlideComposerPrompt, parseSlideComposerResponse } from '../presentations/slide-composer';
+import { runAllLinters } from '../presentations/design-linter';
+import { generateSlideImages } from '../presentations/image-pipeline';
+import { assembleDeck } from '../presentations/templates/deck-assembler';
+import type { DeckMeta } from '../presentations/templates/slide-renderer';
+import type { PresentationResearch, BrandKit as PresentationBrandKit, SlideSpec } from '../presentations/types';
 import { PRD_OUTLINE_PROMPT, PRD_DRAFT_PROMPT, COMPETITIVE_ANALYSIS_PROMPT, getPrdIntakeQuestions } from '../prd-studio/orchestrator';
 import { checkAmbiguityScore } from '../prd-studio/evaluators';
 import { computeIceScore, getGrowthLabIntakeQuestions, FUNNEL_DIAGNOSIS_PROMPT, EXPERIMENT_GENERATOR_PROMPT, AD_CREATIVE_PROMPT } from '../growth-lab/orchestrator';
@@ -1874,10 +1879,11 @@ PHILOSOPHY SELECTION:
     parsed.integrations = integrations;
     parsed.addOnMonthlyCents = calculateAddOnTotal(integrations.map(i => i.type));
 
-    // M1: All requests go through the consultative general build flow.
-    // Pitch deck (removed), PRD studio (removed), growth lab (M3), operate (M4)
-    // are disabled. Force buildType to 'general' regardless of what Claude returns.
-    parsed.buildType = 'general';
+    // M1: Most requests go through the consultative general build flow.
+    // Presentations use the SlideSpec pipeline; everything else is forced to 'general'.
+    if (parsed.buildType !== 'presentation') {
+      parsed.buildType = 'general';
+    }
 
     // Gate integrations behind feature flag
     const integrationsEnabled = this.appEnv.INTEGRATIONS_ENABLED !== 'false';
@@ -5691,17 +5697,25 @@ Return:
           `  - ${p.name} (${p.route}): ${p.purpose}\n    Sections: ${p.sections.map(s => `${s.name} — ${s.description}`).join('; ')}`
         ).join('\n') || '';
 
-        // Pitch deck path — falls through to the shared claude call below
-        let frontendPrompt = '';
+        // SlideSpec presentation pipeline — outline → research → compose → lint → HTML preview
         if (this.state?.intakeState?.classification?.buildType === 'presentation') {
           const answerMap = Object.fromEntries(
             (this.state.intakeState.answers ?? []).map(a => [a.questionId, a.freeformNote || a.selectedOption])
           );
           const investorType = answerMap.investor_type ?? 'seed';
+          console.log('[presentation] pipeline_step', { step: 'outline', taskId: this.state!.taskId });
+
+          // (a) Build outline
           const outlinePrompt = buildOutlinePrompt(answerMap, investorType);
           const outlineResp = await this.claude(outlinePrompt, 2000);
           const outline = parseOutlineResponse(outlineResp.text);
+
+          // (b) Broadcast outline
           this.broadcast('deck_outline_ready', { outline: outline.slides });
+          this.broadcast('output', { content: `Outline ready: ${outline.slides.length} slides planned\n` });
+
+          // (c) Research — batch 3 at a time
+          console.log('[presentation] pipeline_step', { step: 'research', taskId: this.state!.taskId });
           const researchResults: PresentationResearch[] = [];
           for (let i = 0; i < outline.slides.length; i += 3) {
             const batch = outline.slides.slice(i, i + 3);
@@ -5712,11 +5726,121 @@ Return:
             }));
             researchResults.push(...results);
           }
+
+          // (d) Broadcast research
           this.broadcast('deck_research_ready', { research: researchResults });
-          frontendPrompt = this.buildPresentationSystemPrompt(
-            this.state.intakeState.canonicalPrd as CanonicalPrd & { variants?: PresentationVariant[] },
-            investorType
-          );
+          this.broadcast('output', { content: `Research complete: ${researchResults.reduce((s, r) => s + r.citations.length, 0)} citations found\n` });
+
+          // (e) Compose slides via SlideSpec composer
+          console.log('[presentation] pipeline_step', { step: 'compose', taskId: this.state!.taskId });
+          // Assumption: brandKit may be stored in the DO state from a prior brand-kit upload.
+          // If absent, slides compose without brand colors/fonts.
+          const brandKit: PresentationBrandKit | null = (this.state as any)?.brandKit ?? null;
+          const composerPrompt = buildSlideComposerPrompt(outline, researchResults, answerMap, brandKit, investorType);
+          const composerResp = await this.claude(composerPrompt, 8000);
+          let composedSlides = parseSlideComposerResponse(composerResp.text);
+
+          // (f/g) Broadcast each slide draft individually so the frontend can render progressively
+          for (const slide of composedSlides) {
+            this.broadcast('deck_slide_draft', { slideIndex: slide.index, slide });
+          }
+          this.broadcast('output', { content: `Composed ${composedSlides.length} slides\n` });
+
+          // (h) Run design linters
+          console.log('[presentation] pipeline_step', { step: 'lint', taskId: this.state!.taskId });
+          const lintResults = runAllLinters(composedSlides);
+
+          // (i) Broadcast lint results
+          const allWarnings = [
+            ...lintResults.narrativeCoverage.issues,
+            ...lintResults.perSlide.flatMap(ps => ps.results.flatMap(r => r.issues)),
+          ];
+          this.broadcast('deck_design_lint', {
+            warnings: allWarnings,
+            fixesApplied: lintResults.fixesApplied,
+            requiresInput: lintResults.requiresInput,
+          });
+          console.log('[presentation] pipeline_step', { step: 'lint_complete', taskId: this.state!.taskId, warnings: allWarnings.length, fixes: lintResults.fixesApplied.length });
+
+          // Re-broadcast auto-fixed slides (linters may have mutated the array in-place)
+          for (const slide of composedSlides) {
+            this.broadcast('deck_slide_draft', { slideIndex: slide.index, slide });
+          }
+
+          // (j) Generate images for slides with imageIntent (min 1 per deck)
+          if (this.appEnv.GEMINI_API_KEY) {
+            console.log('[presentation] pipeline_step', { step: 'image_generation', taskId: this.state!.taskId });
+            this.broadcast('output', { content: 'Generating slide visuals...\n' });
+            const imgResult = await generateSlideImages(
+              composedSlides,
+              this.state!.taskId,
+              this.appEnv.GEMINI_API_KEY,
+              this.appEnv.WORKSPACES,
+              (event, data) => this.broadcast(event, data),
+            );
+            console.log('[presentation] pipeline_step', { step: 'image_generation_complete', taskId: this.state!.taskId, generated: imgResult.generated, failed: imgResult.failed });
+
+            // Re-broadcast slides with imageUrl now populated
+            for (const slide of composedSlides) {
+              this.broadcast('deck_slide_draft', { slideIndex: slide.index, slide });
+            }
+          }
+
+          // (k) Generate interactive HTML slide deck using Obsidian Codex templates
+          const deckTitle = answerMap.company_name || 'Presentation';
+          const deckMeta: DeckMeta = { companyName: deckTitle, totalSlides: composedSlides.length };
+          const slideHtml = assembleDeck(composedSlides, brandKit, deckMeta);
+
+          // (k) Write to R2 and persist preview
+          const manifest: Record<string, string> = { 'index.html': slideHtml };
+          for (const [filePath, content] of Object.entries(manifest)) {
+            await this.appEnv.WORKSPACES.put(`${r2Prefix}/${filePath}`, content, {
+              httpMetadata: { contentType: this.mimeType(filePath) },
+            });
+          }
+
+          // Save manifest
+          const manifestJson = JSON.stringify(manifest);
+          await this.appEnv.WORKSPACES.put(`${r2Prefix}/_manifest.json`, manifestJson, {
+            httpMetadata: { contentType: 'application/json' },
+          });
+
+          // Save deck spec for PPTX export
+          await this.appEnv.DB.prepare(
+            `INSERT OR REPLACE INTO pitch_decks (id, task_id, version, deck_spec_json, brand_kit_json, created_at)
+             VALUES (?, ?, 1, ?, ?, ?)`
+          ).bind(
+            crypto.randomUUID(),
+            this.state!.taskId,
+            JSON.stringify(composedSlides),
+            brandKit ? JSON.stringify(brandKit) : null,
+            new Date().toISOString()
+          ).run();
+
+          // Save versioned checkpoint
+          const version = this.state!.buildVersion + 1;
+          this.state!.buildVersion = version;
+          await this.appEnv.WORKSPACES.put(`${r2Prefix}/_checkpoints/v${version}/_manifest.json`, manifestJson, {
+            httpMetadata: { contentType: 'application/json' },
+          });
+
+          // Persist preview to D1
+          const previewUrl = `https://preview.box.j--a.net/${previewId}/`;
+          await this.appEnv.DB.prepare(
+            `INSERT OR REPLACE INTO previews (id, task_id, user_id, r2_prefix, preview_url, created_at) VALUES (?, ?, ?, ?, ?, ?)`
+          ).bind(previewId, this.state!.taskId, this.state!.userId, r2Prefix, previewUrl, new Date().toISOString()).run();
+
+          console.log('[presentation] pipeline_complete', { taskId: this.state!.taskId, slides: composedSlides.length });
+
+          this.broadcast('preview', {
+            previewId,
+            previewUrl,
+            files: Object.keys(manifest),
+            version,
+          });
+          this.broadcast('demo_stage_ready', { previewUrl, version });
+
+          return { success: true, tokensUsed: 0, message: `Built presentation: ${composedSlides.length} slides` };
         } else {
           // Never-fail cascade: attempt 1 → 2 (simpler) → 3 (core only)
           let buildResult: Awaited<ReturnType<typeof runBuildPipeline>> | null = null;
@@ -7313,6 +7437,103 @@ Rules:
       .replace(/<[^>]+>/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
+  }
+
+  /**
+   * Generate an interactive HTML slide deck from composed SlideSpec slides.
+   * Includes keyboard navigation (arrow keys, j/k), slide counter, and dark theme.
+   */
+  private generateSlidePreviewHtml(slides: SlideSpec[], deckTitle: string, brandKit: PresentationBrandKit | null): string {
+    const primary = brandKit?.primaryColor ?? '#1e293b';
+    const accent = brandKit?.accentColor ?? '#3b82f6';
+    const font = brandKit?.fontFamily ?? 'Inter';
+    const escapedTitle = deckTitle.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    const slidesJson = JSON.stringify(slides.map(s => ({
+      headline: s.headline,
+      bullets: s.bullets,
+      visualSlot: s.visualSlot,
+      speakerNotes: s.speakerNotes,
+      citations: s.citations,
+      slideType: s.slideType,
+    })));
+
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>${escapedTitle}</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'${font}',system-ui,sans-serif;background:${primary};color:#e2e8f0;overflow:hidden;height:100vh}
+.deck{position:relative;width:100%;height:100vh}
+.slide{display:none;flex-direction:column;justify-content:center;padding:60px 80px;height:100vh;position:relative}
+.slide.active{display:flex}
+.slide-type{position:absolute;top:20px;left:30px;font-size:10px;text-transform:uppercase;letter-spacing:0.15em;color:${accent};opacity:0.7}
+h1{font-size:clamp(28px,4vw,48px);font-weight:700;line-height:1.2;margin-bottom:24px;color:#fff}
+.bullets{list-style:none;padding:0;display:flex;flex-direction:column;gap:12px}
+.bullets li{font-size:clamp(16px,2vw,22px);color:#cbd5e1;padding-left:24px;position:relative}
+.bullets li::before{content:'';position:absolute;left:0;top:10px;width:8px;height:8px;border-radius:50%;background:${accent}}
+.visual-slot{margin-top:32px;padding:24px;border:1px dashed #475569;border-radius:8px;color:#94a3b8;font-style:italic;font-size:14px;text-align:center}
+.citations{position:absolute;bottom:20px;left:80px;right:80px;font-size:10px;color:#64748b}
+.nav{position:fixed;bottom:20px;right:30px;display:flex;gap:8px;align-items:center;z-index:10}
+.nav button{background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.2);color:#e2e8f0;padding:6px 14px;border-radius:6px;cursor:pointer;font-size:13px}
+.nav button:hover{background:rgba(255,255,255,0.2)}
+.counter{position:fixed;bottom:24px;left:30px;font-size:12px;color:#64748b;z-index:10}
+.speaker-notes{position:fixed;bottom:60px;left:30px;right:30px;background:rgba(0,0,0,0.6);color:#94a3b8;font-size:12px;padding:12px 16px;border-radius:8px;display:none;z-index:10}
+.speaker-notes.visible{display:block}
+</style>
+</head>
+<body>
+<div class="deck" id="deck"></div>
+<div class="counter" id="counter"></div>
+<div class="speaker-notes" id="notes"></div>
+<div class="nav">
+  <button onclick="prev()" aria-label="Previous slide">&larr;</button>
+  <button onclick="next()" aria-label="Next slide">&rarr;</button>
+  <button onclick="toggleNotes()" aria-label="Toggle speaker notes">Notes</button>
+</div>
+<script>
+const slides=${slidesJson};
+let current=0;
+let notesVisible=false;
+function render(){
+  const deck=document.getElementById('deck');
+  deck.innerHTML='';
+  slides.forEach((s,i)=>{
+    const div=document.createElement('div');
+    div.className='slide'+(i===current?' active':'');
+    let html='<span class="slide-type">'+s.slideType+'</span>';
+    html+='<h1>'+esc(s.headline)+'</h1>';
+    if(s.bullets&&s.bullets.length){
+      html+='<ul class="bullets">'+s.bullets.map(b=>'<li>'+esc(b)+'</li>').join('')+'</ul>';
+    }
+    if(s.visualSlot){html+='<div class="visual-slot">'+esc(s.visualSlot)+'</div>';}
+    if(s.citations&&s.citations.length){
+      html+='<div class="citations">'+s.citations.map(c=>esc(c.source)).join(' | ')+'</div>';
+    }
+    deck.appendChild(div);
+    div.innerHTML=html;
+  });
+  document.getElementById('counter').textContent=(current+1)+' / '+slides.length;
+  const notes=document.getElementById('notes');
+  notes.textContent=slides[current]?.speakerNotes||'';
+  notes.className='speaker-notes'+(notesVisible?' visible':'');
+}
+function esc(t){return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function next(){if(current<slides.length-1){current++;render();}}
+function prev(){if(current>0){current--;render();}}
+function toggleNotes(){notesVisible=!notesVisible;render();}
+document.addEventListener('keydown',e=>{
+  if(e.key==='ArrowRight'||e.key==='j')next();
+  else if(e.key==='ArrowLeft'||e.key==='k')prev();
+  else if(e.key==='n')toggleNotes();
+});
+render();
+</script>
+</body>
+</html>`;
   }
 
   private renderPresentationHtml(

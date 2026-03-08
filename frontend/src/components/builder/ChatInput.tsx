@@ -23,9 +23,9 @@ interface ChatInputProps {
 }
 
 const GOAL_TYPES: { key: GoalType; label: string; description: string }[] = [
-  { key: 'build', label: 'Create App', description: 'Turn your idea into a working web app' },
-  { key: 'grow', label: 'Get Users', description: 'Landing pages, A/B tests, marketing copy' },
-  { key: 'operate', label: 'Run It', description: 'Monitoring, runbooks, maintenance automation' },
+  { key: 'build', label: 'Build', description: 'Generate a complete web application' },
+  { key: 'grow', label: 'Growth Lab', description: 'Generate growth experiments, landing pages, and ad creative' },
+  { key: 'operate', label: 'Operate', description: 'Runbooks, health checks, and maintenance playbooks' },
 ];
 
 export default function ChatInput({
@@ -199,7 +199,7 @@ export default function ChatInput({
                 }
               `}
             >
-              See Plan First
+              Plan First
             </button>
 
             {/* Goal type selector */}
