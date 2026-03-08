@@ -28,6 +28,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Link node_modules for features imports
+        run: ln -s ${{ github.workspace }}/backend/node_modules ${{ github.workspace }}/node_modules
+
       - name: Deploy Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

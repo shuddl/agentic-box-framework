@@ -28,6 +28,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Link node_modules for features imports
+        run: ln -s ${{ github.workspace }}/frontend/node_modules ${{ github.workspace }}/node_modules
+
       - name: Build
         env:
           NEXT_PUBLIC_API_URL: https://api.box.j--a.net
