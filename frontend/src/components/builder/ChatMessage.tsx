@@ -276,6 +276,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
             <IntakePrdReview
               proposal={message.intakeProposal!}
               priceCents={priceCents}
+              estimatedTokens={message.intakeProposal?.estimatedTokens ?? message.intakePrd?.estimatedTokens}
               onApprove={handleIntakeApprove}
               onRevise={handleIntakeRevise}
               isSubmitting={intakeSubmitting}
@@ -284,6 +285,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
             <IntakePrdReview
               prd={message.intakePrd!}
               priceCents={priceCents}
+              estimatedTokens={message.intakePrd?.estimatedTokens}
               isSmartShortcut={message.intakeIsSmartShortcut}
               onApprove={handleIntakeApprove}
               onRevise={handleIntakeRevise}

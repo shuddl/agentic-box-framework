@@ -9,6 +9,7 @@ interface LegacyProps {
   proposal?: never;
   summary?: string;
   priceCents: number;
+  estimatedTokens?: number;
   isSmartShortcut?: boolean;
   onApprove: (paymentIntentId?: string) => void;
   onRevise: (feedback: string) => void;
@@ -21,6 +22,7 @@ interface ProposalProps {
   prd?: never;
   summary?: string;
   priceCents: number;
+  estimatedTokens?: number;
   isSmartShortcut?: boolean;
   onApprove: (paymentIntentId?: string) => void;
   onRevise: (feedback: string) => void;
@@ -37,6 +39,7 @@ export default function IntakePrdReview({
   prd,
   proposal,
   priceCents,
+  estimatedTokens: estimatedTokensProp,
   onApprove,
   onRevise,
   isSubmitting,
@@ -44,6 +47,7 @@ export default function IntakePrdReview({
   const [showRevise, setShowRevise] = useState(false);
   const [reviseNote, setReviseNote] = useState('');
   const integrationsEnabled = process.env.NEXT_PUBLIC_INTEGRATIONS_ENABLED !== 'false';
+  const estimatedTokens = estimatedTokensProp ?? proposal?.estimatedTokens ?? prd?.estimatedTokens;
 
   // Consultative flow — user-facing proposal
   if (proposal) {
@@ -58,8 +62,13 @@ export default function IntakePrdReview({
             <span className="font-mono text-xs font-semibold text-[var(--accent)]">
               {formatPrice(priceCents)}
             </span>
+            {estimatedTokens && (
+              <span className="block font-mono text-[9px] text-[var(--text-tertiary)] mt-0.5">
+                ~{estimatedTokens.toLocaleString()} tokens × $0.0012/token
+              </span>
+            )}
             <span className="block font-mono text-[9px] text-[var(--text-tertiary)] mt-0.5">
-              + $23/mo hosting (includes everything)
+              + $23/mo hosting after deploy
             </span>
           </div>
         </div>
@@ -275,6 +284,11 @@ export default function IntakePrdReview({
               <span className="font-mono text-xl font-bold text-[var(--text-primary)]">{formatPrice(priceCents)}</span>
               <span className="font-mono text-[10px] text-[var(--text-tertiary)] uppercase tracking-[0.1em]">to build</span>
             </div>
+            {estimatedTokens && (
+              <p className="font-mono text-[10px] text-[var(--text-tertiary)]">
+                Based on ~{estimatedTokens.toLocaleString()} estimated tokens
+              </p>
+            )}
 
             {showRevise ? (
               <div className="space-y-2">

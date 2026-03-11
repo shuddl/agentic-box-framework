@@ -206,6 +206,7 @@ export interface UserFacingProposal {
   risks?: Array<{ risk: string; mitigation: string }>;
   mvpScope?: string;
   nextSteps?: string[];
+  estimatedTokens?: number;
 }
 
 // === Builder UI types (new) ===

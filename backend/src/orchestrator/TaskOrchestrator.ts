@@ -2427,6 +2427,7 @@ RULES:
       risks: (raw.risks as Array<{ risk: string; mitigation: string }>) || undefined,
       mvpScope: (raw.mvpScope as string) || undefined,
       nextSteps: (raw.nextSteps as string[]) || undefined,
+      estimatedTokens: this.state!.intakeState?.classification?.estimatedTokens,
     };
 
     // Inject integration line items from classification (gated by feature flag)
@@ -3424,6 +3425,7 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       this.broadcast('intake_prd_review', {
         proposal,
         priceCents: prd.priceCents,
+        estimatedTokens: prd.estimatedTokens,
       });
 
       proposalAction = await this.waitForIntakeAction(['approve', 'revise']);
