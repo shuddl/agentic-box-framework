@@ -1301,6 +1301,11 @@ export async function cancelHosting(taskId: string): Promise<{ success: boolean 
   });
 }
 
+/** Opens the Stripe billing portal for managing payment methods and invoices. */
+export async function openBillingPortal(): Promise<{ url: string }> {
+  return request<{ url: string }>('/api/billing/portal', { method: 'POST' });
+}
+
 
 // ── Presentation / Deck APIs ──────────────────────────────────────────────
 

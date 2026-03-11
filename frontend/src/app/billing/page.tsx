@@ -16,6 +16,7 @@ import {
   getUserBuilds,
   cancelHosting,
   getBillingAccess,
+  openBillingPortal,
   isApiError,
   type UserBuild,
   type HostedApp,
@@ -232,6 +233,7 @@ export default function BillingPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [portalLoading, setPortalLoading] = useState(false);
 
   useEffect(() => {
     setLoading(true);
@@ -277,6 +279,20 @@ export default function BillingPage() {
       setError(message);
     } finally {
       setCancellingId(null);
+    }
+  };
+
+  const handleOpenPortal = async () => {
+    setPortalLoading(true);
+    try {
+      const { url } = await openBillingPortal();
+      console.log('[billing] portal_redirect', { url });
+      window.location.href = url;
+    } catch (err) {
+      const message = isApiError(err) ? err.message : 'Failed to open billing portal.';
+      console.error('[billing] portal_error', err);
+      setError(message);
+      setPortalLoading(false);
     }
   };
 
@@ -329,6 +345,17 @@ export default function BillingPage() {
 
         {/* Pricing explainer */}
         <PricingExplainer />
+
+        {/* Manage payments button */}
+        <div className="mb-6 flex justify-end">
+          <button
+            onClick={handleOpenPortal}
+            disabled={portalLoading}
+            className="font-mono text-[11px] uppercase tracking-[0.1em] px-4 py-2 rounded border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:border-zinc-500 transition-colors disabled:opacity-50"
+          >
+            {portalLoading ? 'Opening...' : 'Manage Payment Methods'}
+          </button>
+        </div>
 
         {/* Loading state */}
         {loading && (
