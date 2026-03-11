@@ -7,17 +7,17 @@ afterEach(() => cleanup());
 
 describe('UpgradeModal', () => {
   it('renders heading when open', () => {
-    render(<UpgradeModal isOpen reason="PRO_REQUIRED" onClose={() => {}} onUpgrade={() => {}} />);
-    expect(screen.getByRole('heading', { name: /Upgrade to Pro/i })).toBeInTheDocument();
+    render(<UpgradeModal isOpen reason="PAYMENT_REQUIRED" onClose={() => {}} onUpgrade={() => {}} />);
+    expect(screen.getByRole('heading', { name: /Paid build required/i })).toBeInTheDocument();
   });
   it('does not render when closed', () => {
-    render(<UpgradeModal isOpen={false} reason="PRO_REQUIRED" onClose={() => {}} onUpgrade={() => {}} />);
-    expect(screen.queryByRole('heading', { name: /Upgrade to Pro/i })).not.toBeInTheDocument();
+    render(<UpgradeModal isOpen={false} reason="PAYMENT_REQUIRED" onClose={() => {}} onUpgrade={() => {}} />);
+    expect(screen.queryByRole('heading', { name: /Paid build required/i })).not.toBeInTheDocument();
   });
   it('calls onUpgrade when upgrade button clicked', () => {
     const onUpgrade = vi.fn();
-    render(<UpgradeModal isOpen reason="PRO_REQUIRED" onClose={() => {}} onUpgrade={onUpgrade} />);
-    fireEvent.click(screen.getByRole('button', { name: /Upgrade to Pro/i }));
+    render(<UpgradeModal isOpen reason="PAYMENT_REQUIRED" onClose={() => {}} onUpgrade={onUpgrade} />);
+    fireEvent.click(screen.getByRole('button', { name: /Start a build/i }));
     expect(onUpgrade).toHaveBeenCalled();
   });
   it('calls onClose when cancel button clicked', () => {

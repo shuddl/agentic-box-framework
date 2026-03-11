@@ -1200,7 +1200,7 @@ async function handleCreateTask(
         error: 'build_limit_reached',
         plan: userPlan,
         limit: 3,
-        message: 'Free plan: 3 builds/month. Upgrade to Pro for unlimited builds.',
+        message: 'Free tier: 3 builds per month. Complete a paid build to continue.',
       }, 403);
     }
   }

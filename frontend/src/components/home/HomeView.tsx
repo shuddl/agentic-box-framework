@@ -48,13 +48,13 @@ const STARTER_PROMPTS = [
  *
  * Assumptions:
  * - Upwork costs reflect typical US-based developer rates for small/medium apps
- * - AgentBox pricing reflects current/planned tier structure ($49–$299 one-time)
+ * - AgentBox pricing reflects per-build token-based model ($24–$180 per build)
  * - "Under 1 hour" is aspirational; actual time depends on app complexity
  * - "Rollback to last working version" refers to the checkpoint/rollback feature
  */
 const COMPARISON_ROWS = [
   { capability: 'Time to working app', upwork: '2–4 weeks', agentbox: 'Under 1 hour' },
-  { capability: 'Cost', upwork: '$2,000–$10,000', agentbox: '$49–$299 one-time' },
+  { capability: 'Cost', upwork: '$2,000–$10,000', agentbox: '$24–$180 per build' },
   { capability: 'Ongoing maintenance', upwork: 'None', agentbox: 'Included' },
   { capability: 'Quality guarantee', upwork: 'None', agentbox: 'Rollback to last working version' },
   { capability: 'Iteration after delivery', upwork: 'Hire again', agentbox: 'Chat to change it' },

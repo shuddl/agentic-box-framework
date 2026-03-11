@@ -1,11 +1,11 @@
 'use client';
 
 /**
- * UpgradeModal — shown when a free user tries to use a Pro-gated feature.
+ * UpgradeModal — shown when a free user tries to use a paid feature.
  *
  * Props:
- *   reason: the error code from the backend ('PRO_REQUIRED' | 'SUBSCRIPTION_PAST_DUE' | 'SUBSCRIPTION_CANCELED')
- *   onUpgrade: navigates to /billing so the user can upgrade
+ *   reason: the error code from the backend ('PAYMENT_REQUIRED' | 'PRO_REQUIRED')
+ *   onUpgrade: navigates to /billing so the user can start a paid build
  */
 
 interface UpgradeModalProps {
@@ -16,20 +16,15 @@ interface UpgradeModalProps {
 }
 
 const COPY: Record<string, { title: string; body: string; cta: string }> = {
+  PAYMENT_REQUIRED: {
+    title: 'Paid build required',
+    body: 'This feature requires a completed paid build. Start a build to unlock automation agents, custom domains, and more.',
+    cta: 'Start a build',
+  },
   PRO_REQUIRED: {
-    title: 'Upgrade to Pro',
-    body: 'Automation agents require a Pro plan ($49/mo). Upgrade to activate agents that run your business 24/7.',
-    cta: 'Upgrade to Pro',
-  },
-  SUBSCRIPTION_PAST_DUE: {
-    title: 'Payment required',
-    body: 'Your subscription payment is past due. Update your payment method to continue.',
-    cta: 'Update billing',
-  },
-  SUBSCRIPTION_CANCELED: {
-    title: 'Subscription ended',
-    body: 'Your subscription has been canceled. Resubscribe to re-activate your agents.',
-    cta: 'Resubscribe',
+    title: 'Paid build required',
+    body: 'Complete a paid build to unlock this feature.',
+    cta: 'Start a build',
   },
 };
 

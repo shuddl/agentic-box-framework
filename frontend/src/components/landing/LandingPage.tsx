@@ -34,7 +34,7 @@ const MODE_CARDS = [
 
 const COMPARISON_ROWS = [
   { label: 'Time to working app', them: '2–4 weeks', us: 'Under 5 minutes' },
-  { label: 'Cost', them: '$2,000–$10,000', us: 'From $49/month' },
+  { label: 'Cost', them: '$2,000–$10,000', us: 'From $24 per build' },
   { label: 'Ongoing changes', them: 'Hire again', us: 'Chat to update it' },
   { label: 'Maintenance', them: 'Your problem', us: 'Included' },
   { label: 'Rollback if it breaks', them: 'None', us: 'One click' },
