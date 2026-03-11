@@ -38,7 +38,6 @@ import {
   createCheckoutSession,
   createBillingPortalSession,
   handleSubscriptionWebhook,
-  requirePlan,
   getBillingAccess,
 } from '../../features/payments/backend/subscription-service';
 // M9.3 — Per-agent billing
@@ -139,8 +138,11 @@ export default {
       }
 
         // ── Plan helpers ──────────────────────────────────────────────────────
+        // Uses getBillingAccess() so internal bypass users get correct effective plan & limits.
         if (path === '/api/user/plan' && request.method === 'GET') {
-          const plan = await getPlan(requestContext.userId, env.DB);
+          const billingAccess = await getBillingAccess(env.DB as any, requestContext.userId, env);
+          const plan = billingAccess.effectivePlan;
+
           const sub = await env.DB
             .prepare('SELECT * FROM subscriptions WHERE user_id = ? LIMIT 1')
             .bind(requestContext.userId)
@@ -151,11 +153,12 @@ export default {
             .bind(requestContext.userId)
             .first<{ n: number }>();
 
-          console.log('plan_api_get', { userId: requestContext.userId, plan });
+          console.log('plan_api_get', { userId: requestContext.userId, plan, bypass: billingAccess.hasInternalBypass });
           return json(request, env, {
             plan,
-            status: sub?.status ?? 'inactive',
+            status: billingAccess.hasPaidAccess ? 'active' : (sub?.status ?? 'inactive'),
             stripeSubscriptionId: sub?.stripe_subscription_id ?? null,
+            hasInternalBypass: billingAccess.hasInternalBypass,
             limits: {
               buildsPerMonth: plan === 'free' ? 3 : -1,
               buildsUsedThisMonth: monthlyBuilds?.n ?? 0,
@@ -819,9 +822,17 @@ export default {
       }
 
       if (path === '/api/billing/subscription' && request.method === 'GET') {
+        // Use getBillingAccess() so bypass users see correct effective plan.
+        const billingAccess = await getBillingAccess(env.DB as any, requestContext.userId, env);
         const sub = await getOrCreateSubscription(env.DB as any, requestContext.userId);
-        console.log('billing_subscription_get', { userId: requestContext.userId, plan: sub.plan });
-        return json(request, env, { subscription: sub });
+        console.log('billing_subscription_get', { userId: requestContext.userId, plan: billingAccess.effectivePlan, bypass: billingAccess.hasInternalBypass });
+        return json(request, env, {
+          subscription: {
+            ...sub,
+            plan: billingAccess.effectivePlan,
+            hasInternalBypass: billingAccess.hasInternalBypass,
+          },
+        });
       }
 
       if (path === '/api/billing/checkout' && request.method === 'POST') {
@@ -5560,21 +5571,8 @@ async function handleVideoGenerate(
   }
 }
 
-// ── Plan helper ───────────────────────────────────────────────────────────
-// Reads plan from subscriptions table. Defaults to 'free' if no row exists.
-// Note: requirePlan() is imported from subscription-service above.
-
-async function getPlan(userId: string, db: D1Database): Promise<string> {
-  try {
-    const sub = await db
-      .prepare('SELECT plan FROM subscriptions WHERE user_id = ? LIMIT 1')
-      .bind(userId)
-      .first<{ plan: string }>();
-    return sub?.plan ?? 'free';
-  } catch {
-    return 'free';
-  }
-}
+// Note: Legacy getPlan() removed — all plan checks now go through getBillingAccess()
+// which supports internal bypass and admin override.
 
 function withCors(request: Request, env: Env, response: Response): Response {
   const headers = new Headers(response.headers);
@@ -6407,14 +6405,8 @@ async function handleCreateAutomationAgent(
   if (!access) return json(request, env, { error: 'Task not found' }, 404);
   if (!hasTaskRole(access, 'editor')) return json(request, env, { error: 'Insufficient permissions' }, 403);
 
-  // Gate: automation agents require Pro plan
-  const sub = await getOrCreateSubscription(env.DB as any, requestContext.userId);
-  try {
-    requirePlan('pro', sub);
-  } catch (e: unknown) {
-    const err = e as { code?: string; status?: number };
-    return json(request, env, { error: err.code ?? 'PRO_REQUIRED' }, err.status ?? 403);
-  }
+  // Plan gate is handled upstream via getBillingAccess() (see automation-agents POST route).
+  // No duplicate requirePlan() check needed here.
 
   if (!env.ANTHROPIC_API_KEY) {
     return json(request, env, { error: 'ANTHROPIC_API_KEY not configured' }, 500);
@@ -6524,6 +6516,9 @@ async function handleActivateAutomationAgent(
     ? (body.planType as AgentPlanType)
     : 'agent_standard';
 
+  // Check billing access for bypass support
+  const billingAccess = await getBillingAccess(env.DB as any, requestContext.userId, env);
+
   // Look up user's Stripe subscription ID
   const sub = await getOrCreateSubscription(env.DB as any, requestContext.userId);
   const stripeSubId = sub.stripe_subscription_id ?? null;
@@ -6555,7 +6550,7 @@ async function handleActivateAutomationAgent(
     stripePriceId,
   });
 
-  console.log('agent_activated', { userId: requestContext.userId, taskId, jobId: decodedJobId, planType });
+  console.log('agent_activated', { userId: requestContext.userId, taskId, jobId: decodedJobId, planType, bypass: billingAccess.hasInternalBypass });
   return json(request, env, { agentSubscription: agentSub });
 }
 
