@@ -89,11 +89,11 @@ test('getBillingAccess grants bypass to admin users', () => {
   );
 });
 
-// ── 7. Bypass user gets effectivePlan team ──────────────────────────────────
-test('bypassed users get effectivePlan team', () => {
+// ── 7. Bypass user gets effectivePlan pro (full access) ──────────────────────
+test('bypassed users get effectivePlan pro', () => {
   assert.ok(
-    subscriptionSource.includes("effectivePlan: 'team'"),
-    'Internal bypass users must get effectivePlan team'
+    subscriptionSource.includes("effectivePlan: 'pro'"),
+    'Internal bypass users must get effectivePlan pro'
   );
 });
 

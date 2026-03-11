@@ -1245,11 +1245,10 @@ export async function trackAnalytics(events: Array<{ name: string; properties?: 
 // ── Billing Access API ──────────────────────────────────────────────────────
 
 export type AccessReason =
-  | 'active_subscription'
+  | 'build_payment'
   | 'internal_dev_bypass'
   | 'admin_override'
-  | 'no_subscription'
-  | 'billing_required';
+  | 'no_payments';
 
 export type PlanId = 'free' | 'pro' | 'team';
 

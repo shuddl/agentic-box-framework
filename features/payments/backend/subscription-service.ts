@@ -317,11 +317,10 @@ export async function handleSubscriptionWebhook(db: D1, event: {
 // ---------------------------------------------------------------------------
 
 export type AccessReason =
-  | 'active_subscription'
+  | 'build_payment'
   | 'internal_dev_bypass'
   | 'admin_override'
-  | 'no_subscription'
-  | 'billing_required';
+  | 'no_payments';
 
 export interface BillingAccess {
   /** User can use paid features (either paid or bypassed). */
@@ -344,8 +343,8 @@ interface BillingAccessEnv {
 }
 
 /**
- * Determines billing access for a user. This is the single backend truth-source
- * for whether a user can use paid features.
+ * Determines billing access for a user. Per-build pricing model:
+ * access is granted if the user has completed any build payment or has internal bypass.
  *
  * Bypass rules:
  * - ENABLE_INTERNAL_BILLING_BYPASS must be 'true'
@@ -384,29 +383,40 @@ export async function getBillingAccess(
       hasInternalBypass: true,
       billingStatus: 'free',
       accessReason: isAdminUser ? 'admin_override' : 'internal_dev_bypass',
-      effectivePlan: 'team', // Internal users get full access
+      effectivePlan: 'pro',
     };
   }
 
-  // Check real subscription
+  // Check if user has any successful build payment
   try {
-    const sub = await getOrCreateSubscription(db, userId);
-    const hasPaid = sub.plan !== 'free' && sub.status === 'active';
+    const payment = await db.prepare(
+      'SELECT id FROM build_payments WHERE user_id = ? AND status = ? LIMIT 1'
+    ).bind(userId, 'succeeded').first();
 
-    return {
-      hasPaidAccess: hasPaid,
-      hasInternalBypass: false,
-      billingStatus: sub.plan,
-      accessReason: hasPaid ? 'active_subscription' : 'billing_required',
-      effectivePlan: sub.plan,
-    };
-  } catch {
-    // DB error (e.g. subscriptions table missing) — default to free
+    if (payment) {
+      return {
+        hasPaidAccess: true,
+        hasInternalBypass: false,
+        billingStatus: 'pro',
+        accessReason: 'build_payment',
+        effectivePlan: 'pro',
+      };
+    }
+
     return {
       hasPaidAccess: false,
       hasInternalBypass: false,
       billingStatus: 'free',
-      accessReason: 'no_subscription',
+      accessReason: 'no_payments',
+      effectivePlan: 'free',
+    };
+  } catch {
+    // DB error (e.g. build_payments table missing) — default to free
+    return {
+      hasPaidAccess: false,
+      hasInternalBypass: false,
+      billingStatus: 'free',
+      accessReason: 'no_payments',
       effectivePlan: 'free',
     };
   }
