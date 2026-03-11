@@ -277,6 +277,31 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
+      onStepProgress: (data) => {
+        if (!mounted) return;
+        let content = data.message || '';
+        if (!content) {
+          switch (data.subStep) {
+            case 'decomposing':
+              content = `Breaking your app into ${data.totalBatches ?? '?'} manageable batches (${data.totalFiles ?? '?'} files total)...`;
+              break;
+            case 'batch_building':
+              content = `Building batch ${(data.batchIndex ?? 0) + 1}/${data.totalBatches ?? '?'}: ${(data.files ?? []).join(', ')}`;
+              break;
+            case 'batch_checkpoint':
+              content = `Checkpoint saved (${data.filesGenerated ?? 0}/${data.totalFiles ?? '?'} files generated)`;
+              break;
+          }
+        }
+        addMessage(projectId, {
+          id: makeId(),
+          projectId,
+          type: 'assistant',
+          content,
+          timestamp: new Date().toISOString(),
+        });
+      },
+
       onPreviewUpdated: (data) => {
         if (!mounted) return;
         if (data.previewUrl) {

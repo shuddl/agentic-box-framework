@@ -616,6 +616,15 @@ interface StreamHandlers {
     plan: { steps: Array<{ description: string; action: string }> };
     message?: string;
   }) => void;
+  onStepProgress?: (data: {
+    subStep: 'decomposing' | 'batch_building' | 'batch_checkpoint';
+    batchIndex?: number;
+    totalBatches?: number;
+    totalFiles?: number;
+    files?: string[];
+    filesGenerated?: number;
+    message?: string;
+  }) => void;
 }
 
 export function streamGoal(goalId: string, handlers: StreamHandlers): () => void {
@@ -698,6 +707,7 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     deploy_plan_ready: { key: 'onDeployPlanReady', fallback: { checklist: [] }, dedup: true },
     ops_checks_ready: { key: 'onOpsChecksReady', fallback: { playbooks: [], slos: [] }, dedup: true },
     plan_review: { key: 'onPlanReview', fallback: { plan: { steps: [] }, message: '' }, dedup: true },
+    step_progress: { key: 'onStepProgress', fallback: { subStep: 'batch_building', message: '' }, dedup: false },
   };
 
   const dispatchEvent = (eventName: string, rawData: string) => {
