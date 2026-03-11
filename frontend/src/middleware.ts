@@ -1,26 +1,10 @@
-import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';
-import { NextResponse, type NextFetchEvent, type NextRequest } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 
-const clerkEnabled = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
-
-const isPublicRoute = createRouteMatcher([
-  '/',
-  '/admin(.*)',
-  '/sign-in(.*)',
-  '/sign-up(.*)',
-  '/api/proxy(.*)',
-]);
-
-export default function middleware(req: NextRequest, event: NextFetchEvent) {
-  if (!clerkEnabled) {
-    return NextResponse.next();
-  }
-
-  return clerkMiddleware((auth, request) => {
-    if (!isPublicRoute(request)) {
-      auth.protect();
-    }
-  })(req, event);
+// Auth enforcement is handled by the backend (Clerk JWT verification via JWKS).
+// The frontend uses client-side <SignedIn>/<SignedOut> for UI gating.
+// No server-side Clerk middleware is needed on Cloudflare Pages (edge runtime).
+export default function middleware(_req: NextRequest) {
+  return NextResponse.next();
 }
 
 export const config = {

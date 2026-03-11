@@ -15,7 +15,7 @@ type RawTaskItem = {
   current_step?: string; preview_url?: string; checkpoint_state?: string;
   created_at?: string; updated_at?: string;
 };
-import { SignInButton, useAuth } from '@clerk/nextjs';
+import { SignInButton, useAuth } from '@clerk/clerk-react';
 
 interface HomeViewProps {
   clerkEnabled: boolean;

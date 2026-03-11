@@ -39,7 +39,6 @@ jobs:
           NEXT_PUBLIC_CLERK_USE_TOKEN_TEMPLATE: 'false'
           NEXT_PUBLIC_CLERK_TOKEN_TEMPLATE: ''
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsuYm94LmotLWEubmV0JA
-          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
           NEXT_TELEMETRY_DISABLED: '1'
         run: npm run build
 

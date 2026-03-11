@@ -17,7 +17,7 @@ vi.mock('@/store', () => ({
   useStore: vi.fn(),
 }));
 
-vi.mock('@clerk/nextjs', () => ({
+vi.mock('@clerk/clerk-react', () => ({
   SignInButton: () => null,
   SignedIn: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   SignedOut: () => null,

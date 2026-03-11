@@ -6,7 +6,7 @@ import { useStore } from '@/store';
 import { rollbackVersion, getSecretStatus, publishProject, getCustomDomain } from '@/lib/api';
 import type { SecretStatusItem } from '@/lib/api';
 import type { CustomDomainConfig } from '@/types';
-import { SignInButton, SignedIn, SignedOut, UserButton } from '@clerk/nextjs';
+import { SignInButton, SignedIn, SignedOut, UserButton } from '@clerk/clerk-react';
 import { CollaborationModal } from '@features/collaboration/frontend';
 // M2.1 / M6 — Email notification settings (Wave 2B)
 import EmailSettings from '@features/email/frontend/EmailSettings';

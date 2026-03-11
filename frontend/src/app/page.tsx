@@ -5,7 +5,7 @@ import HomeView from '@/components/home/HomeView';
 import BuilderView from '@/components/builder/BuilderView';
 import LandingPage from '@/components/landing/LandingPage';
 import { ClerkTokenBridge } from '@/components/ClerkTokenBridge';
-import { SignedIn, SignedOut, useAuth } from '@clerk/nextjs';
+import { SignedIn, SignedOut, useAuth } from '@clerk/clerk-react';
 import { useRouter } from 'next/navigation';
 
 const clerkEnabled = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';

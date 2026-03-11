@@ -13,7 +13,7 @@ vi.mock('@/lib/api', () => ({
 }));
 
 // -- Clerk mock (used indirectly via some imports) --
-vi.mock('@clerk/nextjs', () => ({
+vi.mock('@clerk/clerk-react', () => ({
   SignInButton: ({ children }: { children: React.ReactNode }) => children,
   SignedIn: ({ children }: { children: React.ReactNode }) => children,
   SignedOut: () => null,

@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import localFont from 'next/font/local';
-import { ClerkProvider } from '@clerk/nextjs';
+import ClerkProviderWrapper from '@/components/ClerkProviderWrapper';
 import './globals.css';
 
 const geistSans = localFont({
@@ -32,41 +32,22 @@ export const metadata: Metadata = {
     description: 'Describe your idea. AgentBox will plan, build, and deploy it — powered by AI.',
   },
 };
-// NOTE: Do NOT set `export const runtime = 'edge'` here — Clerk requires Node.js
-// runtime for server-side initialization (fs access). Edge runtime is set
-// per-route where needed, not at the root layout level.
 
 export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const clerkEnabled = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
-
   const themeScript = `(function(){try{var t=localStorage.getItem('agentbox-theme');if(t)document.documentElement.setAttribute('data-theme',t);}catch(e){}})();`;
 
-  const inner = (
+  return (
     <html lang="en">
-      {/* eslint-disable-next-line @next/next/no-sync-scripts */}
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
-        {children}
+        <ClerkProviderWrapper>{children}</ClerkProviderWrapper>
       </body>
     </html>
-  );
-
-  if (!clerkEnabled) return inner;
-
-  return (
-    <ClerkProvider
-      signInUrl="/sign-in"
-      signUpUrl="/sign-up"
-      signInFallbackRedirectUrl="/"
-      signUpFallbackRedirectUrl="/"
-    >
-      {inner}
-    </ClerkProvider>
   );
 }

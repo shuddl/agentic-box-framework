@@ -25,7 +25,7 @@
  */
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { useAuth } from '@clerk/nextjs';
+import { useAuth } from '@clerk/clerk-react';
 import TopBar from '@/components/builder/TopBar';
 import {
   listListings,
