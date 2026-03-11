@@ -47,6 +47,10 @@ export interface BuildPipelineParams {
   callGemini: (prompt: string, maxTokens?: number) => Promise<{ text: string }>;
   /** SSE broadcaster — injected from TaskOrchestrator.broadcast() */
   broadcast: (event: string, data: unknown) => void;
+  /** Called after each batch of files is generated — allows checkpointing */
+  onBatchComplete?: (files: Record<string, string>, batchIndex: number) => Promise<void>;
+  /** Maximum files to generate before checkpointing. Default: 5 */
+  maxFilesPerBatch?: number;
 }
 
 export interface BuildResult {
@@ -197,6 +201,9 @@ export async function runBuilderPass(
 ): Promise<Record<string, string>> {
   const waves = topoSort(manifest);
   const generated: Record<string, string> = {};
+  const maxPerBatch = params.maxFilesPerBatch ?? 5;
+  let filesInCurrentBatch = 0;
+  let batchIndex = 0;
 
   for (let waveIndex = 0; waveIndex < waves.length; waveIndex++) {
     const wave = waves[waveIndex];
@@ -218,6 +225,7 @@ export async function runBuilderPass(
           const depContents: Record<string, string> = {};
           for (const dep of file.dependencies) {
             if (generated[dep]) depContents[dep] = generated[dep];
+            else if ((params as any)._priorFiles?.[dep]) depContents[dep] = (params as any)._priorFiles[dep];
           }
 
           const prompt = FILE_BUILDER_PROMPT(file, manifest, depContents, params);
@@ -230,8 +238,27 @@ export async function runBuilderPass(
 
       for (const { path, content } of results) {
         generated[path] = content;
+        filesInCurrentBatch++;
+      }
+
+      // Checkpoint after every maxPerBatch files
+      if (filesInCurrentBatch >= maxPerBatch && params.onBatchComplete) {
+        await params.onBatchComplete(generated, batchIndex);
+        batchIndex++;
+        filesInCurrentBatch = 0;
+        params.broadcast('step_progress', {
+          subStep: 'batch_checkpoint',
+          batchIndex,
+          filesGenerated: Object.keys(generated).length,
+          totalFiles: manifest.length,
+        });
       }
     }
+  }
+
+  // Final checkpoint for remaining files
+  if (filesInCurrentBatch > 0 && params.onBatchComplete) {
+    await params.onBatchComplete(generated, batchIndex);
   }
 
   return generated;
