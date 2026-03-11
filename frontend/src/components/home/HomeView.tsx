@@ -3,18 +3,12 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useStore } from '@/store';
-import { listGoals, createGoal, listTemplates, type AppTemplate } from '@/lib/api';
+import { listGoals, createGoal, listTemplates, isApiError, type AppTemplate, type GoalListItem } from '@/lib/api';
 import ChatInput from '@/components/builder/ChatInput';
 import ProjectCard from './ProjectCard';
 import TopBar from '@/components/builder/TopBar';
 import type { Goal, GoalType, GoalStatus } from '@/types';
 
-type RawTaskItem = {
-  id?: string; title?: string; instruction?: string; goal_type?: string;
-  status?: string; total_steps?: number; current_step_number?: number;
-  current_step?: string; preview_url?: string; checkpoint_state?: string;
-  created_at?: string; updated_at?: string;
-};
 import { SignInButton, useAuth } from '@clerk/clerk-react';
 
 interface HomeViewProps {
@@ -109,21 +103,20 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
       try {
         const { tasks: list } = await listGoals(50);
         if (cancelled) return;
-        const mapped: Goal[] = list.map((item: RawTaskItem) => ({
-          id: item.id ?? '',
-          title: item.title || item.instruction?.slice(0, 60) || 'Untitled',
-          description: item.instruction || '',
-          type: (item.goal_type as GoalType) || 'build',
+        const mapped: Goal[] = list.map((item: GoalListItem) => ({
+          id: item.id,
+          title: item.title || item.description?.slice(0, 60) || 'Untitled',
+          description: item.description || '',
+          type: (item.goalType as GoalType) || 'build',
           status: mapTaskStatusToGoalStatus(item.status ?? ''),
-          progress: item.total_steps
-            ? Math.round(((item.current_step_number ?? 0) / item.total_steps) * 100)
+          progress: item.totalSteps
+            ? Math.round(((typeof item.currentStep === 'number' ? item.currentStep : 0) / item.totalSteps) * 100)
             : 0,
-          currentStep: item.current_step || '',
-          totalSteps: item.total_steps,
-          previewUrl: item.preview_url,
-          checkpointState: item.checkpoint_state as import('@/types').CheckpointState | undefined,
-          createdAt: item.created_at || new Date().toISOString(),
-          updatedAt: item.updated_at || new Date().toISOString(),
+          currentStep: String(item.currentStep ?? ''),
+          totalSteps: item.totalSteps ?? undefined,
+          checkpointState: item.checkpointState as import('@/types').CheckpointState | undefined,
+          createdAt: item.createdAt || new Date().toISOString(),
+          updatedAt: item.updatedAt || new Date().toISOString(),
         }));
         setProjects(mapped);
         // Mark store as hydrated so BuilderView and SSE hooks know it's safe to render.
@@ -183,12 +176,36 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
       });
       setSelectedProject(newProject.id);
     } catch (err: unknown) {
-      const isAuth = err instanceof Error && 'status' in err && (err as { status?: number }).status === 401;
-      setCreateError(
-        isAuth
-          ? 'Sign in required to create a project.'
-          : 'Failed to create project. Check your connection and try again.',
-      );
+      if (isApiError(err)) {
+        switch (err.status) {
+          case 401:
+            setCreateError('Sign in required to create a project.');
+            break;
+          case 403:
+            if (err.code === 'build_limit_reached' || err.code === 'upgrade_required') {
+              const detail = (err as { minPlan?: string }).minPlan;
+              setCreateError(
+                err.message ||
+                  `Free plan limit reached. Upgrade to ${detail || 'Pro'} for unlimited builds.`,
+              );
+            } else {
+              setCreateError(err.message || 'You do not have permission to create a project.');
+            }
+            break;
+          case 429:
+            setCreateError(err.message || 'Too many requests. Please wait a moment and try again.');
+            break;
+          case 400:
+            setCreateError(err.message || 'Invalid request. Please check your input and try again.');
+            break;
+          default:
+            console.error('createGoal_api_error', { status: err.status, message: err.message, code: err.code });
+            setCreateError(err.message || 'Something went wrong. Please try again.');
+        }
+      } else {
+        console.error('createGoal_network_error', err);
+        setCreateError('Failed to create project. Check your connection and try again.');
+      }
     } finally {
       setIsCreating(false);
     }

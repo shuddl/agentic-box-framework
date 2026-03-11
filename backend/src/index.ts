@@ -72,7 +72,7 @@ interface AuthResult {
   error?: string;
 }
 
-const GOAL_TYPES: GoalType[] = ['build', 'grow', 'operate', 'custom'];
+const GOAL_TYPES: GoalType[] = ['build', 'grow', 'operate', 'custom', 'pitch_deck', 'plan_only'];
 const CHECKPOINT_MODES: CheckpointMode[] = ['phase', 'milestone'];
 const SECRET_PROVIDERS = ['anthropic', 'openai', 'github', 'stripe', 'resend'] as const;
 const ANALYTICS_FUNNEL_STEPS = [
