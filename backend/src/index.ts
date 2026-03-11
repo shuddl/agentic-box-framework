@@ -174,8 +174,32 @@ export default {
             .bind(requestContext.userId)
             .all();
 
-          console.log('user_builds_list', { userId: requestContext.userId, count: rows.results?.length ?? 0 });
-          return json(request, env, rows.results ?? []);
+          // Transform raw DB rows into the shape the frontend expects (UserBuild / HostedApp).
+          // costCents defaults to 0 for builds that haven't been paid yet.
+          const rawRows = (rows.results ?? []) as Array<Record<string, unknown>>;
+          const builds = rawRows.map((r) => ({
+            taskId: r.id as string,
+            projectName: (r.title as string) || 'Untitled',
+            date: r.created_at as string,
+            costCents: (r.amount_cents as number) ?? 0,
+            status: r.refunded_at
+              ? 'refunded' as const
+              : r.payment_status === 'succeeded'
+                ? 'paid' as const
+                : 'building' as const,
+          }));
+
+          const hostedApps = rawRows
+            .filter((r) => r.hosting_active || r.hosting_stripe_sub_id)
+            .map((r) => ({
+              taskId: r.id as string,
+              appName: (r.title as string) || 'Untitled',
+              status: r.hosting_active ? 'active' as const : 'inactive' as const,
+              monthlyCostCents: 2300, // $23/mo hosting per deployed app
+            }));
+
+          console.log('user_builds_list', { userId: requestContext.userId, buildCount: builds.length, hostedCount: hostedApps.length });
+          return json(request, env, { builds, hostedApps });
         }
 
         // ── Plan-gating: agent creation requires a paid build (bypassed for internal users) ─
