@@ -18,6 +18,7 @@ import { IntegrationType, INTEGRATION_CATALOG, calculateAddOnTotal, MONTHLY_HOST
 import { RuntimeConfig, TableDef, ColumnDef, EndpointDef, generateCreateStatements, prefixTable } from '../config/runtime-schema';
 import { runBuildPipeline, BuildPipelineParams } from './build-pipeline';
 import { phaseForAction, PHASE_BUDGETS, canAffordStep, estimateStepTokens } from './token-budget';
+import { suggestRetryStrategy } from './retry-strategy';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -4953,6 +4954,23 @@ Respond ONLY with JSON:
       lastFailure = { message: result.message, error: errorMessage };
       repeatedFailureCount = previousError.toLowerCase() === errorMessage.toLowerCase() ? repeatedFailureCount + 1 : 1;
       previousError = errorMessage;
+
+      const retryStrategy = suggestRetryStrategy(errorMessage, repeatedFailureCount);
+      if (!retryStrategy.retryWithSameInput) {
+        console.log('smart_retry_abort', {
+          taskId: this.state?.taskId,
+          stepNumber: step.stepNumber,
+          action: step.action,
+          strategy: retryStrategy.action,
+          reason: retryStrategy.reason,
+        });
+        this.broadcast('output', {
+          content: `Step ${step.stepNumber} failed: ${retryStrategy.reason}. ${
+            retryStrategy.action === 'split' ? 'Replanning into smaller units...' : 'Stopping retries.'
+          }\n`,
+        });
+        break; // Exit retry loop — don't waste tokens on identical failures
+      }
 
       await this.logMetric('step_retry_attempt', 1, {
         cycle,
