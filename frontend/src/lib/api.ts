@@ -1203,20 +1203,14 @@ export async function getAutomationAgentSubscription(
 }
 
 // ── Billing / Plan ────────────────────────────────────────────────────────
-// Mirrors the shape returned by GET /api/user/plan.
-// -1 in numeric limit fields means "unlimited".
+// Mirrors the shape returned by GET /api/user/plan (per-build pricing model).
 
 export interface UserPlan {
-  plan: string;
-  status: string;
-  stripeSubscriptionId: string | null;
-  limits: {
-    buildsPerMonth: number;
-    buildsUsedThisMonth: number;
-    agents: number;
-    customDomain: boolean;
-    marketplaceSelling: boolean;
-  };
+  billingModel: 'per_build';
+  hasPaidAccess: boolean;
+  hasInternalBypass: boolean;
+  accessReason: AccessReason;
+  buildsThisMonth: number;
   upgradeCta: string | null;
 }
 

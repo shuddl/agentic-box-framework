@@ -139,33 +139,21 @@ export default {
         // Uses getBillingAccess() so internal bypass users get correct effective plan & limits.
         if (path === '/api/user/plan' && request.method === 'GET') {
           const billingAccess = await getBillingAccess(env.DB as any, requestContext.userId, env);
-          const plan = billingAccess.effectivePlan;
-
-          const sub = await env.DB
-            .prepare('SELECT * FROM subscriptions WHERE user_id = ? LIMIT 1')
-            .bind(requestContext.userId)
-            .first<{ plan: string; status: string; stripe_subscription_id: string | null; created_at: string }>();
 
           const monthlyBuilds = await env.DB
             .prepare("SELECT COUNT(*) as n FROM tasks WHERE user_id = ? AND created_at >= date('now','start of month')")
             .bind(requestContext.userId)
             .first<{ n: number }>();
 
-          console.log('plan_api_get', { userId: requestContext.userId, plan, bypass: billingAccess.hasInternalBypass });
+          console.log('plan_api_get', { userId: requestContext.userId, access: billingAccess.accessReason, bypass: billingAccess.hasInternalBypass });
           return json(request, env, {
-            plan,
-            status: billingAccess.hasPaidAccess ? 'active' : (sub?.status ?? 'inactive'),
-            stripeSubscriptionId: sub?.stripe_subscription_id ?? null,
+            billingModel: 'per_build',
+            hasPaidAccess: billingAccess.hasPaidAccess,
             hasInternalBypass: billingAccess.hasInternalBypass,
-            limits: {
-              buildsPerMonth: plan === 'free' ? 3 : -1,
-              buildsUsedThisMonth: monthlyBuilds?.n ?? 0,
-              agents: plan === 'free' ? 0 : plan === 'pro' ? 10 : plan === 'team' ? 25 : -1,
-              customDomain: plan !== 'free',
-              marketplaceSelling: plan !== 'free',
-            },
-            upgradeCta: plan === 'free'
-              ? 'Upgrade to Pro — $49/mo for unlimited builds, 10 agents, and custom domains'
+            accessReason: billingAccess.accessReason,
+            buildsThisMonth: monthlyBuilds?.n ?? 0,
+            upgradeCta: !billingAccess.hasPaidAccess
+              ? 'Pay per build — describe what you want, see the price, and pay only when you approve.'
               : null,
           });
         }
