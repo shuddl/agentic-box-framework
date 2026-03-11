@@ -16,6 +16,7 @@ import ImageGenerator from './workspaces/ImageGenerator';
 import SpecialistAgentsPanel from './workspaces/SpecialistAgentsPanel';
 import AgentsPanel from './workspaces/AgentsPanel';
 import ControlPanel from './ControlPanel';
+import ProjectRecovery from './ProjectRecovery';
 import CustomDomainSettings from './CustomDomainSettings';
 import ErrorBoundary from '@/components/ErrorBoundary';
 
@@ -194,6 +195,13 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
           buildVersion={buildVersion}
         />
       );
+    }
+    // Defensive hydration: show recovery UI for missing/failed/preview-less projects
+    const projectMissing = selectedProjectId && !project;
+    const projectFailed = project?.status === 'failed';
+    const previewUnavailable = project?.status === 'completed' && !previewUrl;
+    if (activeModule === 'default' && (projectMissing || projectFailed || previewUnavailable)) {
+      return <ProjectRecovery project={project} />;
     }
     return <PreviewPane />;
   };
