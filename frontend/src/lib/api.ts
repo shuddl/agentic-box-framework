@@ -203,6 +203,7 @@ export interface GoalListItem {
   activePhase?: string;
   checkpointState?: string;
   pendingCommentCount?: number;
+  previewUrl?: string;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;

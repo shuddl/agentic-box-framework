@@ -1284,8 +1284,21 @@ async function handleListTasks(request: Request, env: Env, requestContext: Reque
   const rawLimit = parseInt(url.searchParams.get('limit') || '20', 10);
   const limit = Number.isNaN(rawLimit) ? 20 : Math.min(Math.max(rawLimit, 1), 100);
 
+  // Join with previews table to get preview_url for completed projects
   const result = await env.DB.prepare(
-    'SELECT id, user_id, goal_type, title, description, status, current_step, total_steps, artifacts, llm_tokens_used, checkpoint_mode, requirements_json, active_phase, checkpoint_state, pending_comment_count, created_at, updated_at, completed_at FROM tasks WHERE user_id = ? ORDER BY created_at DESC LIMIT ?'
+    `SELECT t.id, t.user_id, t.goal_type, t.title, t.description, t.status,
+            t.current_step, t.total_steps, t.artifacts, t.llm_tokens_used,
+            t.checkpoint_mode, t.requirements_json, t.active_phase,
+            t.checkpoint_state, t.pending_comment_count, t.created_at,
+            t.updated_at, t.completed_at,
+            p.preview_url
+     FROM tasks t
+     LEFT JOIN previews p ON p.task_id = t.id AND p.id = (
+       SELECT id FROM previews WHERE task_id = t.id ORDER BY created_at DESC LIMIT 1
+     )
+     WHERE t.user_id = ?
+     ORDER BY t.created_at DESC
+     LIMIT ?`
   )
     .bind(requestContext.userId, limit)
     .all();
@@ -1306,6 +1319,7 @@ async function handleListTasks(request: Request, env: Env, requestContext: Reque
     activePhase: r.active_phase || 'define',
     checkpointState: r.checkpoint_state || 'idle',
     pendingCommentCount: r.pending_comment_count || 0,
+    previewUrl: r.preview_url || null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     completedAt: r.completed_at,

@@ -115,6 +115,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
           currentStep: String(item.currentStep ?? ''),
           totalSteps: item.totalSteps ?? undefined,
           checkpointState: item.checkpointState as import('@/types').CheckpointState | undefined,
+          previewUrl: item.previewUrl || undefined,
           createdAt: item.createdAt || new Date().toISOString(),
           updatedAt: item.updatedAt || new Date().toISOString(),
         }));
