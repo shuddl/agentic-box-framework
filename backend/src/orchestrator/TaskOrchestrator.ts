@@ -19,6 +19,7 @@ import { RuntimeConfig, TableDef, ColumnDef, EndpointDef, generateCreateStatemen
 import { runBuildPipeline, BuildPipelineParams } from './build-pipeline';
 import { phaseForAction, PHASE_BUDGETS, canAffordStep, estimateStepTokens } from './token-budget';
 import { suggestRetryStrategy } from './retry-strategy';
+import { compactContext } from './prompt-compactor';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -7706,9 +7707,12 @@ render();
   private context(): string {
     if (!this.state || !Object.keys(this.state.outputData).length) return 'No previous context.';
 
-    return Object.entries(this.state.outputData)
-      .map(([k, v]) => `${k}: ${JSON.stringify(v).slice(0, 500)}`)
-      .join('\n\n');
+    return compactContext({
+      executionLog: this.state.executionLog || [],
+      outputData: this.state.outputData || {},
+      maxTotalTokens: 3000,  // ~3K tokens max for context injection
+      maxPerEntry: 400,       // ~400 tokens per output entry
+    });
   }
 
   private phaseForAction(action: string): Phase {
