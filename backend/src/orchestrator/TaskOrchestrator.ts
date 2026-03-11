@@ -238,7 +238,7 @@ interface TaskState {
   canonicalPrd: string;
   activePhase: Phase;
   checkpointState: CheckpointState;
-  status: 'pending' | 'intake' | 'planning' | 'executing' | 'completed' | 'failed' | 'cancelled';
+  status: 'pending' | 'intake' | 'planning' | 'plan_review' | 'executing' | 'completed' | 'failed' | 'cancelled';
   plan: { objective: string; approach: string; steps: Step[]; requiredTools: string[] } | null;
   currentStep: number;
   totalSteps: number;
@@ -847,17 +847,29 @@ export class TaskOrchestrator extends DurableObject {
             });
             await this.persist();
 
-            // plan_only mode — stop after planning, show plan for user approval
+            // plan_only mode — stop after planning, wait for user to approve before building
             if (this.state.goalType === 'plan_only') {
               this.broadcast('plan_review', {
                 plan: this.state.plan,
                 message: 'Here\'s your plan. Review and approve to start building.',
               });
-              this.state.status = 'completed';
-              this.state.completedAt = new Date().toISOString();
+              this.state.status = 'plan_review';
+              this.state.checkpointState = 'awaiting_input';
               await this.persist();
-              this.broadcast('status', { status: 'completed' });
-              return;
+              this.broadcast('status', { status: 'plan_review' });
+
+              // Wait for user to approve the plan (same pattern as build_approve)
+              const planAction = await this.waitForIntakeAction(['approve_plan']);
+              if (this.aborted) throw new Error('Task cancelled');
+
+              // User approved — switch to build mode and continue execution
+              console.log('plan_approved', { taskId: this.state.taskId });
+              this.state.goalType = 'build';
+              this.state.status = 'executing';
+              this.state.checkpointState = 'running';
+              await this.persist();
+              this.broadcast('status', { status: 'building', message: 'Plan approved, building now...' });
+              // Fall through to build approval / execution below
             }
 
             // ── Build approval checkpoint (skip if already approved after rehydration) ──
@@ -3198,72 +3210,6 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
     console.log('intake_step_classify_done', { taskId: this.state.taskId, buildType: classification.buildType, ambiguity: classification.ambiguityScore, missingReqs: classification.missingRequirements?.length });
     await this.persist();
 
-    // M1: All specialized flows disabled (pitch deck, PRD studio, growth lab, operate).
-    // Everything goes through the consultative general build flow below.
-
-    // Pitch deck flow — disabled for M1, kept for future re-enable
-    if (false) {
-      let pdRound = 1;
-      const pdMaxRounds = 3;
-
-      while (pdRound <= pdMaxRounds) {
-        const questions = this.getPresentationIntakeQuestions(intake.answers.map(a => a.questionId));
-        if (questions.length === 0) break;
-
-        await this.waitForIntakeAction(['answers']);
-
-        const philosophyAnswer = intake.answers.find((a) => a.questionId === 'design_philosophy');
-        if (philosophyAnswer) {
-          this.broadcast('theme_selected', { philosophy: philosophyAnswer?.selectedOption });
-        }
-
-        pdRound++;
-        const hasPhilosophy = intake.answers.some((a) => a.questionId === 'design_philosophy');
-        if (hasPhilosophy && intake.answers.length >= 2) break;
-      }
-
-      // Narrative coherence check
-      if (intake.answers.length >= 5) {
-        const coherence = await this.validateNarrativeCoherence(intake.answers);
-        if (coherence.conflicts.length > 0) {
-          this.broadcast('narrative_conflicts', {
-            conflicts: coherence.conflicts,
-            coherenceScore: coherence.coherenceScore,
-          });
-        }
-      }
-
-      // Fundability scoring + traction backsolving (run in parallel)
-      const answerMap = Object.fromEntries(
-        intake.answers.map((a) => [a.questionId, a.freeformNote || a.selectedOption])
-      );
-      const [fundability, tractionReq] = await Promise.all([
-        this.computeFundabilityScore(answerMap),
-        this.backsolveTractionRequirements(answerMap),
-      ]);
-      this.broadcast('fundability_analysis', { fundability, tractionRequirements: tractionReq });
-
-      // Generate + confirm pitch deck PRD
-      let pdConfirmed = false;
-      while (!pdConfirmed && intake.prdRevisions <= 2) {
-        const prd = await this.generatePresentationPrd(classification, intake.answers);
-        intake.canonicalPrd = prd;
-        intake.prdRevisions++;
-        await this.persist();
-
-        this.broadcast('intake_prd_review', {
-          prd,
-          summary: this.formatPrdSummary(prd),
-          priceCents: prd.priceCents,
-          isSmartShortcut: false,
-        });
-
-        await this.waitForIntakeAction(['approve', 'revise']);
-        if (intake.prdApproved) pdConfirmed = true;
-      }
-      return;
-    }
-
     // ── Conversational consultative intake ──────────────────────────────────
     // Every request goes through natural conversation — no form questions.
 
@@ -4115,6 +4061,18 @@ CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
       }
       if (this.intakeResolver) this.intakeResolver({ type: 'revise' });
       return new Response(JSON.stringify({ ok: true }));
+    }
+
+    // GAP-004: approve_plan — user approved plan_only task, continue building in same project
+    if (actionType === 'approve_plan') {
+      if (this.intakeResolver) {
+        this.intakeResolver({ type: 'approve_plan' });
+      } else {
+        console.log('approve_plan_queued_pending', { taskId: this.state.taskId });
+        this.pendingIntakeAction = { type: 'approve_plan' };
+        await this.persist();
+      }
+      return new Response(JSON.stringify({ ok: true, message: 'Plan approved, building will start.' }));
     }
 
     if (actionType === 'build_approve') {

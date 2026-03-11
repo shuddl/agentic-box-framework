@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useStore } from '@/store';
-import { rollbackVersion, getSecretStatus, publishProject, getCustomDomain } from '@/lib/api';
+import { rollbackVersion, getSecretStatus, publishProject, getCustomDomain, exportProjectZip } from '@/lib/api';
 import type { SecretStatusItem } from '@/lib/api';
 import type { CustomDomainConfig } from '@/types';
 import { SignInButton, SignedIn, SignedOut, UserButton } from '@clerk/clerk-react';
@@ -48,6 +48,8 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
   const [missingSecrets, setMissingSecrets] = useState<SecretStatusItem[]>([]);
   // Task 4: publish flow state
   const [publishing, setPublishing] = useState(false);
+  // GAP-006: export flow state
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     getSecretStatus()
@@ -113,6 +115,24 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
       // Publish error — silently degrade; user can retry
     } finally {
       setPublishing(false);
+    }
+  };
+
+  // GAP-006: Export handler — requests a zip download URL from the backend.
+  // Assumption: exportProjectZip returns { downloadUrl } and we open it in a new tab.
+  // Falls back to opening the export endpoint directly if the zip endpoint fails.
+  const handleExport = async () => {
+    if (!selectedProjectId || exporting) return;
+    setExporting(true);
+    try {
+      const { downloadUrl } = await exportProjectZip(selectedProjectId);
+      console.log('[topbar] export_started', { taskId: selectedProjectId, downloadUrl });
+      window.open(downloadUrl, '_blank');
+    } catch {
+      // Fallback: open the raw export endpoint directly
+      window.open(`/api/tasks/${selectedProjectId}/export`, '_blank');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -314,7 +334,7 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
                   <circle cx="2.5" cy="2" r="0.7" fill="currentColor" />
                   <circle cx="4.5" cy="2" r="0.7" fill="currentColor" />
                 </svg>
-                Panel
+                Controls
               </button>
 
               {/* Grow workspace toggle */}
@@ -327,12 +347,12 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
                     : 'border-[var(--border)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                   }
                 `}
-                title="Get Users — Growth experiments and landing pages"
+                title="Growth experiments, landing pages, marketing"
               >
                 <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
                   <path d="M1 9L5 2l4 7H1z" stroke="currentColor" strokeWidth="1" strokeLinecap="square" />
                 </svg>
-                Grow
+                Growth
               </button>
 
               {/* Pitch Deck workspace toggle */}
@@ -364,13 +384,13 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
                     : 'border-[var(--border)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                   }
                 `}
-                title="Run It — Monitoring, runbooks, and maintenance"
+                title="Monitoring, runbooks, maintenance"
               >
                 <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
                   <rect x="0.5" y="0.5" width="9" height="9" stroke="currentColor" strokeWidth="1" />
                   <path d="M0.5 3.5h9M3.5 3.5v6" stroke="currentColor" strokeWidth="1" />
                 </svg>
-                Operate
+                Monitor
               </button>
             </div>
           </>
@@ -394,6 +414,22 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
               </span>
             )}
           </div>
+        )}
+
+        {/* GAP-006: Export button — downloads a zip of the project files */}
+        {selectedProjectId && (
+          <button
+            onClick={handleExport}
+            disabled={exporting}
+            className="flex items-center gap-1.5 border border-[var(--border)] px-3 py-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] active:scale-95 disabled:opacity-40"
+            aria-label="Export project"
+            title="Download project files as zip"
+          >
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+              <path d="M5 1v6M2 5l3 3 3-3M1 9h8" stroke="currentColor" strokeWidth="1" strokeLinecap="square" />
+            </svg>
+            {exporting ? 'Exporting...' : 'Export'}
+          </button>
         )}
 
         {selectedProjectId && (

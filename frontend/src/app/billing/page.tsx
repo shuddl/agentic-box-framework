@@ -15,6 +15,7 @@ import Link from 'next/link';
 import {
   getUserBuilds,
   cancelHosting,
+  createCheckoutSession,
   isApiError,
   type UserBuild,
   type HostedApp,
@@ -45,13 +46,26 @@ function StatusBadge({ status }: { status: string }) {
 
 // ── Pricing info cards ──────────────────────────────────────────────────────
 
-const PRICING_TIERS = [
-  { label: 'Standard', price: '$49', description: 'Simple apps & landing pages' },
-  { label: 'Advanced', price: '$99', description: 'Multi-page apps with integrations' },
-  { label: 'Complex', price: '$299', description: 'Full-stack apps with databases & auth' },
+// Assumption: "Standard" is the free/current tier (no upgrade needed).
+// "Pro" and "Team" map to Stripe checkout plans 'pro' and 'team'.
+const PRICING_TIERS: Array<{
+  label: string;
+  price: string;
+  description: string;
+  plan: 'pro' | 'team' | null;
+}> = [
+  { label: 'Standard', price: '$49', description: 'Simple apps & landing pages', plan: null },
+  { label: 'Pro', price: '$99', description: 'Multi-page apps with integrations', plan: 'pro' },
+  { label: 'Team', price: '$299', description: 'Full-stack apps with databases & auth', plan: 'team' },
 ];
 
-function PricingCards() {
+function PricingCards({
+  onUpgrade,
+  upgrading,
+}: {
+  onUpgrade: (plan: 'pro' | 'team') => void;
+  upgrading: string | null;
+}) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-10">
       {PRICING_TIERS.map((tier) => (
@@ -63,7 +77,20 @@ function PricingCards() {
             {tier.label}
           </p>
           <p className="text-2xl font-bold text-white mb-1">{tier.price}</p>
-          <p className="text-xs text-zinc-500">{tier.description}</p>
+          <p className="text-xs text-zinc-500 mb-3">{tier.description}</p>
+          {tier.plan ? (
+            <button
+              onClick={() => onUpgrade(tier.plan!)}
+              disabled={upgrading === tier.plan}
+              className="w-full font-mono text-[11px] uppercase tracking-[0.1em] px-3 py-2 rounded border border-[#22c55e] text-[#22c55e] hover:bg-[#22c55e] hover:text-[#0a0a0a] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {upgrading === tier.plan ? 'Redirecting...' : `Upgrade to ${tier.label}`}
+            </button>
+          ) : (
+            <span className="inline-block w-full font-mono text-[11px] uppercase tracking-[0.1em] px-3 py-2 text-zinc-500">
+              Current tier
+            </span>
+          )}
         </div>
       ))}
     </div>
@@ -221,6 +248,7 @@ export default function BillingPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [upgrading, setUpgrading] = useState<string | null>(null);
 
   useEffect(() => {
     setLoading(true);
@@ -263,6 +291,26 @@ export default function BillingPage() {
     }
   };
 
+  // Stripe checkout upgrade flow — redirects the user to Stripe-hosted checkout.
+  // Assumption: createCheckoutSession returns a Stripe checkout URL; on success
+  // we redirect the browser. On failure we show an inline error.
+  const handleUpgrade = async (plan: 'pro' | 'team') => {
+    setUpgrading(plan);
+    setError(null);
+    try {
+      const { url } = await createCheckoutSession(plan);
+      console.log('[billing] checkout_redirect', { plan, url });
+      window.location.href = url;
+    } catch (err) {
+      const message = isApiError(err)
+        ? err.message
+        : 'Failed to start checkout. Please try again.';
+      console.error('[billing] checkout_error', { plan, error: err });
+      setError(message);
+      setUpgrading(null);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#0a0a0a] p-6 md:p-8">
       <div className="max-w-5xl mx-auto">
@@ -286,7 +334,7 @@ export default function BillingPage() {
         </p>
 
         {/* Pricing tiers */}
-        <PricingCards />
+        <PricingCards onUpgrade={handleUpgrade} upgrading={upgrading} />
 
         {/* Loading state */}
         {loading && (

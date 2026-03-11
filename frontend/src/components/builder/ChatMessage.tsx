@@ -6,7 +6,7 @@ import IntakePrdReview from './intake/IntakePrdReview';
 import PhaseCheckpoint from './intake/PhaseCheckpoint';
 import PostBuildCallout from './PostBuildCallout';
 import StripeWrapper from './StripeWrapper';
-import { completeHumanTask as completeHumanTaskApi, createGoal, sendIntakeAction, createPaymentIntent } from '@/lib/api';
+import { completeHumanTask as completeHumanTaskApi, approvePlan as approvePlanApi, sendIntakeAction, createPaymentIntent } from '@/lib/api';
 import { useStore } from '@/store';
 import { useState, useEffect } from 'react';
 
@@ -17,9 +17,6 @@ interface ChatMessageProps {
 export default function ChatMessage({ message }: ChatMessageProps) {
   const updateMessage = useStore((s) => s.updateMessage);
   const completeHumanTask = useStore((s) => s.completeHumanTask);
-  const addProject = useStore((s) => s.addProject);
-  const removeProject = useStore((s) => s.removeProject);
-  const setSelectedProject = useStore((s) => s.setSelectedProject);
   const storePreviewUrl = useStore((s) => s.previewUrl);
   const [approving, setApproving] = useState(false);
   const [intakeSubmitting, setIntakeSubmitting] = useState(false);
@@ -361,29 +358,15 @@ export default function ChatMessage({ message }: ChatMessageProps) {
   // Plan review card (plan_only mode)
   if (message.type === 'plan_review' && message.planReview) {
     const { plan, message: reviewMsg } = message.planReview;
+    // GAP-004: Approve plan and continue building in the SAME project
     const handleApprovePlan = async () => {
       if (message.approvalStatus === 'approved') return;
       try {
-        const planProjectId = message.projectId;
-        const res = await createGoal(message.content, message.content.slice(0, 60), 'build');
-        updateMessage(planProjectId, message.id, { approvalStatus: 'approved' });
-        // Add the new build project and navigate to it
-        addProject({
-          id: res.id,
-          title: message.content.slice(0, 80),
-          description: message.content,
-          type: 'build',
-          status: 'queued',
-          progress: 0,
-          currentStep: '',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        });
-        // Remove the plan_only project from the sidebar so it doesn't become a ghost entry.
-        // The backend record is preserved; only the client-side list is cleaned up.
-        removeProject(planProjectId);
-        setSelectedProject(res.id);
-      } catch { /* ignore */ }
+        await approvePlanApi(message.projectId);
+        updateMessage(message.projectId, message.id, { approvalStatus: 'approved' });
+        // Stay on the same project — no navigation, no new task creation.
+        // The DO will transition from plan_review to building and SSE will update the UI.
+      } catch { /* ignore — user can retry */ }
     };
     return (
       <div className="animate-message-enter flex justify-start">

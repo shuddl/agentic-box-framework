@@ -6,7 +6,7 @@ import { useStore } from '@/store';
 
 // -- API mocks --
 vi.mock('@/lib/api', () => ({
-  createGoal: vi.fn().mockResolvedValue({ id: 'new-build-task-id' }),
+  approvePlan: vi.fn().mockResolvedValue(undefined),
   completeHumanTask: vi.fn(),
   sendIntakeAction: vi.fn(),
   createPaymentIntent: vi.fn(),
@@ -63,10 +63,10 @@ describe('ChatMessage plan_review — Approve and Build', () => {
     },
   };
 
-  it('removes the plan_only project from store when Approve and Build is clicked', async () => {
+  it('keeps the project in store and calls approvePlan when Approve and Build is clicked', async () => {
     // Seed store with the plan_only project
     useStore.setState({
-      projects: [{ id: PLAN_PROJECT_ID, title: 'Plan: Build me a client tracker', description: '', type: 'plan_only', status: 'completed', progress: 0, currentStep: '', createdAt: '', updatedAt: '' }],
+      projects: [{ id: PLAN_PROJECT_ID, title: 'Plan: Build me a client tracker', description: '', type: 'plan_only', status: 'plan_review', progress: 0, currentStep: '', createdAt: '', updatedAt: '' }],
       selectedProjectId: PLAN_PROJECT_ID,
     });
 
@@ -75,11 +75,13 @@ describe('ChatMessage plan_review — Approve and Build', () => {
     const approveBtn = screen.getByText(/approve and build/i);
     fireEvent.click(approveBtn);
 
+    const api = await import('@/lib/api');
     await waitFor(() => {
+      // approvePlan should be called with the same project ID (no new project created)
+      expect(api.approvePlan).toHaveBeenCalledWith(PLAN_PROJECT_ID);
+      // The project should still exist in the store
       const projects = useStore.getState().projects;
-      // The plan_only project should be removed from the store
-      const planProjectStillExists = projects.some(p => p.id === PLAN_PROJECT_ID);
-      expect(planProjectStillExists).toBe(false);
+      expect(projects.some(p => p.id === PLAN_PROJECT_ID)).toBe(true);
     });
   });
 });

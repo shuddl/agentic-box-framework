@@ -10,7 +10,8 @@ export type GoalStatus =
   | 'completed'
   | 'failed'
   | 'paused'
-  | 'published';
+  | 'published'
+  | 'plan_review';
 
 export type GoalType = 'build' | 'grow' | 'operate' | 'pitch_deck' | 'custom' | 'plan_only';
 export type GoalPriority = 'critical' | 'high' | 'medium' | 'low';

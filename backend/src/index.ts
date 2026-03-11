@@ -260,6 +260,9 @@ export default {
       if (path.match(/^\/api\/tasks\/[\w-]+\/intake$/) && request.method === 'POST') {
         return handleTaskIntake(request, path.split('/')[3], env, requestContext);
       }
+      if (path.match(/^\/api\/tasks\/[\w-]+\/approve-plan$/) && request.method === 'POST') {
+        return handleApprovePlan(request, path.split('/')[3], env, requestContext);
+      }
       if (path.match(/^\/api\/tasks\/[\w-]+\/payment-intent$/) && request.method === 'POST') {
         return handleCreatePaymentIntent(request, path.split('/')[3], env, requestContext);
       }
@@ -1647,6 +1650,43 @@ async function handleTaskIntake(
   );
   const result = await resp.json();
   // Propagate DO status code so frontend can distinguish errors from success
+  return json(request, env, result, resp.status);
+}
+
+// GAP-004: Approve a plan_only task's plan and continue building in the same project
+async function handleApprovePlan(
+  request: Request,
+  taskId: string,
+  env: Env,
+  requestContext: RequestContext
+): Promise<Response> {
+  const existing = await env.DB.prepare('SELECT id FROM tasks WHERE id = ? AND user_id = ?')
+    .bind(taskId, requestContext.userId)
+    .first();
+  if (!existing) return json(request, env, { error: 'Task not found' }, 404);
+
+  const body = (await request.json()) as { approved?: boolean };
+  if (!body.approved) {
+    return json(request, env, { error: 'approved must be true' }, 400);
+  }
+
+  console.log('plan_approved', { taskId, userId: requestContext.userId });
+
+  // Update DB status to 'building' so the task list reflects the change
+  await env.DB.prepare('UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?')
+    .bind('building', new Date().toISOString(), taskId)
+    .run();
+
+  // Send approve_plan action to the Durable Object via the intake handler
+  const orchestrator = env.TASK_ORCHESTRATOR.get(env.TASK_ORCHESTRATOR.idFromName(taskId));
+  const resp = await orchestrator.fetch(
+    new Request('https://internal/intake', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-task-id': taskId },
+      body: JSON.stringify({ type: 'approve_plan' }),
+    })
+  );
+  const result = await resp.json();
   return json(request, env, result, resp.status);
 }
 

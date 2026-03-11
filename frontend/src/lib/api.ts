@@ -297,6 +297,14 @@ export async function sendIntakeAction(
   });
 }
 
+// GAP-004: Approve a plan and continue building in the same project
+export async function approvePlan(taskId: string): Promise<void> {
+  await request(`/api/tasks/${taskId}/approve-plan`, {
+    method: 'POST',
+    body: JSON.stringify({ approved: true }),
+  });
+}
+
 export async function createPaymentIntent(
   taskId: string,
   amountCents: number
