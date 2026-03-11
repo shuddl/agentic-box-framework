@@ -14,7 +14,7 @@ import { PRD_OUTLINE_PROMPT, PRD_DRAFT_PROMPT, COMPETITIVE_ANALYSIS_PROMPT, getP
 import { checkAmbiguityScore } from '../prd-studio/evaluators';
 import { computeIceScore, getGrowthLabIntakeQuestions, FUNNEL_DIAGNOSIS_PROMPT, EXPERIMENT_GENERATOR_PROMPT, AD_CREATIVE_PROMPT } from '../growth-lab/orchestrator';
 import { getOperateIntakeQuestions, RUNBOOK_PROMPT, DEPLOYMENT_CHECKLIST_PROMPT, INCIDENT_PLAYBOOK_PROMPT, SLO_PROMPT } from '../operate/orchestrator';
-import { IntegrationType, INTEGRATION_CATALOG, calculateAddOnTotal, MONTHLY_HOSTING_CENTS, calculateBuildFee } from '../config/integration-pricing';
+import { IntegrationType, INTEGRATION_CATALOG, calculateAddOnTotal, MONTHLY_HOSTING_CENTS, calculateBuildFee, PRICE_PER_TOKEN_CENTS } from '../config/integration-pricing';
 import { RuntimeConfig, TableDef, ColumnDef, EndpointDef, generateCreateStatements, prefixTable } from '../config/runtime-schema';
 import { runBuildPipeline, BuildPipelineParams } from './build-pipeline';
 import { phaseForAction, PHASE_BUDGETS, canAffordStep, estimateStepTokens } from './token-budget';
@@ -309,8 +309,7 @@ interface QueuedComment {
   createdAt: string;
 }
 
-/** Price per token in cents: actual API cost (0.0008¢/token) × 150× markup = 0.12¢/token */
-const PRICE_PER_TOKEN_CENTS = 0.0008 * 150; // = 0.12 cents/token
+// PRICE_PER_TOKEN_CENTS imported from integration-pricing.ts
 
 const DESIGN_TOKENS: Record<string, Record<string, string>> = {
   void_glass: {
@@ -1888,7 +1887,7 @@ PHILOSOPHY SELECTION:
 
     const tokensByComplexity = { simple: 20000, medium: 60000, complex: 150000 };
     const estimatedTokens = (raw.estimatedTokens as number) || tokensByComplexity[complexity];
-    const priceCents = calculateBuildFee(complexity);
+    const priceCents = calculateBuildFee({ estimatedTokens });
 
     const parsed: Classification = {
       appType: (raw.appType as string) || 'web_app',
@@ -2568,7 +2567,7 @@ RULES:
       };
     }
     const tokens = classification.estimatedTokens;
-    const priceCents = calculateBuildFee(classification.complexity);
+    const priceCents = calculateBuildFee({ estimatedTokens: tokens });
 
     return {
       version: '1.0',
@@ -2876,8 +2875,8 @@ Respond with JSON only:
     const philosophy = (answerMap.design_philosophy || 'editorial_precision') as DesignPhilosophy;
     const investorType = answerMap.investor_type || 'seed';
     const estimatedTokens = 80000;
-    // Presentations are medium complexity builds
-    const priceCents = calculateBuildFee('medium');
+    // Presentations priced by estimated token usage
+    const priceCents = calculateBuildFee({ estimatedTokens });
 
     const PRESENTATION_PRD_PROMPT = `You are an expert startup presentation architect. Given the founder's answers, generate a canonical presentation PRD.
 

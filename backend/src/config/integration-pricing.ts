@@ -31,21 +31,26 @@ export interface IntegrationDef {
 
 export const MONTHLY_HOSTING_CENTS = 2300; // $23/mo flat — includes everything
 
+/** Actual API cost per token (cents) × 150× markup */
+export const PRICE_PER_TOKEN_CENTS = 0.0008 * 150; // = 0.12 cents/token
+
+/** Minimum build fee in cents ($1.00) — Stripe requires ≥ $0.50 */
+const MIN_BUILD_FEE_CENTS = 100;
+
 export interface BuildPricing {
   buildFeeCents: number;
   monthlyHostingCents: number;
 }
 
 /**
- * Determine build fee based on complexity classification.
+ * Calculate build fee from estimated token usage.
+ * Price = estimatedTokens × PRICE_PER_TOKEN_CENTS, rounded to nearest dollar, min $1.
  */
-export function calculateBuildFee(complexity: 'simple' | 'medium' | 'complex'): number {
-  switch (complexity) {
-    case 'simple': return 4900;    // $49
-    case 'medium': return 9900;    // $99
-    case 'complex': return 29900;  // $299
-    default: return 9900;
-  }
+export function calculateBuildFee(params: { estimatedTokens: number }): number {
+  const rawCents = params.estimatedTokens * PRICE_PER_TOKEN_CENTS;
+  // Round to nearest dollar (100 cents)
+  const rounded = Math.round(rawCents / 100) * 100;
+  return Math.max(MIN_BUILD_FEE_CENTS, rounded);
 }
 
 /**
