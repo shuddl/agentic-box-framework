@@ -5878,10 +5878,33 @@ Return:
 
           return { success: true, tokensUsed: 0, message: `Built presentation: ${composedSlides.length} slides` };
         } else {
+          // Budget pre-check: estimate if we can afford this build
+          const currentPhaseTokens = (this.state!.phaseTokensUsed?.['build_frontend']) || 0;
+          const estimatedFileCount = (this.state as any)?.intakeState?.classification?.estimatedPages || 6;
+          const estimated = estimateStepTokens('build_frontend', { fileCount: estimatedFileCount });
+          const affordCheck = canAffordStep({
+            action: 'build_frontend',
+            phaseTokensUsed: currentPhaseTokens,
+            phaseBudget: PHASE_BUDGETS.build_frontend,
+            estimatedStepTokens: estimated,
+          });
+          let startAttempt = 1;
+          if (!affordCheck.affordable) {
+            console.log('build_frontend_budget_precheck_failed', {
+              taskId: this.state!.taskId,
+              currentPhaseTokens,
+              estimated,
+              budget: PHASE_BUDGETS.build_frontend,
+              suggestion: affordCheck.suggestedSplit,
+            });
+            this.broadcast('output', { content: 'Large build detected — simplifying structure to fit budget...\n' });
+            startAttempt = 2; // Skip to simpler build approach
+          }
+
           // Never-fail cascade: attempt 1 → 2 (simpler) → 3 (core only)
           let buildResult: Awaited<ReturnType<typeof runBuildPipeline>> | null = null;
           let priorIssueContext = '';
-          for (let attempt = 1; attempt <= 3; attempt++) {
+          for (let attempt = startAttempt; attempt <= 3; attempt++) {
             const pipelineParams: BuildPipelineParams = {
               prd: prdJson,
               pagesSpec,
@@ -5894,6 +5917,13 @@ Return:
               callClaude: (prompt, maxTokens) => this.claude(prompt, maxTokens),
               callGemini: (prompt, maxTokens) => this.callGemini(prompt, maxTokens),
               broadcast: (event, data) => this.broadcast(event, data),
+              onBatchComplete: async (files, batchIndex) => {
+                const taskId = this.state!.taskId;
+                for (const [path, content] of Object.entries(files)) {
+                  await this.appEnv.BUCKET.put(`tasks/${taskId}/checkpoint_${batchIndex}/${path}`, content);
+                }
+                console.log('build_batch_checkpointed', { taskId, batchIndex, fileCount: Object.keys(files).length });
+              },
             };
             try {
               buildResult = await runBuildPipeline(pipelineParams);
