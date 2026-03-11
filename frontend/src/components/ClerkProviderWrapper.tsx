@@ -1,6 +1,7 @@
 'use client';
 
 import { ClerkProvider } from '@clerk/clerk-react';
+import { ClerkTokenBridge } from './ClerkTokenBridge';
 
 const PUBLISHABLE_KEY = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY || '';
 const clerkEnabled = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
@@ -22,6 +23,7 @@ export default function ClerkProviderWrapper({
       signInFallbackRedirectUrl="/"
       signUpFallbackRedirectUrl="/"
     >
+      <ClerkTokenBridge />
       {children}
     </ClerkProvider>
   );

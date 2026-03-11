@@ -1231,6 +1231,31 @@ export async function trackAnalytics(events: Array<{ name: string; properties?: 
   });
 }
 
+// ── Billing Access API ──────────────────────────────────────────────────────
+
+export type AccessReason =
+  | 'active_subscription'
+  | 'internal_dev_bypass'
+  | 'admin_override'
+  | 'no_subscription'
+  | 'billing_required';
+
+export type PlanId = 'free' | 'pro' | 'team';
+
+export interface BillingAccess {
+  hasPaidAccess: boolean;
+  hasInternalBypass: boolean;
+  billingStatus: PlanId;
+  accessReason: AccessReason;
+  effectivePlan: PlanId;
+}
+
+/** Fetches billing access info for the current user (subscription + internal bypass). */
+export async function getBillingAccess(): Promise<BillingAccess> {
+  const res = await request<{ access: BillingAccess }>('/api/billing/access');
+  return res.access;
+}
+
 // ── Per-Build Billing APIs ──────────────────────────────────────────────────
 
 export interface UserBuild {

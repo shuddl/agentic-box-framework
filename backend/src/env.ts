@@ -37,6 +37,9 @@ export interface AppEnv {
   ADMIN_USER_IDS?: string;
   // Legacy single-user fallback (deprecated, use ADMIN_USER_IDS)
   ADMIN_USER_ID?: string;
+  // Internal billing bypass — allows admin/listed users to test paid features without paying
+  ENABLE_INTERNAL_BILLING_BYPASS?: string;
+  INTERNAL_BYPASS_USER_IDS?: string;
   // M9.1 — AppRuntime Durable Object for per-app background job execution
   APP_RUNTIME?: DurableObjectNamespace;
   // M9.3 Per-agent billing price IDs (Stripe) — set after creating Stripe prices

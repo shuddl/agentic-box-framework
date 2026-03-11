@@ -4,7 +4,6 @@ import { useStore } from '@/store';
 import HomeView from '@/components/home/HomeView';
 import BuilderView from '@/components/builder/BuilderView';
 import LandingPage from '@/components/landing/LandingPage';
-import { ClerkTokenBridge } from '@/components/ClerkTokenBridge';
 import { SignedIn, SignedOut, useAuth } from '@clerk/clerk-react';
 import { useRouter } from 'next/navigation';
 
@@ -25,7 +24,6 @@ function AuthGatedApp() {
 
   return (
     <>
-      <ClerkTokenBridge />
       <SignedIn>
         {selectedProjectId ? (
           <BuilderView key={selectedProjectId} clerkEnabled={true} />

@@ -313,6 +313,106 @@ export async function handleSubscriptionWebhook(db: D1, event: {
 }
 
 // ---------------------------------------------------------------------------
+// getBillingAccess — single source of truth for billing/feature access
+// ---------------------------------------------------------------------------
+
+export type AccessReason =
+  | 'active_subscription'
+  | 'internal_dev_bypass'
+  | 'admin_override'
+  | 'no_subscription'
+  | 'billing_required';
+
+export interface BillingAccess {
+  /** User can use paid features (either paid or bypassed). */
+  hasPaidAccess: boolean;
+  /** User has internal bypass active (not a real subscription). */
+  hasInternalBypass: boolean;
+  /** Current billing status summary. */
+  billingStatus: PlanId;
+  /** Human-readable reason for the access decision. */
+  accessReason: AccessReason;
+  /** Effective plan — may be elevated by bypass. */
+  effectivePlan: PlanId;
+}
+
+interface BillingAccessEnv {
+  ADMIN_USER_IDS?: string;
+  ENABLE_INTERNAL_BILLING_BYPASS?: string;
+  INTERNAL_BYPASS_USER_IDS?: string;
+  ENVIRONMENT?: string;
+}
+
+/**
+ * Determines billing access for a user. This is the single backend truth-source
+ * for whether a user can use paid features.
+ *
+ * Bypass rules:
+ * - ENABLE_INTERNAL_BILLING_BYPASS must be 'true'
+ * - User must be in INTERNAL_BYPASS_USER_IDS (comma-separated) OR in ADMIN_USER_IDS
+ * - In production, BOTH the flag AND the user list must match
+ * - Anonymous users never get bypass
+ */
+export async function getBillingAccess(
+  db: D1,
+  userId: string,
+  env: BillingAccessEnv
+): Promise<BillingAccess> {
+  // Check internal bypass first
+  const bypassEnabled = env.ENABLE_INTERNAL_BILLING_BYPASS === 'true';
+  const bypassUserIds = (env.INTERNAL_BYPASS_USER_IDS ?? '')
+    .split(',')
+    .map((s: string) => s.trim())
+    .filter(Boolean);
+  const adminUserIds = (env.ADMIN_USER_IDS ?? '')
+    .split(',')
+    .map((s: string) => s.trim())
+    .filter(Boolean);
+
+  const isAdminUser = adminUserIds.includes(userId);
+  const isBypassListed = bypassUserIds.includes(userId) || isAdminUser;
+  const hasInternalBypass = bypassEnabled && isBypassListed && !!userId;
+
+  if (hasInternalBypass) {
+    console.log('billing_access_internal_bypass', {
+      userId,
+      reason: isAdminUser ? 'admin_override' : 'internal_dev_bypass',
+      environment: env.ENVIRONMENT ?? 'unknown',
+    });
+    return {
+      hasPaidAccess: true,
+      hasInternalBypass: true,
+      billingStatus: 'free',
+      accessReason: isAdminUser ? 'admin_override' : 'internal_dev_bypass',
+      effectivePlan: 'team', // Internal users get full access
+    };
+  }
+
+  // Check real subscription
+  try {
+    const sub = await getOrCreateSubscription(db, userId);
+    const hasPaid = sub.plan !== 'free' && sub.status === 'active';
+
+    return {
+      hasPaidAccess: hasPaid,
+      hasInternalBypass: false,
+      billingStatus: sub.plan,
+      accessReason: hasPaid ? 'active_subscription' : 'billing_required',
+      effectivePlan: sub.plan,
+    };
+  } catch {
+    // DB error (e.g. subscriptions table missing) — default to free
+    return {
+      hasPaidAccess: false,
+      hasInternalBypass: false,
+      billingStatus: 'free',
+      accessReason: 'no_subscription',
+      effectivePlan: 'free',
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
 // requirePlan — throws a typed error if user's plan doesn't meet minimum
 // ---------------------------------------------------------------------------
 

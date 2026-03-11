@@ -16,9 +16,11 @@ import {
   getUserBuilds,
   cancelHosting,
   createCheckoutSession,
+  getBillingAccess,
   isApiError,
   type UserBuild,
   type HostedApp,
+  type BillingAccess,
 } from '@/lib/api';
 
 function formatCents(cents: number): string {
@@ -245,6 +247,7 @@ function HostedAppsSection({
 export default function BillingPage() {
   const [builds, setBuilds] = useState<UserBuild[]>([]);
   const [hostedApps, setHostedApps] = useState<HostedApp[]>([]);
+  const [billingAccess, setBillingAccess] = useState<BillingAccess | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
@@ -252,19 +255,25 @@ export default function BillingPage() {
 
   useEffect(() => {
     setLoading(true);
-    getUserBuilds()
-      .then((data) => {
-        setBuilds(data.builds);
-        setHostedApps(data.hostedApps);
+    Promise.all([getUserBuilds(), getBillingAccess()])
+      .then(([buildsData, access]) => {
+        setBuilds(buildsData.builds);
+        setHostedApps(buildsData.hostedApps);
+        setBillingAccess(access);
         setLoading(false);
-        console.log('[billing] loaded builds and hosted apps', {
-          buildCount: data.builds.length,
-          hostedCount: data.hostedApps.length,
+        console.log('[billing] loaded billing data', {
+          buildCount: buildsData.builds.length,
+          hostedCount: buildsData.hostedApps.length,
+          access,
         });
       })
       .catch((err) => {
         console.error('[billing] page_load_error', err);
-        setError('Failed to load billing data. Please try refreshing.');
+        if (isApiError(err) && err.status === 401) {
+          setError('Please sign in to view billing information.');
+        } else {
+          setError('Failed to load billing data. Please try refreshing.');
+        }
         setLoading(false);
       });
   }, []);
@@ -329,9 +338,34 @@ export default function BillingPage() {
         </div>
 
         <h1 className="text-2xl font-bold text-white mb-1">Billing</h1>
-        <p className="text-sm text-zinc-400 mb-8">
+        <p className="text-sm text-zinc-400 mb-4">
           Pay per build. No subscriptions. Failed builds are refunded automatically.
         </p>
+
+        {/* Internal bypass badge */}
+        {billingAccess?.hasInternalBypass && (
+          <div className="mb-6 flex items-center gap-2 p-3 rounded-lg bg-yellow-500/5 border border-yellow-600/30">
+            <span className="font-mono text-[10px] uppercase tracking-[0.1em] px-2 py-0.5 rounded bg-yellow-500/20 text-yellow-400">
+              Dev
+            </span>
+            <span className="text-xs text-yellow-400/80">
+              Development billing bypass active for this account.
+              {billingAccess.accessReason === 'admin_override' ? ' (Admin override)' : ''}
+            </span>
+          </div>
+        )}
+
+        {/* Active plan indicator */}
+        {billingAccess && !billingAccess.hasInternalBypass && billingAccess.hasPaidAccess && (
+          <div className="mb-6 flex items-center gap-2 p-3 rounded-lg bg-[#22c55e08] border border-[#22c55e30]">
+            <span className="font-mono text-[10px] uppercase tracking-[0.1em] px-2 py-0.5 rounded bg-[#22c55e22] text-[#22c55e]">
+              {billingAccess.effectivePlan}
+            </span>
+            <span className="text-xs text-zinc-400">
+              Active subscription
+            </span>
+          </div>
+        )}
 
         {/* Pricing tiers */}
         <PricingCards onUpgrade={handleUpgrade} upgrading={upgrading} />

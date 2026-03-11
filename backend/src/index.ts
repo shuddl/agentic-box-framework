@@ -39,6 +39,7 @@ import {
   createBillingPortalSession,
   handleSubscriptionWebhook,
   requirePlan,
+  getBillingAccess,
 } from '../../features/payments/backend/subscription-service';
 // M9.3 — Per-agent billing
 import {
@@ -188,28 +189,28 @@ export default {
           return json(request, env, rows.results ?? []);
         }
 
-        // ── Plan-gating: agent creation requires Pro ───────────────────────
+        // ── Plan-gating: agent creation requires Pro (bypassed for internal users) ─
         if (path.match(/^\/api\/tasks\/[^/]+\/automation-agents$/) && request.method === 'POST') {
-          const plan = await getPlan(requestContext.userId, env.DB);
-          if (plan === 'free') {
-            console.log('plan_gate_blocked', { route: 'create_agent', userId: requestContext.userId, plan });
+          const access = await getBillingAccess(env.DB as any, requestContext.userId, env);
+          if (!access.hasPaidAccess && access.effectivePlan === 'free') {
+            console.log('plan_gate_blocked', { route: 'create_agent', userId: requestContext.userId, plan: access.effectivePlan });
             return json(request, env, {
               error: 'upgrade_required',
-              plan,
+              plan: access.effectivePlan,
               minPlan: 'pro',
               message: 'Creating agents requires Pro plan ($49/mo)',
             }, 403);
           }
         }
 
-        // ── Plan-gating: custom domain requires Pro ────────────────────────
+        // ── Plan-gating: custom domain requires Pro (bypassed for internal users) ─
         if (path.match(/^\/api\/tasks\/[^/]+\/custom-domain$/) && request.method === 'POST') {
-          const plan = await getPlan(requestContext.userId, env.DB);
-          if (plan === 'free') {
-            console.log('plan_gate_blocked', { route: 'custom_domain', userId: requestContext.userId, plan });
+          const access = await getBillingAccess(env.DB as any, requestContext.userId, env);
+          if (!access.hasPaidAccess && access.effectivePlan === 'free') {
+            console.log('plan_gate_blocked', { route: 'custom_domain', userId: requestContext.userId, plan: access.effectivePlan });
             return json(request, env, {
               error: 'upgrade_required',
-              plan,
+              plan: access.effectivePlan,
               minPlan: 'pro',
               message: 'Custom domains require Pro plan ($49/mo)',
             }, 403);
@@ -810,6 +811,13 @@ export default {
       // M3 — Billing / subscription routes
       // -----------------------------------------------------------------------
 
+      // GET /api/billing/access — unified billing access check (subscription + internal bypass)
+      if (path === '/api/billing/access' && request.method === 'GET') {
+        const access = await getBillingAccess(env.DB as any, requestContext.userId, env);
+        console.log('billing_access_check', { userId: requestContext.userId, ...access });
+        return json(request, env, { access });
+      }
+
       if (path === '/api/billing/subscription' && request.method === 'GET') {
         const sub = await getOrCreateSubscription(env.DB as any, requestContext.userId);
         console.log('billing_subscription_get', { userId: requestContext.userId, plan: sub.plan });
@@ -1178,9 +1186,10 @@ async function handleCreateTask(
     return json(request, env, { error: 'Rate limit exceeded: max 200 goals/day' }, 429);
   }
 
-  // ── Free plan: 3 builds/month limit ───────────────────────────────────
-  const userPlan = await getPlan(requestContext.userId, env.DB);
-  if (userPlan === 'free') {
+  // ── Free plan: 3 builds/month limit (bypassed for internal users) ────
+  const billingAccess = await getBillingAccess(env.DB as any, requestContext.userId, env);
+  const userPlan = billingAccess.effectivePlan;
+  if (!billingAccess.hasPaidAccess && !billingAccess.hasInternalBypass && userPlan === 'free') {
     const thisMonth = await env.DB
       .prepare("SELECT COUNT(*) as n FROM tasks WHERE user_id = ? AND created_at >= date('now','start of month')")
       .bind(requestContext.userId)
