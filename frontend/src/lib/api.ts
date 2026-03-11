@@ -1224,16 +1224,6 @@ export async function getUserPlan(): Promise<UserPlan> {
   return request<UserPlan>('/api/user/plan');
 }
 
-/**
- * Creates a Stripe Checkout Session for upgrading to a paid plan.
- * Returns { url } — the caller should redirect the browser to this URL.
- */
-export async function createCheckoutSession(plan: 'pro' | 'team'): Promise<{ url: string }> {
-  return request<{ url: string }>('/api/billing/checkout', {
-    method: 'POST',
-    body: JSON.stringify({ plan }),
-  });
-}
 
 export async function trackAnalytics(events: Array<{ name: string; properties?: Record<string, unknown> }>) {
   return request('/api/analytics/events', {

@@ -32,12 +32,10 @@ import { listExperiments, updateExperimentStatus, getExperimentAdKit } from '../
 import { getRunbook, triggerRunbookGeneration } from '../../features/operate/backend/routes';
 // M6.1 — Marketplace listings + installs (Wave 4B)
 import { listListings, getListing, installListing, getUserInstalls } from '../../features/marketplace/backend/routes';
-// M3 — Subscription plans (Free / Pro / Team)
+// M3 — Billing (per-build pricing)
 import {
   getOrCreateSubscription,
-  createCheckoutSession,
   createBillingPortalSession,
-  handleSubscriptionWebhook,
   getBillingAccess,
 } from '../../features/payments/backend/subscription-service';
 // M9.3 — Per-agent billing
@@ -822,34 +820,17 @@ export default {
       }
 
       if (path === '/api/billing/subscription' && request.method === 'GET') {
-        // Use getBillingAccess() so bypass users see correct effective plan.
+        // Per-build model: return billing access info instead of subscription details
         const billingAccess = await getBillingAccess(env.DB as any, requestContext.userId, env);
-        const sub = await getOrCreateSubscription(env.DB as any, requestContext.userId);
         console.log('billing_subscription_get', { userId: requestContext.userId, plan: billingAccess.effectivePlan, bypass: billingAccess.hasInternalBypass });
         return json(request, env, {
           subscription: {
-            ...sub,
             plan: billingAccess.effectivePlan,
+            status: billingAccess.hasPaidAccess ? 'active' : 'none',
             hasInternalBypass: billingAccess.hasInternalBypass,
+            billingModel: 'per_build',
           },
         });
-      }
-
-      if (path === '/api/billing/checkout' && request.method === 'POST') {
-        const body = await readJsonBody<{ plan: string }>(request);
-        const plan = body.plan as 'pro' | 'team';
-        if (plan !== 'pro' && plan !== 'team') {
-          return json(request, env, { error: 'plan must be "pro" or "team"' }, 400);
-        }
-        try {
-          const result = await createCheckoutSession(env, env.DB as any, requestContext.userId, plan);
-          console.log('billing_checkout_initiated', { userId: requestContext.userId, plan });
-          return json(request, env, result);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Checkout session failed';
-          console.error('billing_checkout_error', { userId: requestContext.userId, plan, error: msg });
-          return json(request, env, { error: msg }, 500);
-        }
       }
 
       if (path === '/api/billing/portal' && request.method === 'POST') {
@@ -1798,23 +1779,6 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
         'UPDATE tasks SET hosting_active = 0 WHERE hosting_stripe_sub_id = ?'
       ).bind(subId).run();
       console.log('hosting_subscription_cancelled', { subscriptionId: subId, rowsAffected: result.meta?.changes ?? 0 });
-    }
-  }
-
-  // M3 — Subscription lifecycle events
-  if (
-    event.type === 'customer.subscription.created' ||
-    event.type === 'customer.subscription.updated' ||
-    event.type === 'customer.subscription.deleted'
-  ) {
-    try {
-      await handleSubscriptionWebhook(env.DB, event);
-    } catch (err) {
-      console.error('subscription_webhook_handler_error', {
-        event: event.type,
-        error: err instanceof Error ? err.message : String(err),
-      });
-      // Return 200 to prevent Stripe from retrying a non-transient error
     }
   }
 
