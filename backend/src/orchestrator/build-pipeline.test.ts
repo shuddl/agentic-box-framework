@@ -20,7 +20,7 @@ describe('runBuildPipeline', () => {
     const callClaude = makeMockClaude([
       BASE_MANIFEST,          // Pass 1: architect returns manifest
       '<html></html>',        // Pass 2: index.html
-      'function init() {}',   // Pass 2: app.js
+      'function init() { console.log("ready"); }',   // Pass 2: app.js
     ]);
     const callGemini = vi.fn(async () => ({ text: '[]' }));
     const broadcast = vi.fn();
@@ -46,11 +46,11 @@ describe('runBuildPipeline', () => {
 
   it('runs repair when validator finds issues', async () => {
     const brokenHtml = '<html><script src="missing.js"></script></html>';
-    const fixedHtml = '<html><script src="app.js"></script></html>';
+    const fixedHtml = '<html><body><h1>App</h1></body><script src="app.js"></script></html>';
     const callClaude = makeMockClaude([
       BASE_MANIFEST,     // architect
       brokenHtml,        // index.html (broken)
-      'function init(){}', // app.js (fine)
+      'function init() { console.log("ready"); }', // app.js (fine)
       fixedHtml,         // repair of index.html
     ]);
     const callGemini = vi.fn(async () => ({ text: '[]' }));
@@ -68,7 +68,7 @@ describe('runBuildPipeline', () => {
   });
 
   it('does not fail if Gemini throws', async () => {
-    const callClaude = makeMockClaude([BASE_MANIFEST, '<html/>', 'function a(){}']);
+    const callClaude = makeMockClaude([BASE_MANIFEST, '<html/>', 'function a() { return 1; }']);
     const callGemini = vi.fn(async () => { throw new Error('network error'); });
     const broadcast = vi.fn();
 

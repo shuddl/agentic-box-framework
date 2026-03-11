@@ -5,7 +5,7 @@ describe('validateStructure', () => {
   it('returns no issues for a clean single-file app', () => {
     const files = {
       'index.html': '<html><script src="app.js"></script></html>',
-      'app.js': 'function init() {} init();',
+      'app.js': 'function init() { console.log("ready"); } init();',
     };
     const issues = validateStructure(files, []);
     expect(issues).toHaveLength(0);
@@ -31,7 +31,7 @@ describe('validateStructure', () => {
   it('does not flag imports of files that exist', () => {
     const files = {
       'app.js': "import { foo } from './data.js'; foo();",
-      'data.js': 'export function foo() {}',
+      'data.js': 'export function foo() { return 42; }',
     };
     const issues = validateStructure(files, []);
     expect(issues).toHaveLength(0);
