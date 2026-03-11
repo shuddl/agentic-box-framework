@@ -19,6 +19,7 @@
 
 import { topoSort, ManifestFile } from './topo-sort';
 import { validateStructure, ValidationIssue } from './structural-validator';
+import { shouldDecompose, decomposeBuild } from './build-decomposer';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -450,6 +451,65 @@ export async function runBuildPipeline(params: BuildPipelineParams): Promise<Bui
     files: manifest.map(f => f.path),
   });
 
+  // Auto-decompose: if manifest is large, build in batches
+  if (shouldDecompose(manifest)) {
+    const batches = decomposeBuild(manifest);
+    params.broadcast('step_progress', {
+      subStep: 'decomposing',
+      totalFiles: manifest.length,
+      batchCount: batches.length,
+      batchSizes: batches.map(b => b.length),
+    });
+
+    let allFiles: Record<string, string> = {};
+    let allIssues: ValidationIssue[] = [];
+
+    for (let i = 0; i < batches.length; i++) {
+      const batch = batches[i];
+      params.broadcast('step_progress', {
+        subStep: 'batch_building',
+        batchIndex: i + 1,
+        totalBatches: batches.length,
+        files: batch.map(f => f.path),
+      });
+
+      // Builder pass for this batch — inject already-generated files as dependencies
+      const batchFiles = await runBuilderPass(batch, {
+        ...params,
+        _priorFiles: allFiles,
+      } as BuildPipelineParams & { _priorFiles: Record<string, string> });
+
+      Object.assign(allFiles, batchFiles);
+
+      // Validate batch
+      const batchIssues = runValidatorPass(allFiles);
+      if (batchIssues.length > 0) {
+        const repairResult = await runRepairPass(allFiles, batchIssues, manifest, params, 1);
+        allFiles = repairResult.files;
+        allIssues.push(...repairResult.remainingIssues);
+      }
+
+      // Checkpoint
+      if (params.onBatchComplete) {
+        await params.onBatchComplete(allFiles, i);
+      }
+    }
+
+    // Final Gemini pass on all files
+    allFiles = await runGeminiPass(allFiles, manifest, params);
+
+    // Final parse check
+    const parseIssues = runParseCheck(allFiles);
+    if (parseIssues.length > 0) {
+      const parseRepair = await runRepairPass(allFiles, parseIssues, manifest, params, 1);
+      allFiles = parseRepair.files;
+      allIssues.push(...parseRepair.remainingIssues);
+    }
+
+    return { files: allFiles, manifest, remainingIssues: allIssues };
+  }
+
+  // Standard flow for small manifests (<=6 files)
   // Pass 2: Builder
   let files = await runBuilderPass(manifest, params);
 
