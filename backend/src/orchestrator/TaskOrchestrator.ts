@@ -1330,6 +1330,15 @@ export class TaskOrchestrator extends DurableObject {
         completedSteps: [...completed],
         remainingSteps: remaining.map(s => s.stepNumber),
       });
+      console.log('build_telemetry', {
+        taskId: this.state.taskId,
+        phase: this.state.activePhase,
+        tokensUsed: this.state.tokensUsed,
+        phaseTokensUsed: this.state.phaseTokensUsed,
+        budget: TaskOrchestrator.MAX_TOKENS_PER_TASK,
+        completedSteps: [...completed].length,
+        totalSteps: this.state.plan?.steps?.length || 0,
+      });
       if (this.state.checkpointMode === 'milestone') {
         const uniquePhases = Array.from(new Set(ready.map((step) => this.phaseForAction(step.action))));
         for (const phase of uniquePhases) {

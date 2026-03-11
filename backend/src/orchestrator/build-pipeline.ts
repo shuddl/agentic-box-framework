@@ -440,10 +440,13 @@ export async function runGeminiPass(
 // ---------------------------------------------------------------------------
 
 export async function runBuildPipeline(params: BuildPipelineParams): Promise<BuildResult> {
+  const pipelineStart = Date.now();
   params.broadcast('step_progress', { subStep: 'architecting' });
 
   // Pass 1: Architect
+  console.log('pipeline_pass_start', { pass: 'architect' });
   const manifest = await runArchitectPass(params);
+  console.log('pipeline_pass_complete', { pass: 'architect', fileCount: manifest.length, elapsedMs: Date.now() - pipelineStart });
 
   params.broadcast('step_progress', {
     subStep: 'building',
