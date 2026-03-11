@@ -44,7 +44,7 @@ export function createStripeService(secretKey: string): StripeService {
 
     async createAddonCheckoutSession(opts: AddonCheckoutOptions) {
       return stripe.checkout.sessions.create({
-        mode: 'subscription',
+        mode: 'payment', // Add-ons are one-time purchases
         line_items: [{ price: opts.priceId, quantity: 1 }],
         success_url: opts.successUrl,
         cancel_url: opts.cancelUrl,

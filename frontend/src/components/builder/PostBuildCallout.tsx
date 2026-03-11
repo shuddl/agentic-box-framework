@@ -24,21 +24,21 @@ const ADD_ON_CARDS: AddOnCard[] = [
     id: 'custom-domain',
     headline: 'Custom domain',
     subhead: 'Launch at yourbrand.com instead of the preview URL.',
-    price: '$19/mo',
+    price: '$19',
     cta: 'Connect domain',
   },
   {
     id: 'real-database',
     headline: 'Save your data',
     subhead: 'Your data lives in your browser right now — upgrade to keep it permanently.',
-    price: '$19/mo',
+    price: '$29',
     cta: 'Upgrade storage',
   },
   {
     id: 'payments',
     headline: 'Accept payments',
     subhead: 'Add a Stripe checkout to your app in 10 minutes.',
-    price: '$29/mo',
+    price: '$49',
     cta: 'Add payments',
   },
 ];
@@ -98,7 +98,7 @@ export default function PostBuildCallout({ previewUrl, taskId, showAnalyticsCard
                   </p>
                   {clickedAddon === card.id && (
                     <p className="mt-1 font-mono text-[9px] text-[var(--accent)]">
-                      Available soon — upgrade to Pro to unlock add-ons.
+                      Available soon — complete a paid build to unlock add-ons.
                     </p>
                   )}
                 </div>
@@ -126,7 +126,7 @@ export default function PostBuildCallout({ previewUrl, taskId, showAnalyticsCard
                   </p>
                   {clickedAddon === 'analytics' && (
                     <p className="mt-1 font-mono text-[9px] text-[var(--accent)]">
-                      Available soon — upgrade to Pro to unlock add-ons.
+                      Available soon — complete a paid build to unlock add-ons.
                     </p>
                   )}
                 </div>
