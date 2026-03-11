@@ -17,6 +17,7 @@ import { getOperateIntakeQuestions, RUNBOOK_PROMPT, DEPLOYMENT_CHECKLIST_PROMPT,
 import { IntegrationType, INTEGRATION_CATALOG, calculateAddOnTotal, MONTHLY_HOSTING_CENTS, calculateBuildFee } from '../config/integration-pricing';
 import { RuntimeConfig, TableDef, ColumnDef, EndpointDef, generateCreateStatements, prefixTable } from '../config/runtime-schema';
 import { runBuildPipeline, BuildPipelineParams } from './build-pipeline';
+import { phaseForAction, PHASE_BUDGETS, canAffordStep, estimateStepTokens } from './token-budget';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -255,6 +256,7 @@ interface TaskState {
   buildVersion: number;
   activePreviewId: string | null;
   lastVerificationIssues?: string[];
+  phaseTokensUsed: Record<string, number>;
 }
 
 interface Step {
@@ -448,7 +450,7 @@ export class TaskOrchestrator extends DurableObject {
   private readonly anthropicCircuitCooldownMs = 30_000;
   private readonly estimatedCentsPerToken = 0.0008;
   private static readonly MAX_BUILD_RETRIES = 2;
-  private static readonly MAX_TOKENS_PER_TASK = 200_000;
+  private static readonly MAX_TOKENS_PER_TASK = 600_000;
 
   private static readonly INVESTOR_PROFILES: Record<string, {
     label: string; priorBeliefs: string; riskBias: string; dominantFears: string[];
@@ -704,6 +706,7 @@ export class TaskOrchestrator extends DurableObject {
       iterationCycle: 0,
       buildVersion: 0,
       activePreviewId: null,
+      phaseTokensUsed: {},
     };
 
     // Persist taskId to DO storage so we can rehydrate after hibernation
@@ -1270,6 +1273,9 @@ export class TaskOrchestrator extends DurableObject {
         });
 
         this.state.tokensUsed += result.tokensUsed;
+        const stepPhase = phaseForAction(step.action);
+        if (!this.state.phaseTokensUsed) this.state.phaseTokensUsed = {};
+        this.state.phaseTokensUsed[stepPhase] = (this.state.phaseTokensUsed[stepPhase] || 0) + result.tokensUsed;
         const stepCostCents = this.estimateCostCents(result.tokensUsed);
         this.state.costCents += stepCostCents;
         await this.logStepCost(step, result.tokensUsed, stepCostCents, cycle);
@@ -6983,7 +6989,11 @@ Rules:
   private async callAnthropic(payload: Record<string, unknown>): Promise<ClaudeResponse> {
     // Token budget guard — abort if task has exceeded limit
     if (this.state && this.state.tokensUsed >= TaskOrchestrator.MAX_TOKENS_PER_TASK) {
-      throw new Error(`Token budget exceeded (${this.state.tokensUsed}/${TaskOrchestrator.MAX_TOKENS_PER_TASK}). Task stopped to prevent runaway costs.`);
+      throw new Error(
+        `Token budget exceeded (${this.state.tokensUsed}/${TaskOrchestrator.MAX_TOKENS_PER_TASK}). ` +
+        `Phase usage: ${JSON.stringify(this.state.phaseTokensUsed || {})}. ` +
+        `Task stopped to prevent runaway costs.`
+      );
     }
 
     await this.ensureAnthropicCircuitReady();
