@@ -63,6 +63,9 @@ APP_URL = "https://box.j--a.net"
 CF_ZONE_ID = "66e943def777998a8cff755b93546e1d"
 CF_ACCOUNT_ID = "1d40ee303e35970bbd47a10f8ad7d466"
 PLAUSIBLE_DOMAIN = ""
+# Stripe plan price IDs (live mode)
+STRIPE_PRICE_PRO = "price_1T9gL6F4niRxhz3fqtezBvKd"
+STRIPE_PRICE_TEAM = "price_1T9gLDF4niRxhz3fuqjeHIkz"
 # Stripe add-on price IDs (create in Stripe dashboard, paste IDs here)
 STRIPE_PRICE_CUSTOM_DOMAIN = ""
 STRIPE_PRICE_REAL_DATABASE = ""
