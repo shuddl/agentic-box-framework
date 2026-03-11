@@ -112,12 +112,12 @@ async function request<T>(path: string, options: RequestInit = {}, attempts = 3)
           await sleep(250 * attempt);
           continue;
         }
-        // Surface upgrade-required and build-limit errors with structured metadata
+        // Surface payment-required and build-limit errors with structured metadata
         // so callers can render an UpgradePrompt component with the right context.
-        if (res.status === 403 && (err.error === 'upgrade_required' || err.error === 'build_limit_reached')) {
+        if (res.status === 403 && (err.error === 'payment_required' || err.error === 'upgrade_required' || err.error === 'build_limit_reached')) {
           const upgradeErr = new ApiError(
             403,
-            err.message ?? 'Upgrade required',
+            err.message ?? 'Complete a paid build to unlock this feature.',
             err.error
           ) as ApiError & { plan: string; minPlan: string };
           upgradeErr.plan = err.plan ?? 'free';

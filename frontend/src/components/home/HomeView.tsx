@@ -183,11 +183,10 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
             setCreateError('Sign in required to create a project.');
             break;
           case 403:
-            if (err.code === 'build_limit_reached' || err.code === 'upgrade_required') {
-              const detail = (err as { minPlan?: string }).minPlan;
+            if (err.code === 'build_limit_reached' || err.code === 'upgrade_required' || err.code === 'payment_required') {
               setCreateError(
                 err.message ||
-                  `Free plan limit reached. Upgrade to ${detail || 'Pro'} for unlimited builds.`,
+                  'Complete a paid build to unlock this feature.',
               );
             } else {
               setCreateError(err.message || 'You do not have permission to create a project.');

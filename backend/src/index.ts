@@ -190,30 +190,26 @@ export default {
           return json(request, env, rows.results ?? []);
         }
 
-        // ── Plan-gating: agent creation requires Pro (bypassed for internal users) ─
+        // ── Plan-gating: agent creation requires a paid build (bypassed for internal users) ─
         if (path.match(/^\/api\/tasks\/[^/]+\/automation-agents$/) && request.method === 'POST') {
           const access = await getBillingAccess(env.DB as any, requestContext.userId, env);
-          if (!access.hasPaidAccess && access.effectivePlan === 'free') {
-            console.log('plan_gate_blocked', { route: 'create_agent', userId: requestContext.userId, plan: access.effectivePlan });
+          if (!access.hasPaidAccess) {
+            console.log('plan_gate_blocked', { route: 'create_agent', userId: requestContext.userId, reason: access.accessReason });
             return json(request, env, {
-              error: 'upgrade_required',
-              plan: access.effectivePlan,
-              minPlan: 'pro',
-              message: 'Creating agents requires Pro plan ($49/mo)',
+              error: 'payment_required',
+              message: 'Complete a paid build to unlock automation agents.',
             }, 403);
           }
         }
 
-        // ── Plan-gating: custom domain requires Pro (bypassed for internal users) ─
+        // ── Plan-gating: custom domain requires a paid build (bypassed for internal users) ─
         if (path.match(/^\/api\/tasks\/[^/]+\/custom-domain$/) && request.method === 'POST') {
           const access = await getBillingAccess(env.DB as any, requestContext.userId, env);
-          if (!access.hasPaidAccess && access.effectivePlan === 'free') {
-            console.log('plan_gate_blocked', { route: 'custom_domain', userId: requestContext.userId, plan: access.effectivePlan });
+          if (!access.hasPaidAccess) {
+            console.log('plan_gate_blocked', { route: 'custom_domain', userId: requestContext.userId, reason: access.accessReason });
             return json(request, env, {
-              error: 'upgrade_required',
-              plan: access.effectivePlan,
-              minPlan: 'pro',
-              message: 'Custom domains require Pro plan ($49/mo)',
+              error: 'payment_required',
+              message: 'Complete a paid build to unlock custom domains.',
             }, 403);
           }
         }
