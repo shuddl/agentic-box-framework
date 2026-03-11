@@ -31,7 +31,7 @@ jobs:
       - name: Link node_modules for features imports
         run: ln -s ${{ github.workspace }}/frontend/node_modules ${{ github.workspace }}/node_modules
 
-      - name: Build
+      - name: Build for Cloudflare Pages
         env:
           NEXT_PUBLIC_API_URL: https://api.box.j--a.net
           NEXT_PUBLIC_ENGINE_URL: https://api.box.j--a.net
@@ -40,9 +40,6 @@ jobs:
           NEXT_PUBLIC_CLERK_TOKEN_TEMPLATE: ''
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsuYm94LmotLWEubmV0JA
           NEXT_TELEMETRY_DISABLED: '1'
-        run: npm run build
-
-      - name: Convert to Cloudflare Pages format
         run: npx @cloudflare/next-on-pages
 
       - name: Deploy to Cloudflare Pages
