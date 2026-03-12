@@ -14,9 +14,9 @@ export default function PrdWorkspace({ prdMarkdown, evaluatorScores }: PrdWorksp
   const [activeSection, setActiveSection] = useState(0);
   const setSelectedProject = useStore((s) => s.setSelectedProject);
 
-  const sections = prdMarkdown.split(/^## /m).filter(Boolean).map(s => {
+  const sections = (prdMarkdown || '').split(/^## /m).filter(Boolean).map(s => {
     const lines = s.split('\n');
-    return { title: lines[0].trim(), content: lines.slice(1).join('\n').trim() };
+    return { title: (lines[0] ?? '').trim(), content: lines.slice(1).join('\n').trim() };
   });
 
   const handleBuildPrd = async () => {

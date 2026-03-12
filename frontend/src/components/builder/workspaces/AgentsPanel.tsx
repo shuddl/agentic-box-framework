@@ -32,7 +32,8 @@ interface AgentsPanelProps {
   taskId: string;
 }
 
-function cronToHuman(cron: string): string {
+function cronToHuman(cron: string | undefined): string {
+  if (!cron) return 'No schedule';
   const parts = cron.trim().split(/\s+/);
   if (parts.length !== 5) return `Schedule: ${cron}`;
   const [min, hour, , , dow] = parts;
