@@ -91,7 +91,7 @@ export default function GrowthWorkspace({
           Your growth experiments will appear here
         </p>
         <p className="font-mono text-[9px] text-[var(--text-tertiary)] mt-1 normal-case tracking-normal">
-          Select &quot;Get Users&quot; mode and describe your growth goal to generate ICE-ranked experiments
+          Select &quot;Growth Plan&quot; mode and describe your growth goal to generate ICE-ranked experiments
         </p>
       </div>
     );
