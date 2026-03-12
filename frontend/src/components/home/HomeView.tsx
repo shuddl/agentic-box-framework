@@ -55,9 +55,9 @@ const STARTER_PROMPTS = [
 const COMPARISON_ROWS = [
   { capability: 'Time to working app', upwork: '2–4 weeks', agentbox: 'Under 1 hour' },
   { capability: 'Cost', upwork: '$2,000–$10,000', agentbox: '$24–$180 per build' },
-  { capability: 'Ongoing maintenance', upwork: 'None', agentbox: 'Included' },
+  { capability: 'Hosting', upwork: 'You manage it', agentbox: '$23/mo — deploy + hosting included' },
   { capability: 'Quality guarantee', upwork: 'None', agentbox: 'Rollback to last working version' },
-  { capability: 'Iteration after delivery', upwork: 'Hire again', agentbox: 'Chat to change it' },
+  { capability: 'Changes after launch', upwork: 'Hire again', agentbox: 'Chat to update instantly' },
 ] as const;
 
 function mapTaskStatusToGoalStatus(status: string): GoalStatus {
