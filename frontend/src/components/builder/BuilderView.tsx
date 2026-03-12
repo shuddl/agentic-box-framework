@@ -29,6 +29,7 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
   const selectedProjectId = useStore((s) => s.selectedProjectId);
   const projects = useStore((s) => s.projects);
   const addMessage = useStore((s) => s.addMessage);
+  const updateProject = useStore((s) => s.updateProject);
   const activeModule = useStore((s) => s.activeModule);
   const setActiveModule = useStore((s) => s.setActiveModule);
   const deckSlides = useStore((s) => s.deckSlides);
@@ -86,23 +87,36 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
           await createGoalComment(selectedProjectId, message, 'note').catch(() => {});
         }
       } else {
+        // For completed projects with a preview, trigger an iterative update cycle.
+        // Set status to 'building' BEFORE the API call so useStreamToChat re-opens
+        // the SSE connection in time to receive the orchestrator's broadcasts.
+        const isCompleted = project?.status === 'completed';
+        if (isCompleted) {
+          updateProject(selectedProjectId, { status: 'building' });
+        }
+
         // Add immediate acknowledgment so user knows the request was received
         addMessage(selectedProjectId, {
           id: `ack_${Date.now()}`,
           projectId: selectedProjectId,
           type: 'assistant',
-          content: 'Got it — updating your app...',
+          content: isCompleted
+            ? 'Updating your app — you\'ll see changes in the preview shortly...'
+            : 'Got it — updating your app...',
           timestamp: new Date().toISOString(),
         });
 
         try {
           await createGoalComment(selectedProjectId, message, 'note');
         } catch {
-          // Comment failed but user message still shows
+          // Comment failed — revert status if we changed it
+          if (isCompleted) {
+            updateProject(selectedProjectId, { status: 'completed' });
+          }
         }
       }
     },
-    [selectedProjectId, addMessage, project?.status],
+    [selectedProjectId, addMessage, updateProject, project?.status],
   );
 
   // Task 10: Activating a specialist agent sends its prompt as a chat message

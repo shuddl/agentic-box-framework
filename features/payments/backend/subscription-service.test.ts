@@ -1,19 +1,52 @@
 import { describe, it, expect } from 'vitest';
-import { requirePlan } from './subscription-service';
+import { getBillingAccess } from './subscription-service';
 
-describe('requirePlan', () => {
-  it('allows Pro user to use Pro-gated feature', () => {
-    expect(() => requirePlan('pro', { plan: 'pro', status: 'active' })).not.toThrow();
+describe('getBillingAccess (per-build model)', () => {
+  const baseEnv = {
+    ENABLE_INTERNAL_BILLING_BYPASS: 'false',
+    INTERNAL_BYPASS_USER_IDS: '',
+    ADMIN_USER_IDS: '',
+  };
+
+  const mockDb = (hasPaid: boolean) => ({
+    prepare: () => ({
+      bind: () => ({
+        first: async () => (hasPaid ? { id: 'bp_123' } : null),
+      }),
+    }),
   });
-  it('allows Team user to use Pro-gated feature', () => {
-    expect(() => requirePlan('pro', { plan: 'team', status: 'active' })).not.toThrow();
+
+  it('grants access to user with a successful build payment', async () => {
+    const access = await getBillingAccess(mockDb(true), 'user-1', baseEnv);
+    expect(access.hasPaidAccess).toBe(true);
+    expect(access.accessReason).toBe('build_payment');
   });
-  it('throws for Free user on Pro-gated feature', () => {
-    expect(() => requirePlan('pro', { plan: 'free', status: 'active' }))
-      .toThrow('PRO_REQUIRED');
+
+  it('denies access to user with no payments', async () => {
+    const access = await getBillingAccess(mockDb(false), 'user-1', baseEnv);
+    expect(access.hasPaidAccess).toBe(false);
+    expect(access.effectivePlan).toBe('free');
   });
-  it('throws for past_due user', () => {
-    expect(() => requirePlan('pro', { plan: 'pro', status: 'past_due' }))
-      .toThrow('SUBSCRIPTION_PAST_DUE');
+
+  it('grants access via internal bypass', async () => {
+    const env = {
+      ...baseEnv,
+      ENABLE_INTERNAL_BILLING_BYPASS: 'true',
+      INTERNAL_BYPASS_USER_IDS: 'user-1,user-2',
+    };
+    const access = await getBillingAccess(mockDb(false), 'user-1', env);
+    expect(access.hasPaidAccess).toBe(true);
+    expect(access.hasInternalBypass).toBe(true);
+  });
+
+  it('grants access via admin override', async () => {
+    const env = {
+      ...baseEnv,
+      ENABLE_INTERNAL_BILLING_BYPASS: 'true',
+      ADMIN_USER_IDS: 'admin-1',
+    };
+    const access = await getBillingAccess(mockDb(false), 'admin-1', env);
+    expect(access.hasPaidAccess).toBe(true);
+    expect(access.accessReason).toBe('admin_override');
   });
 });

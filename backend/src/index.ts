@@ -644,7 +644,7 @@ export default {
         return handleListTemplates(request, env);
       }
       if (path.match(/^\/api\/templates\/[\w-]+$/) && request.method === 'GET') {
-        return handleGetTemplate(request, path.split('/').pop()!, env);
+        return handleGetTemplate(request, path.split('/')[3], env);
       }
 
       if (path === '/api/files/upload' && request.method === 'POST') {
@@ -2515,39 +2515,30 @@ async function handleUpdateHumanTask(
 }
 
 async function handleListTemplates(request: Request, env: Env): Promise<Response> {
-  const result = await env.DB.prepare('SELECT * FROM task_templates WHERE is_public = 1 ORDER BY usage_count DESC').all();
-  const templates = result.results.map((r) => ({
-    id: r.id,
-    name: r.name,
-    slug: r.slug,
-    category: r.category,
-    description: r.description,
-    // Include promptTemplate in list response so the home view chips can
-    // populate the input directly without a second GET /api/templates/:slug call.
-    promptTemplate: r.prompt_template,
-    inputSchema: parseJson(r.input_schema as string, {}),
-    estimatedSteps: r.estimated_steps,
-    estimatedSeconds: r.estimated_seconds,
-    usageCount: r.usage_count,
-  }));
-  return json(request, env, { templates });
+  const url = new URL(request.url);
+  const type = url.searchParams.get('type');
+
+  let query = 'SELECT id, type, name, slug, tagline, category, description, usage_count, icon_emoji, difficulty, estimated_minutes FROM templates WHERE is_public = 1';
+  const params: any[] = [];
+
+  if (type === 'project' || type === 'task') {
+    query += ' AND type = ?';
+    params.push(type);
+  }
+
+  query += ' ORDER BY usage_count DESC';
+
+  const result = await env.DB.prepare(query).bind(...params).all();
+
+  return json(request, env, { templates: result.results });
 }
 
-async function handleGetTemplate(request: Request, slug: string, env: Env): Promise<Response> {
-  const r = await env.DB.prepare('SELECT * FROM task_templates WHERE slug = ?').bind(slug).first();
-  if (!r) return json(request, env, { error: 'Template not found' }, 404);
-
-  return json(request, env, {
-    id: r.id,
-    name: r.name,
-    slug: r.slug,
-    category: r.category,
-    description: r.description,
-    promptTemplate: r.prompt_template,
-    inputSchema: parseJson(r.input_schema as string, {}),
-    estimatedSteps: r.estimated_steps,
-    estimatedSeconds: r.estimated_seconds,
-  });
+async function handleGetTemplate(request: Request, id: string, env: Env): Promise<Response> {
+  const r = await env.DB.prepare('SELECT * FROM templates WHERE id = ?').bind(id).first();
+  if (!r) {
+    return json(request, env, { error: 'Template not found' }, 404);
+  }
+  return json(request, env, { template: r });
 }
 
 async function handleFileUpload(request: Request, env: Env, requestContext: RequestContext): Promise<Response> {
@@ -6455,7 +6446,6 @@ async function handleCreateAutomationAgent(
   if (!hasTaskRole(access, 'editor')) return json(request, env, { error: 'Insufficient permissions' }, 403);
 
   // Plan gate is handled upstream via getBillingAccess() (see automation-agents POST route).
-  // No duplicate requirePlan() check needed here.
 
   if (!env.ANTHROPIC_API_KEY) {
     return json(request, env, { error: 'ANTHROPIC_API_KEY not configured' }, 500);
