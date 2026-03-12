@@ -1,97 +1,79 @@
-"use client";
+'use client';
 
-import { useTemplates, Template } from "@/lib/hooks/useTemplates";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
-import { useState } from "react";
+import { useTemplates, type Template } from '@/lib/hooks/useTemplates';
+import { useState } from 'react';
 
 export function TemplateBrowser() {
   const [templateType, setTemplateType] = useState<'project' | 'task' | undefined>();
   const { templates, isLoading, error } = useTemplates(templateType);
   const [searchTerm, setSearchTerm] = useState('');
 
-  const filteredTemplates = templates.filter(template =>
+  const filteredTemplates = templates.filter((template: Template) =>
     template.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    template.description.toLowerCase().includes(searchTerm.toLowerCase())
+    template.description.toLowerCase().includes(searchTerm.toLowerCase()),
   );
 
   return (
-    <div className="container mx-auto py-8">
+    <div className="mx-auto max-w-5xl py-8 px-4">
       <div className="flex justify-between items-center mb-8">
-        <h1 className="text-3xl font-bold">Explore Templates</h1>
-        <Button>Create your own template</Button>
+        <h1 className="text-2xl font-bold text-[var(--text-primary)]">Explore Templates</h1>
       </div>
       <div className="flex gap-4 mb-8">
-        <Input
+        <input
           placeholder="Search templates..."
           value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          className="max-w-sm"
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearchTerm(e.target.value)}
+          className="max-w-sm px-3 py-2 text-sm rounded border border-[var(--border)] bg-[var(--bg-secondary)] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)]"
         />
-        <Select onValueChange={(value) => setTemplateType(value as any)}>
-          <SelectTrigger className="w-[180px]">
-            <SelectValue placeholder="Filter by type" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="project">Projects</SelectItem>
-            <SelectItem value="task">Tasks</SelectItem>
-          </SelectContent>
-        </Select>
+        <select
+          onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+            setTemplateType(e.target.value ? (e.target.value as 'project' | 'task') : undefined)
+          }
+          className="px-3 py-2 text-sm rounded border border-[var(--border)] bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+        >
+          <option value="">All types</option>
+          <option value="project">Projects</option>
+          <option value="task">Tasks</option>
+        </select>
       </div>
 
       {isLoading && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {[...Array(6)].map((_, i) => (
-            <Card key={i}>
-              <CardHeader>
-                <div className="h-6 bg-gray-200 rounded-md w-3/4"></div>
-                <div className="h-4 bg-gray-200 rounded-md w-1/2"></div>
-              </CardHeader>
-              <CardContent>
-                <div className="h-4 bg-gray-200 rounded-md"></div>
-                <div className="h-4 bg-gray-200 rounded-md mt-2"></div>
-              </CardContent>
-            </Card>
+            <div key={i} className="border border-[var(--border)] rounded-lg p-4 animate-pulse">
+              <div className="h-5 bg-[var(--surface)] rounded w-3/4 mb-2" />
+              <div className="h-4 bg-[var(--surface)] rounded w-1/2" />
+            </div>
           ))}
         </div>
       )}
 
-      {error && <p className="text-red-500">{error.message}</p>}
+      {error && <p className="text-sm text-[var(--error)]">{error.message}</p>}
 
       {!isLoading && !error && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-          {filteredTemplates.map((template) => (
-            <Card key={template.id} className="hover:shadow-lg transition-shadow">
-              <CardHeader>
-                <div className="flex justify-between items-start">
-                  <CardTitle className="text-xl">{template.icon_emoji} {template.name}</CardTitle>
-                  <span className="text-sm text-gray-500">{template.category}</span>
-                </div>
-                <CardDescription>{template.tagline}</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <p className="text-sm text-gray-600 h-20 overflow-hidden">{template.description}</p>
-                <div className="flex justify-between items-center mt-4">
-                  <span className="text-sm text-gray-500">{template.difficulty}</span>
-                  <span className="text-sm text-gray-500">{template.usage_count} uses</span>
-                </div>
-                <Button className="w-full mt-4">Use Template</Button>
-              </CardContent>
-            </Card>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {filteredTemplates.map((template: Template) => (
+            <div
+              key={template.id}
+              className="border border-[var(--border)] rounded-lg p-4 hover:border-[var(--accent)] transition-colors cursor-pointer"
+            >
+              <div className="flex justify-between items-start mb-1">
+                <span className="text-sm font-medium text-[var(--text-primary)]">
+                  {template.icon_emoji ?? ''} {template.name}
+                </span>
+                <span className="text-[10px] text-[var(--text-tertiary)]">{template.category}</span>
+              </div>
+              {template.tagline && (
+                <p className="text-xs text-[var(--text-secondary)] mb-2">{template.tagline}</p>
+              )}
+              <p className="text-xs text-[var(--text-tertiary)] line-clamp-3">{template.description}</p>
+              <div className="flex justify-between items-center mt-3 pt-2 border-t border-[var(--border)]">
+                {template.difficulty && (
+                  <span className="text-[10px] text-[var(--text-tertiary)]">{template.difficulty}</span>
+                )}
+                <span className="text-[10px] text-[var(--text-tertiary)]">{template.usage_count} uses</span>
+              </div>
+            </div>
           ))}
         </div>
       )}

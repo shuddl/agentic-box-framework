@@ -36,8 +36,8 @@ export function useTemplates(type?: 'project' | 'task') {
         }
         const data = await response.json();
         setTemplates(data.templates);
-      } catch (e: any) {
-        setError(e);
+      } catch (e) {
+        setError(e instanceof Error ? e : new Error(String(e)));
       } finally {
         setIsLoading(false);
       }
