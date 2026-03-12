@@ -929,6 +929,8 @@ export default {
       // GET /api/growth/:taskId/experiments
       if (path.match(/^\/api\/growth\/[\w-]+\/experiments$/) && request.method === 'GET') {
         const taskId = path.split('/')[3];
+        const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+        if (!access) return json(request, env, { error: 'Task not found' }, 404);
         const experiments = await listExperiments(env.DB as any, taskId);
         console.log('growth_experiments_list', { userId: requestContext.userId, taskId, count: experiments.length });
         return json(request, env, { experiments });
@@ -939,10 +941,21 @@ export default {
         const parts = path.split('/');
         const taskId = parts[3];
         const experimentId = parts[5];
+        const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+        if (!access) return json(request, env, { error: 'Task not found' }, 404);
         const body = await readJsonBody<{ status: string }>(request);
-        const experiment = await updateExperimentStatus(env.DB as any, taskId, experimentId, body.status);
-        console.log('growth_experiment_status_updated', { userId: requestContext.userId, taskId, experimentId, status: body.status });
-        return json(request, env, { experiment });
+        const validStatuses = ['backlog', 'running', 'complete'];
+        if (!body.status || !validStatuses.includes(body.status)) {
+          return json(request, env, { error: `Invalid status. Must be one of: ${validStatuses.join(', ')}` }, 400);
+        }
+        try {
+          const experiment = await updateExperimentStatus(env.DB as any, taskId, experimentId, body.status);
+          console.log('growth_experiment_status_updated', { userId: requestContext.userId, taskId, experimentId, status: body.status });
+          return json(request, env, { experiment });
+        } catch (err: any) {
+          console.error('growth_experiment_update_error', { userId: requestContext.userId, taskId, experimentId, error: err?.message });
+          return json(request, env, { error: 'Experiment not found or update failed' }, 404);
+        }
       }
 
       // GET /api/growth/:taskId/experiments/:experimentId/ad-kit
@@ -950,9 +963,16 @@ export default {
         const parts = path.split('/');
         const taskId = parts[3];
         const experimentId = parts[5];
-        const result = await getExperimentAdKit(env.DB as any, taskId, experimentId);
-        console.log('growth_experiment_adkit_get', { userId: requestContext.userId, taskId, experimentId });
-        return json(request, env, result);
+        const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+        if (!access) return json(request, env, { error: 'Task not found' }, 404);
+        try {
+          const result = await getExperimentAdKit(env.DB as any, taskId, experimentId);
+          console.log('growth_experiment_adkit_get', { userId: requestContext.userId, taskId, experimentId });
+          return json(request, env, result);
+        } catch (err: any) {
+          console.error('growth_experiment_adkit_error', { userId: requestContext.userId, taskId, experimentId, error: err?.message });
+          return json(request, env, { error: 'Experiment or ad kit not found' }, 404);
+        }
       }
 
       // -----------------------------------------------------------------------
