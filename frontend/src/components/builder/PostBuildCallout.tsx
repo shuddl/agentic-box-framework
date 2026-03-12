@@ -98,7 +98,7 @@ export default function PostBuildCallout({ previewUrl, taskId, showAnalyticsCard
                   </p>
                   {clickedAddon === card.id && (
                     <p className="mt-1 font-mono text-[9px] text-[var(--accent)]">
-                      Available soon — complete a paid build to unlock add-ons.
+                      Coming soon — we'll let you know when this is available.
                     </p>
                   )}
                 </div>
@@ -126,7 +126,7 @@ export default function PostBuildCallout({ previewUrl, taskId, showAnalyticsCard
                   </p>
                   {clickedAddon === 'analytics' && (
                     <p className="mt-1 font-mono text-[9px] text-[var(--accent)]">
-                      Available soon — complete a paid build to unlock add-ons.
+                      Coming soon — we'll let you know when this is available.
                     </p>
                   )}
                 </div>
