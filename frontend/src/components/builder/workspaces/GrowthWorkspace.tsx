@@ -77,22 +77,37 @@ export default function GrowthWorkspace({
       }));
 
   const isEmpty = !resolvedExperiments.length && !funnelStages.length && !analytics?.totalViews;
+  const [projectStatus, setProjectStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!taskId) return;
+    fetch(`/api/tasks/${taskId}`).then(r => r.ok ? r.json() : null).then(d => {
+      if (d?.status) setProjectStatus(d.status);
+    }).catch(() => {});
+  }, [taskId]);
 
   if (isEmpty) {
+    const isGenerating = projectStatus && !['completed', 'failed'].includes(projectStatus);
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4">
         <div className="h-12 w-12 border-2 border-[var(--border)] flex items-center justify-center">
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" className="text-[var(--text-tertiary)]">
-            <path d="M3 17L10 3l7 14H3z" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
-            <path d="M10 10v3M10 15v1" stroke="currentColor" strokeWidth="1.5" />
-          </svg>
+          {isGenerating ? (
+            <div className="h-5 w-5 animate-pulse-dot bg-[var(--accent)]" />
+          ) : (
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" className="text-[var(--text-tertiary)]">
+              <path d="M3 17L10 3l7 14H3z" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
+              <path d="M10 10v3M10 15v1" stroke="currentColor" strokeWidth="1.5" />
+            </svg>
+          )}
         </div>
         <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">
-          Your growth experiments will appear here
+          {isGenerating ? 'Generating growth experiments...' : 'Your growth experiments will appear here'}
         </p>
-        <p className="font-mono text-[9px] text-[var(--text-tertiary)] mt-1 normal-case tracking-normal">
-          Select &quot;Growth Plan&quot; mode and describe your growth goal to generate ICE-ranked experiments
-        </p>
+        {!isGenerating && (
+          <p className="font-mono text-[9px] text-[var(--text-tertiary)] mt-1 normal-case tracking-normal">
+            Select &quot;Growth Plan&quot; mode and describe your growth goal to generate ICE-ranked experiments
+          </p>
+        )}
       </div>
     );
   }

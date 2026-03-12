@@ -395,12 +395,25 @@ export default function ChatMessage({ message }: ChatMessageProps) {
               ))}
             </ol>
             {message.approvalStatus !== 'approved' ? (
-              <button
-                onClick={handleApprovePlan}
-                className="w-full border-2 border-[var(--border-strong)] bg-[var(--accent)] py-2.5 font-mono text-xs uppercase tracking-[0.15em] text-white transition-all hover:bg-[var(--accent-hover)]"
-              >
-                Approve and Build
-              </button>
+              <div className="flex gap-2">
+                <button
+                  onClick={handleApprovePlan}
+                  className="flex-1 border-2 border-[var(--border-strong)] bg-[var(--accent)] py-2.5 font-mono text-xs uppercase tracking-[0.15em] text-white transition-all hover:bg-[var(--accent-hover)]"
+                >
+                  Approve and Build
+                </button>
+                <button
+                  onClick={() => {
+                    const feedback = prompt('What would you like changed?');
+                    if (feedback?.trim()) {
+                      sendIntakeAction(message.projectId, { type: 'revise', feedback, note: feedback }).catch(() => {});
+                    }
+                  }}
+                  className="border-2 border-[var(--border)] px-4 py-2.5 font-mono text-xs uppercase tracking-[0.15em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                >
+                  Request Changes
+                </button>
+              </div>
             ) : (
               <div className="flex items-center gap-2">
                 <div className="h-2 w-2 bg-[var(--success)]" />

@@ -279,6 +279,9 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
                 </button>
               ))}
 
+              {/* Group divider */}
+              <div className="w-px h-5 bg-[var(--border)] mx-1" />
+
               {/* Image generator toggle */}
               <button
                 onClick={() => setActiveModule(activeModule === 'image_generator' ? 'default' : 'image_generator')}
@@ -336,6 +339,9 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
                 </svg>
                 Controls
               </button>
+
+              {/* Group divider */}
+              <div className="w-px h-5 bg-[var(--border)] mx-1" />
 
               {/* Grow workspace toggle */}
               <button
@@ -547,9 +553,9 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
               <Link
                 href="/billing"
                 className="flex h-7 items-center border border-[var(--border)] px-2 font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                title="Billing & Plan"
+                title="Billing & usage"
               >
-                Plan
+                Billing
               </Link>
               <UserButton afterSignOutUrl="/sign-in" />
             </SignedIn>

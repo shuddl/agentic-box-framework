@@ -7,6 +7,14 @@ interface ProjectCardProps {
   project: Goal;
 }
 
+const TYPE_LABELS: Record<string, string> = {
+  build: 'Web App',
+  pitch_deck: 'Pitch Deck',
+  grow: 'Growth Plan',
+  operate: 'Ops Runbook',
+  plan_only: 'Plan',
+};
+
 const STATUS_LABELS: Record<string, string> = {
   queued: 'Queued',
   planning: 'Planning',
@@ -51,7 +59,7 @@ export default function ProjectCard({ project }: ProjectCardProps) {
       {/* Type badge + time — monospaced */}
       <div className="flex items-center gap-3">
         <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--accent)]">
-          {project.type}
+          {TYPE_LABELS[project.type] || project.type}
         </span>
         <span className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-tertiary)]">
           {timeAgo}

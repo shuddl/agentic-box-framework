@@ -66,7 +66,14 @@ export default function OperateWorkspace({
     return () => clearInterval(interval);
   }, [taskId]);
 
+  const [confirmRedeploy, setConfirmRedeploy] = useState(false);
+
   const handleRedeploy = async () => {
+    if (!confirmRedeploy) {
+      setConfirmRedeploy(true);
+      return;
+    }
+    setConfirmRedeploy(false);
     setRedeploying(true);
     try {
       await triggerRedeploy(taskId);
@@ -111,10 +118,24 @@ export default function OperateWorkspace({
       {/* Header with redeploy */}
       <div className="flex items-center justify-between border-b-2 border-[var(--border)] px-4 py-3">
         <h3 className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-primary)]">Deploy & Operate</h3>
-        <button onClick={handleRedeploy} disabled={redeploying}
-          className="border-2 border-[var(--border-strong)] bg-[var(--accent)] px-4 py-1.5 font-mono text-[10px] uppercase tracking-[0.15em] text-white hover:bg-[var(--accent-hover)] disabled:opacity-50">
-          {redeploying ? 'Redeploying...' : 'Redeploy'}
-        </button>
+        <div className="flex items-center gap-2">
+          {confirmRedeploy && (
+            <button
+              onClick={() => setConfirmRedeploy(false)}
+              className="border border-[var(--border)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors"
+            >
+              Cancel
+            </button>
+          )}
+          <button onClick={handleRedeploy} disabled={redeploying}
+            className={`border-2 px-4 py-1.5 font-mono text-[10px] uppercase tracking-[0.15em] text-white disabled:opacity-50 ${
+              confirmRedeploy
+                ? 'border-[var(--error)] bg-[var(--error)] hover:opacity-90'
+                : 'border-[var(--border-strong)] bg-[var(--accent)] hover:bg-[var(--accent-hover)]'
+            }`}>
+            {redeploying ? 'Redeploying...' : confirmRedeploy ? 'Confirm Redeploy' : 'Redeploy'}
+          </button>
+        </div>
       </div>
 
       {/* Tabs */}
@@ -162,7 +183,7 @@ export default function OperateWorkspace({
                   </span>
                 </div>
                 {health.checks.length === 0 ? (
-                  <p className="font-mono text-[10px] text-[var(--text-tertiary)]">No checks recorded yet — runs every 5 min</p>
+                  <p className="font-mono text-[10px] text-[var(--text-tertiary)]">No health checks recorded yet — monitoring starts after deploy</p>
                 ) : (
                   health.checks.slice(0, 5).map((c, i) => (
                     <div key={i} className="flex items-center justify-between py-1 font-mono text-[10px]">

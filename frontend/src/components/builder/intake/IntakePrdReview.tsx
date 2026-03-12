@@ -375,7 +375,6 @@ function LegacyPrdReview({
 }) {
   const [revising, setRevising] = useState(false);
   const [feedback, setFeedback] = useState('');
-  const [agreed, setAgreed] = useState(false);
 
   return (
     <div className="animate-intake-card-enter w-full max-w-[520px] border-2 border-[var(--border)] bg-[var(--bg-secondary)] overflow-hidden">
@@ -402,21 +401,11 @@ function LegacyPrdReview({
             </div>
           </div>
         )}
-        <div className="border-2 border-[var(--accent)]/20 bg-[var(--accent-soft)] p-3 space-y-2">
+        <div className="border-2 border-[var(--accent)]/20 bg-[var(--accent-soft)] p-3">
           <div className="flex items-baseline justify-between">
             <span className="text-sm font-medium text-[var(--text-primary)]">Estimated build cost</span>
             <span className="font-mono text-lg font-bold text-[var(--accent)]">{formatPrice(priceCents)}</span>
           </div>
-          <label className="flex items-center gap-2 cursor-pointer" onClick={() => setAgreed(!agreed)}>
-            <span className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center border-2 transition-colors ${agreed ? 'border-[var(--accent)] bg-[var(--accent)]' : 'border-[var(--border-strong)] bg-transparent'}`}>
-              {agreed && (
-                <svg width="8" height="8" viewBox="0 0 10 10" fill="none">
-                  <path d="M2 5.5L4 7.5L8 3" stroke="white" strokeWidth="1.5" strokeLinecap="square" />
-                </svg>
-              )}
-            </span>
-            <span className="font-mono text-[10px] text-[var(--text-secondary)]">I agree to pay {formatPrice(priceCents)} for this build</span>
-          </label>
         </div>
         {revising && (
           <textarea rows={3} value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder="What would you like to change?" autoFocus
@@ -425,13 +414,13 @@ function LegacyPrdReview({
         <div className="flex gap-2">
           {!revising ? (
             <>
-              <button onClick={() => onApprove()} disabled={!agreed || isSubmitting}
+              <button onClick={() => onApprove()} disabled={isSubmitting}
                 className="flex-1 border-2 border-[var(--border-strong)] bg-[var(--accent)] py-2.5 font-mono text-xs uppercase tracking-[0.15em] text-white transition-all hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed">
                 {isSubmitting ? 'Starting build...' : 'Approve & Build'}
               </button>
               <button onClick={() => setRevising(true)} disabled={isSubmitting}
                 className="border-2 border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 font-mono text-xs uppercase tracking-[0.15em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] disabled:opacity-40">
-                Revise
+                Request changes
               </button>
             </>
           ) : (

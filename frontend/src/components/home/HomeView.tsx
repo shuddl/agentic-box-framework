@@ -250,6 +250,33 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
             Tell AgentBox the problem. It builds the tool, deploys it, and keeps it running — without contractors or code.
           </p>
 
+          {/* First-visit explainer — dismissed on first interaction or manually */}
+          {!localStorage.getItem('agentbox_onboarded') && !inputValue.trim() && (
+            <div
+              className="w-full max-w-md border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-4 py-3 animate-stagger-up"
+              style={{ animationDelay: '240ms' }}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1.5">
+                  <p className="font-mono text-[11px] font-medium text-[var(--text-primary)]">How it works</p>
+                  <ol className="space-y-1 font-mono text-[10px] text-[var(--text-secondary)]">
+                    <li>1. Describe the problem you want solved</li>
+                    <li>2. Answer a few clarifying questions</li>
+                    <li>3. Review the plan and price, then approve</li>
+                    <li>4. Your app is built and deployed in minutes</li>
+                  </ol>
+                </div>
+                <button
+                  onClick={() => { localStorage.setItem('agentbox_onboarded', '1'); }}
+                  className="shrink-0 font-mono text-[9px] uppercase tracking-[0.15em] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors"
+                  aria-label="Dismiss"
+                >
+                  Got it
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Chat input */}
           <div
             className="w-full animate-stagger-up"
@@ -266,6 +293,14 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
               showGhostText
             />
           </div>
+
+          {/* Pricing signal */}
+          <p
+            className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-tertiary)] animate-stagger-up"
+            style={{ animationDelay: '320ms' }}
+          >
+            Builds typically cost $24–$180 based on complexity. You only pay when you approve.
+          </p>
 
           {/* ICP-tuned starter prompt chips — shown when input is empty.
               Source: API templates when available, STARTER_PROMPTS as fallback.
