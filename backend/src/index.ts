@@ -982,6 +982,8 @@ export default {
       // GET /api/operate/:taskId/runbook
       if (path.match(/^\/api\/operate\/[\w-]+\/runbook$/) && request.method === 'GET') {
         const taskId = path.split('/')[3];
+        const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+        if (!access) return json(request, env, { error: 'Task not found' }, 404);
         const runbook = await getRunbook(env.DB as any, taskId);
         console.log('operate_runbook_get', { userId: requestContext.userId, taskId, found: runbook !== null });
         return json(request, env, { runbook: runbook ?? null });
@@ -990,9 +992,16 @@ export default {
       // POST /api/operate/:taskId/runbook/generate
       if (path.match(/^\/api\/operate\/[\w-]+\/runbook\/generate$/) && request.method === 'POST') {
         const taskId = path.split('/')[3];
-        await triggerRunbookGeneration(env.DB as any, taskId);
-        console.log('operate_runbook_generation_queued', { userId: requestContext.userId, taskId });
-        return json(request, env, { queued: true });
+        const access = await resolveTaskAccess(env, taskId, requestContext.userId);
+        if (!access) return json(request, env, { error: 'Task not found' }, 404);
+        try {
+          await triggerRunbookGeneration(env.DB as any, taskId);
+          console.log('operate_runbook_generation_queued', { userId: requestContext.userId, taskId });
+          return json(request, env, { queued: true });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Failed to queue runbook generation';
+          return json(request, env, { error: message }, 500);
+        }
       }
 
       // -----------------------------------------------------------------------
