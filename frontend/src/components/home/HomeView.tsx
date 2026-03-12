@@ -423,6 +423,12 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
               <span className="type-mono-label">Recent projects</span>
               <div className="flex-1 h-px bg-[var(--border)] animate-line-draw" style={{ animationDelay: '600ms' }} />
               <Link
+                href="/growth"
+                className="shrink-0 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
+              >
+                Growth Lab
+              </Link>
+              <Link
                 href="/billing"
                 className="shrink-0 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
               >
