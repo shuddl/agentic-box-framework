@@ -160,6 +160,7 @@ interface UserFacingProposal {
   risks?: Array<{ risk: string; mitigation: string }>;
   mvpScope?: string;
   nextSteps?: string[];
+  estimatedTokens?: number;
 }
 
 interface PresentationVariant {
@@ -659,8 +660,9 @@ export class TaskOrchestrator extends DurableObject {
       intakeState: row.intake_state ? (typeof row.intake_state === 'string' ? JSON.parse(row.intake_state) : row.intake_state) as IntakeState : undefined,
       buildVersion: 0,
       activePreviewId: null,
+      phaseTokensUsed: {},
     };
-    console.log('rehydrated_from_d1', { taskId, status: this.state.status, checkpointState: this.state.checkpointState });
+    console.log('rehydrated_from_d1', { taskId, status: this.state!.status, checkpointState: this.state!.checkpointState });
   }
 
   private async start(request: Request): Promise<Response> {
@@ -5921,7 +5923,7 @@ Return:
               onBatchComplete: async (files, batchIndex) => {
                 const taskId = this.state!.taskId;
                 for (const [path, content] of Object.entries(files)) {
-                  await this.appEnv.BUCKET.put(`tasks/${taskId}/checkpoint_${batchIndex}/${path}`, content);
+                  await this.appEnv.WORKSPACES.put(`tasks/${taskId}/checkpoint_${batchIndex}/${path}`, content);
                 }
                 console.log('build_batch_checkpointed', { taskId, batchIndex, fileCount: Object.keys(files).length });
               },
