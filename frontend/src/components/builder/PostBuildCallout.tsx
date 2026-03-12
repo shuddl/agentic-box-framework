@@ -119,7 +119,7 @@ export default function PostBuildCallout({ previewUrl, taskId, showAnalyticsCard
                     <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-primary)]">
                       Track your visitors
                     </span>
-                    <span className="font-mono text-[10px] text-[var(--accent)]">$9/mo</span>
+                    <span className="font-mono text-[10px] text-[var(--accent)]">$9/mo add-on</span>
                   </div>
                   <p className="mt-0.5 font-mono text-[9px] text-[var(--text-tertiary)] leading-relaxed">
                     Privacy-friendly analytics already injected — upgrade to keep your dashboard.

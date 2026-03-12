@@ -7,8 +7,8 @@ import type { AgentPlanType } from '@/lib/api';
  * AgentPricingModal — shown before activating an automation agent.
  * User picks Lite / Standard / Power tier, then clicks Activate.
  *
- * Assumption: Payment is handled by the backend via Stripe SubscriptionItems
- * on the user's existing Pro subscription. No Stripe.js needed here.
+ * Assumption: Payment is handled by the backend via Stripe SubscriptionItems.
+ * No Stripe.js needed here — billing is managed server-side.
  */
 
 interface Plan {
@@ -63,7 +63,7 @@ export function AgentPricingModal({ isOpen, jobId, onClose, onActivate }: AgentP
                   {plan.label}
                 </span>
                 <span className="font-mono text-sm text-white">
-                  ${(plan.priceCents / 100).toFixed(0)}/mo
+                  ${(plan.priceCents / 100).toFixed(0)}/mo per agent
                 </span>
               </div>
               <div className="text-[#888] text-xs">{plan.description}</div>
@@ -79,7 +79,7 @@ export function AgentPricingModal({ isOpen, jobId, onClose, onActivate }: AgentP
             onClick={() => onActivate(jobId, selected)}
             className="flex-1 bg-[#22c55e] hover:bg-[#16a34a] text-black font-mono text-sm font-semibold py-2 px-4 rounded-lg transition-colors"
           >
-            Activate — ${PLANS.find(p => p.id === selected)!.priceCents / 100}/mo
+            Activate — ${PLANS.find(p => p.id === selected)!.priceCents / 100}/mo per agent
           </button>
           <button
             onClick={onClose}
