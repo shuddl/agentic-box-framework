@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { getTaskAnalytics, type TaskAnalytics } from '@/lib/api';
-import { listExperiments, type GrowthExperiment } from '@features/growth/frontend/api';
+import { listExperiments, updateExperimentStatus, type GrowthExperiment } from '@features/growth/frontend/api';
 
 interface Experiment {
   title: string;
@@ -222,14 +222,28 @@ export default function GrowthWorkspace({
                 <div className="mt-2 flex gap-2 border-t border-[var(--border)] pt-2">
                   {(statusOverrides[i] ?? exp.status) !== 'running' ? (
                     <button
-                      onClick={(e) => { e.stopPropagation(); setStatusOverrides(s => ({ ...s, [i]: 'running' })); }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setStatusOverrides(s => ({ ...s, [i]: 'running' }));
+                        const expId = fetchedExperiments[i]?.id;
+                        if (expId && taskId) {
+                          updateExperimentStatus(taskId, expId, 'running', () => Promise.resolve(null)).catch(() => {});
+                        }
+                      }}
                       className="font-mono text-[9px] uppercase tracking-[0.1em] px-2 py-1 border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors"
                     >
                       Mark as Running
                     </button>
                   ) : (
                     <button
-                      onClick={(e) => { e.stopPropagation(); setStatusOverrides(s => ({ ...s, [i]: 'run_this_week' })); }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setStatusOverrides(s => ({ ...s, [i]: 'complete' }));
+                        const expId = fetchedExperiments[i]?.id;
+                        if (expId && taskId) {
+                          updateExperimentStatus(taskId, expId, 'complete', () => Promise.resolve(null)).catch(() => {});
+                        }
+                      }}
                       className="font-mono text-[9px] uppercase tracking-[0.1em] px-2 py-1 border border-[var(--success)] text-[var(--success)] hover:bg-[var(--success)]/10 transition-colors"
                     >
                       ✓ Running — Mark done
