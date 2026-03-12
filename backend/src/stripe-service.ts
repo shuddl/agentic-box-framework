@@ -13,6 +13,7 @@ export interface StripeService {
   issueRefund(paymentIntentId: string): Promise<Stripe.Refund>;
   createAddonCheckoutSession(opts: AddonCheckoutOptions): Promise<Stripe.Checkout.Session>;
   createHostingSubscription(customerId: string, hostingPriceId: string, taskId: string): Promise<Stripe.Subscription>;
+  cancelSubscription(subscriptionId: string): Promise<Stripe.Subscription>;
   getOrCreateCustomer(userId: string, email?: string): Promise<string>;
 }
 
@@ -70,6 +71,10 @@ export function createStripeService(secretKey: string): StripeService {
         items: [{ price: hostingPriceId }],
         metadata: { taskId },
       });
+    },
+
+    async cancelSubscription(subscriptionId: string) {
+      return stripe.subscriptions.cancel(subscriptionId);
     },
   };
 }

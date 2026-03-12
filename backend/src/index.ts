@@ -202,6 +202,40 @@ export default {
           return json(request, env, { builds, hostedApps });
         }
 
+        // ── Cancel hosting for a deployed app ──────────────────────────────
+        const cancelHostingMatch = path.match(/^\/api\/user\/builds\/([^/]+)\/cancel-hosting$/);
+        if (cancelHostingMatch && request.method === 'POST') {
+          const taskId = cancelHostingMatch[1];
+          const task = await env.DB.prepare(
+            'SELECT id, user_id, hosting_stripe_sub_id, hosting_active FROM tasks WHERE id = ? AND user_id = ?'
+          ).bind(taskId, requestContext.userId).first() as Record<string, unknown> | null;
+
+          if (!task) {
+            return json(request, env, { error: 'not_found', message: 'Build not found.' }, 404);
+          }
+          if (!task.hosting_active) {
+            return json(request, env, { success: true, message: 'Hosting already inactive.' });
+          }
+
+          // Cancel Stripe subscription if one exists
+          if (task.hosting_stripe_sub_id) {
+            try {
+              const stripeService = createStripeService(env.STRIPE_SECRET_KEY ?? '');
+              await stripeService.cancelSubscription(task.hosting_stripe_sub_id as string);
+            } catch (err) {
+              console.error('cancel_hosting_stripe_error', { taskId, error: err instanceof Error ? err.message : 'unknown' });
+              // Continue — deactivate locally even if Stripe fails (webhook will also handle it)
+            }
+          }
+
+          await env.DB.prepare(
+            'UPDATE tasks SET hosting_active = 0 WHERE id = ?'
+          ).bind(taskId).run();
+
+          console.log('hosting_cancelled', { taskId, userId: requestContext.userId });
+          return json(request, env, { success: true });
+        }
+
         // ── Plan-gating: agent creation requires a paid build (bypassed for internal users) ─
         if (path.match(/^\/api\/tasks\/[^/]+\/automation-agents$/) && request.method === 'POST') {
           const access = await getBillingAccess(env.DB as any, requestContext.userId, env);
