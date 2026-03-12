@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { getHealthChecks, triggerRedeploy, getTaskErrors, getAutoFixHistory, getRunbook, type AppError, type AutoFixEntry } from '@/lib/api';
+import { triggerGenerate } from '@features/operate/frontend/api';
 
 interface SLO { metric: string; target: number; unit: string }
 interface ChecklistItem { phase: string; description: string; command?: string }
@@ -27,6 +28,7 @@ export default function OperateWorkspace({
   const [errors, setErrors] = useState<AppError[]>([]);
   const [fixes, setFixes] = useState<AutoFixEntry[]>([]);
   const [redeploying, setRedeploying] = useState(false);
+  const [regenerating, setRegenerating] = useState(false);
   const [runbookMd, setRunbookMd] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'status' | 'errors' | 'fixes' | 'runbook' | 'checklist' | 'playbooks'>('status');
   const [checkedItems, setCheckedItems] = useState<Set<string>>(() => {
@@ -70,6 +72,21 @@ export default function OperateWorkspace({
       await triggerRedeploy(taskId);
     } finally {
       setRedeploying(false);
+    }
+  };
+
+  const handleRegenerate = async () => {
+    setRegenerating(true);
+    try {
+      await triggerGenerate(taskId, () => Promise.resolve(null));
+      // Re-fetch runbook after a short delay to allow backend to process
+      setTimeout(() => {
+        getRunbook(taskId).then(({ runbookMd: md }) => setRunbookMd(md)).catch(() => {});
+      }, 3000);
+    } catch {
+      // Silently fail — the button returning to idle state signals the user
+    } finally {
+      setRegenerating(false);
     }
   };
 
@@ -267,22 +284,31 @@ export default function OperateWorkspace({
 
         {activeTab === 'runbook' && (
           <div className="flex flex-col gap-3">
-            {runbookMd && (
+            <div className="flex gap-2">
               <button
-                onClick={() => {
-                  const blob = new Blob([runbookMd], { type: 'text/markdown' });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = `runbook-${taskId.slice(0, 8)}.md`;
-                  a.click();
-                  URL.revokeObjectURL(url);
-                }}
-                className="self-start border border-[var(--border)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-all"
+                onClick={handleRegenerate}
+                disabled={regenerating}
+                className="self-start border border-[var(--border)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-all disabled:opacity-50"
               >
-                ↓ Download Runbook
+                {regenerating ? 'Regenerating...' : 'Regenerate Runbook'}
               </button>
-            )}
+              {runbookMd && (
+                <button
+                  onClick={() => {
+                    const blob = new Blob([runbookMd], { type: 'text/markdown' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `runbook-${taskId.slice(0, 8)}.md`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                  className="self-start border border-[var(--border)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-all"
+                >
+                  ↓ Download Runbook
+                </button>
+              )}
+            </div>
             {runbookMd ? (
               <div className="prose prose-invert prose-sm max-w-none font-mono text-[11px]
                 [&_h1]:text-[var(--text-primary)] [&_h1]:text-sm [&_h1]:font-mono [&_h1]:uppercase [&_h1]:tracking-[0.15em] [&_h1]:mb-2
