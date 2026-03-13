@@ -2518,7 +2518,7 @@ async function handleListTemplates(request: Request, env: Env): Promise<Response
   const url = new URL(request.url);
   const type = url.searchParams.get('type');
 
-  let query = 'SELECT id, type, name, slug, tagline, category, description, usage_count, icon_emoji, difficulty, estimated_minutes FROM templates WHERE is_public = 1';
+  let query = 'SELECT id, type, name, slug, tagline, category, description, goal_prompt, prompt_template, usage_count, icon_emoji, difficulty, estimated_minutes, estimated_steps, estimated_seconds, is_public, is_featured FROM templates WHERE is_public = 1';
   const params: any[] = [];
 
   if (type === 'project' || type === 'task') {
@@ -2529,8 +2529,26 @@ async function handleListTemplates(request: Request, env: Env): Promise<Response
   query += ' ORDER BY usage_count DESC';
 
   const result = await env.DB.prepare(query).bind(...params).all();
+  const templates = result.results.map((row: any) => ({
+    id: typeof row.id === 'string' ? row.id : '',
+    type: row.type === 'task' ? 'task' : 'project',
+    name: typeof row.name === 'string' ? row.name : '',
+    slug: typeof row.slug === 'string' ? row.slug : '',
+    tagline: typeof row.tagline === 'string' ? row.tagline : '',
+    category: typeof row.category === 'string' ? row.category : '',
+    description: typeof row.description === 'string' ? row.description : '',
+    promptTemplate: row.prompt_template ?? row.goal_prompt ?? '',
+    usageCount: Number(row.usage_count ?? 0),
+    difficulty: typeof row.difficulty === 'string' ? row.difficulty : '',
+    estimatedMinutes: typeof row.estimated_minutes === 'number' ? row.estimated_minutes : null,
+    estimatedSteps: typeof row.estimated_steps === 'number' ? row.estimated_steps : null,
+    estimatedSeconds: typeof row.estimated_seconds === 'number' ? row.estimated_seconds : null,
+    iconEmoji: typeof row.icon_emoji === 'string' ? row.icon_emoji : '',
+    isPublic: row.is_public !== 0,
+    isFeatured: row.is_featured === 1,
+  }));
 
-  return json(request, env, { templates: result.results });
+  return json(request, env, { templates });
 }
 
 async function handleGetTemplate(request: Request, id: string, env: Env): Promise<Response> {

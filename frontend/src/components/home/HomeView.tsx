@@ -96,6 +96,13 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
   // When clerkEnabled=false the result is ignored and isSignedIn defaults to true.
   const { isSignedIn: clerkIsSignedIn } = useAuth();
   const isSignedIn = clerkEnabled ? (clerkIsSignedIn ?? false) : true;
+  const trimmedInput = (inputValue || '').trim();
+  const starterPromptOptions =
+    templates
+      .flatMap((template) => {
+        const prompt = template.promptTemplate.trim();
+        return prompt ? [{ label: template.name, prompt }] : [];
+      });
 
   useEffect(() => {
     let cancelled = false;
@@ -212,12 +219,14 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
   };
 
   /** Handle starter prompt card click -- populates input or triggers auth gate */
-  const handleStarterPromptClick = (prompt: string) => {
+  const handleStarterPromptClick = (prompt: string | undefined) => {
     if (clerkEnabled && !isSignedIn) {
       setShowAuthGate(true);
       return;
     }
-    setInputValue(prompt);
+    const trimmedPrompt = (prompt || '').trim();
+    if (!trimmedPrompt) return;
+    setInputValue(trimmedPrompt);
   };
 
   return (
@@ -251,7 +260,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
           </p>
 
           {/* First-visit explainer — dismissed on first interaction or manually */}
-          {!localStorage.getItem('agentbox_onboarded') && !inputValue.trim() && (
+          {!localStorage.getItem('agentbox_onboarded') && !trimmedInput && (
             <div
               className="w-full max-w-md border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-4 py-3 animate-stagger-up"
               style={{ animationDelay: '240ms' }}
@@ -306,7 +315,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
               Source: API templates when available, STARTER_PROMPTS as fallback.
               Performance: both data sources are available synchronously or near-instantly,
               so no loading state is shown — chips just appear when templates load. */}
-          {!inputValue.trim() && (
+          {!trimmedInput && (
             <div
               className="flex flex-wrap items-center gap-2 w-full animate-stagger-up"
               style={{ animationDelay: '360ms' }}
@@ -314,10 +323,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
               <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-tertiary)] mr-1">
                 Try:
               </span>
-              {(templates.length > 0
-                ? templates.map((t) => ({ label: t.name, prompt: t.promptTemplate }))
-                : STARTER_PROMPTS
-              ).map((s) => (
+              {(starterPromptOptions.length > 0 ? starterPromptOptions : STARTER_PROMPTS).map((s) => (
                 <button
                   key={s.label}
                   onClick={() => handleStarterPromptClick(s.prompt)}

@@ -239,14 +239,97 @@ export async function listGoals(limit = 50): Promise<{ tasks: GoalListItem[] }> 
 
 export interface AppTemplate {
   id: string;
+  type: 'project' | 'task';
   name: string;
   slug: string;
+  tagline: string;
   category: string;
   description: string;
   promptTemplate: string;
-  estimatedSteps: number;
-  estimatedSeconds: number;
+  difficulty: string;
+  estimatedMinutes: number | null;
+  estimatedSteps: number | null;
+  estimatedSeconds: number | null;
   usageCount: number;
+  iconEmoji: string;
+  isPublic: boolean;
+  isFeatured: boolean;
+}
+
+interface RawAppTemplate {
+  id?: unknown;
+  type?: unknown;
+  name?: unknown;
+  slug?: unknown;
+  tagline?: unknown;
+  category?: unknown;
+  description?: unknown;
+  promptTemplate?: unknown;
+  prompt_template?: unknown;
+  goal_prompt?: unknown;
+  difficulty?: unknown;
+  estimatedMinutes?: unknown;
+  estimated_minutes?: unknown;
+  estimatedSteps?: unknown;
+  estimated_steps?: unknown;
+  estimatedSeconds?: unknown;
+  estimated_seconds?: unknown;
+  usageCount?: unknown;
+  usage_count?: unknown;
+  iconEmoji?: unknown;
+  icon_emoji?: unknown;
+  isPublic?: unknown;
+  is_public?: unknown;
+  isFeatured?: unknown;
+  is_featured?: unknown;
+}
+
+function coerceString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function coerceNullableNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function coerceNumber(value: unknown, fallback = 0): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return fallback;
+}
+
+function coerceBoolean(value: unknown, fallback: boolean): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value !== 0;
+  if (typeof value === 'string') {
+    if (value === '0' || value.toLowerCase() === 'false') return false;
+    if (value === '1' || value.toLowerCase() === 'true') return true;
+  }
+  return fallback;
+}
+
+function normalizeTemplate(raw: RawAppTemplate): AppTemplate {
+  return {
+    id: coerceString(raw.id),
+    type: raw.type === 'task' ? 'task' : 'project',
+    name: coerceString(raw.name),
+    slug: coerceString(raw.slug),
+    tagline: coerceString(raw.tagline),
+    category: coerceString(raw.category),
+    description: coerceString(raw.description),
+    promptTemplate: coerceString(raw.promptTemplate ?? raw.prompt_template ?? raw.goal_prompt),
+    difficulty: coerceString(raw.difficulty),
+    estimatedMinutes: coerceNullableNumber(raw.estimatedMinutes ?? raw.estimated_minutes),
+    estimatedSteps: coerceNullableNumber(raw.estimatedSteps ?? raw.estimated_steps),
+    estimatedSeconds: coerceNullableNumber(raw.estimatedSeconds ?? raw.estimated_seconds),
+    usageCount: coerceNumber(raw.usageCount ?? raw.usage_count),
+    iconEmoji: coerceString(raw.iconEmoji ?? raw.icon_emoji),
+    isPublic: coerceBoolean(raw.isPublic ?? raw.is_public, true),
+    isFeatured: coerceBoolean(raw.isFeatured ?? raw.is_featured, false),
+  };
 }
 
 /**
@@ -254,8 +337,8 @@ export interface AppTemplate {
  * Returns an empty array on any error so callers can fall back gracefully.
  */
 export async function listTemplates(): Promise<AppTemplate[]> {
-  const result = await request<{ templates: AppTemplate[] }>('/api/templates');
-  return result.templates ?? [];
+  const result = await request<{ templates: RawAppTemplate[] }>('/api/templates');
+  return (result.templates ?? []).map(normalizeTemplate);
 }
 
 export interface BuildComment {

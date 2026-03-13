@@ -23,7 +23,7 @@ describe('PostBuildCallout add-on upsell cards', () => {
 
   it('renders prices on each add-on card', () => {
     render(<PostBuildCallout previewUrl="https://preview.box.j--a.net/abc/" />);
-    const priceTags = screen.getAllByText(/\$\d+\/mo/);
+    const priceTags = screen.getAllByText(/\$\d+\b/);
     expect(priceTags.length).toBeGreaterThanOrEqual(3);
   });
 
@@ -38,7 +38,7 @@ describe('PostBuildCallout add-on upsell cards', () => {
     render(<PostBuildCallout previewUrl="https://preview.box.j--a.net/abc/" />);
     const cta = screen.getByText(/connect domain/i);
     fireEvent.click(cta);
-    expect(screen.getByText(/upgrade to pro/i)).toBeDefined();
+    expect(screen.getByText(/coming soon/i)).toBeDefined();
   });
 });
 

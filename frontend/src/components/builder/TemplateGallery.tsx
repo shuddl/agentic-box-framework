@@ -5,7 +5,7 @@
  *
  * Assumptions:
  * - Templates are fetched from GET /api/templates and are public (no auth required).
- * - "All", "Apps", and "Design" map to the `category` field values 'project' and 'design'.
+ * - Filter tabs map to the normalized `type` field so project/task templates stay distinct.
  * - onSelect receives the template's promptTemplate string so the caller can
  *   populate the chat input or immediately create a new project.
  */
@@ -17,12 +17,12 @@ interface Props {
   onSelect: (prompt: string) => void;
 }
 
-type FilterCategory = 'all' | 'project' | 'design';
+type FilterCategory = 'all' | 'project' | 'task';
 
 const FILTERS: { key: FilterCategory; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'project', label: 'Apps' },
-  { key: 'design', label: 'Design' },
+  { key: 'task', label: 'Tasks' },
 ];
 
 export default function TemplateGallery({ onSelect }: Props) {
@@ -37,8 +37,11 @@ export default function TemplateGallery({ onSelect }: Props) {
       .finally(() => setLoading(false));
   }, []);
 
-  const visible =
-    filter === 'all' ? templates : templates.filter((t) => t.category === filter);
+  const visible = templates.filter((t) => {
+    if (!t.promptTemplate.trim()) return false;
+    if (filter === 'all') return true;
+    return filter === 'project' ? t.type === 'project' : t.type === 'task';
+  });
 
   return (
     <div className="flex flex-col gap-3">

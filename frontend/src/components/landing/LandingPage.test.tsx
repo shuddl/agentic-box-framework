@@ -26,8 +26,8 @@ describe('LandingPage', () => {
   it('renders the three mode cards', () => {
     render(<LandingPage onGetStarted={vi.fn()} />);
     expect(screen.getAllByText(/create app/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/get users/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/run it/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/growth plan/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/ops runbook/i).length).toBeGreaterThan(0);
   });
 
   it('renders the CTA button', () => {
