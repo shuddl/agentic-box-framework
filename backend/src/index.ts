@@ -123,6 +123,16 @@ export default {
       return handleServePreview(path, env);
     }
 
+    // Templates are public — browsable without sign-in
+    if (path === '/api/templates' && request.method === 'GET') {
+      try { return await handleListTemplates(request, env); }
+      catch (e: any) { return json(request, env, { templates: [], error: e.message }, 200); }
+    }
+    if (path.match(/^\/api\/templates\/[\w-]+$/) && request.method === 'GET') {
+      try { return await handleGetTemplate(request, path.split('/')[3], env); }
+      catch (e: any) { return json(request, env, { error: 'Template not found' }, 404); }
+    }
+
     let requestContext: RequestContext = { userId: 'unknown' };
     try {
       const auth = await requireAuth(request, env, path);
