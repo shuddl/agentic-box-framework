@@ -1,6 +1,6 @@
 import { API_BASE } from '@/lib/api-base';
-import type { CustomDomainConfig } from '@/types';
-import type { SlideSpec } from '@/types/presentation-types';
+import type { CustomDomainConfig, CanonicalPrd, UserFacingProposal, DesignPhilosophy } from '@/types';
+import type { SlideSpec, SlideType } from '@/types/presentation-types';
 
 const USER_ID = process.env.NEXT_PUBLIC_DEV_USER_ID || 'owner';
 const CLERK_AUTH_ENABLED = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
@@ -588,8 +588,8 @@ interface StreamHandlers {
   }) => void;
   onError?: (data: { error: string }) => void;
   onIntakePrdReview?: (data: {
-    prd?: unknown;
-    proposal?: unknown;
+    prd?: CanonicalPrd;
+    proposal?: UserFacingProposal;
     summary?: string;
     priceCents: number;
     isSmartShortcut?: boolean;
@@ -601,7 +601,7 @@ interface StreamHandlers {
     turnCount: number;
   }) => void;
   onBuildApprovalRequired?: (data: {
-    plan: unknown;
+    plan?: { steps?: { description: string; action: string; }[] | undefined; };
     totalSteps: number;
     cycle: number;
     maxCycles: number;
@@ -610,11 +610,11 @@ interface StreamHandlers {
   onPhaseCheckpoint?: (data: {
     phase: number;
     phaseName: string;
-    criteria: Array<{ criterion: string; status: string; detail: string }>;
-    overallStatus: string;
+    criteria: Array<{ criterion: string; status: 'pass' | 'warn' | 'fail'; detail: string }>;
+    overallStatus: 'pass' | 'warn' | 'fail';
     previewUrl?: string;
   }) => void;
-  onThemeSelected?: (data: { philosophy: string }) => void;
+  onThemeSelected?: (data: { philosophy: DesignPhilosophy }) => void;
   onPdfReady?: (data: { downloadUrl: string }) => void;
   onNarrativeConflicts?: (data: {
     conflicts: Array<{ slides: string[]; issue: string; resolution: string }>;
@@ -636,7 +636,7 @@ interface StreamHandlers {
   onDeckSlideDraft?: (data: {
     slide: {
       index: number;
-      slideType: string;
+      slideType: SlideType;
       headline: string;
       bullets: string[];
       visualSlot: string;

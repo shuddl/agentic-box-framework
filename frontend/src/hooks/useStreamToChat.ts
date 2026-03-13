@@ -1,7 +1,49 @@
-'use client';
-
 import { useEffect, useRef } from 'react';
 import { useStore } from '@/store';
+import {
+  OnStatusData,
+  OnPlanData,
+  OnStepData,
+  OnPreviewData,
+  OnHumanTaskData,
+  OnCheckpointData,
+  OnArtifactData,
+  OnCompleteData,
+  OnErrorData,
+  OnDemoStageReadyData,
+  OnSecretsMissingData,
+  OnOutputData,
+  OnStepProgressData,
+  OnPreviewUpdatedData,
+  OnVersionRollbackData,
+  OnVariantsReadyData,
+  OnIntakePrdReviewData,
+  OnIntakeConsultantStateData,
+  OnBuildApprovalRequiredData,
+  OnPhaseCheckpointData,
+  OnThemeSelectedData,
+  OnDeckOutlineReadyData,
+  OnDeckResearchReadyData,
+  OnDeckSlideDraftData,
+  OnDeckDesignLintData,
+  OnExportProgressData,
+  OnPdfReadyData,
+  OnNarrativeConflictsData,
+  OnInvestorReportCardData,
+  OnPrdOutlineReadyData,
+  OnPrdDraftReadyData,
+  OnScopeRisksReadyData,
+  OnPricingReadyData,
+  OnFunnelDiagnosisReadyData,
+  OnExperimentPlanReadyData,
+  OnGrowthLabCompleteData,
+  OnInstrumentationTasksReadyData,
+  OnRunbookReadyData,
+  OnOperateCompleteData,
+  OnDeployPlanReadyData,
+  OnOpsChecksReadyData,
+  OnPlanReviewData
+} from '@/types/streaming';
 import { streamGoal } from '@/lib/api';
 import type { BuildStep, GoalStatus, CheckpointState, HumanTaskPriority, DesignPhilosophy, CanonicalPrd } from '@/types';
 import type { SlideSpec } from '@/types/presentation-types';
@@ -52,7 +94,7 @@ export function useStreamToChat(projectId: string | null) {
     setConnected(true);
 
     const cleanup = streamGoal(projectId, {
-      onStatus: (data) => {
+      onStatus: (data: OnStatusData) => {
         if (!mounted) return;
         const statusMap: Record<string, string> = {
           queued: 'queued',
@@ -82,11 +124,11 @@ export function useStreamToChat(projectId: string | null) {
         }
       },
 
-      onPlan: (data) => {
+      onPlan: (data: OnPlanData) => {
         if (!mounted) return;
         const msgId = makeId();
         progressMsgIdRef.current = msgId;
-        const steps: BuildStep[] = data.plan.steps.map((s, i) => ({
+        const steps: BuildStep[] = data.plan.steps.map((s: any, i: number) => ({
           id: `step_${i}`,
           description: s.description,
           status: 'pending' as const,
@@ -108,7 +150,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onStep: (data) => {
+      onStep: (data: OnStepData) => {
         if (!mounted) return;
         const msgId = progressMsgIdRef.current;
         if (msgId && stepsRef.current.length > 0) {
@@ -133,7 +175,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onPreview: (data) => {
+      onPreview: (data: OnPreviewData) => {
         if (!mounted) return;
         setPreviewUrl(data.previewUrl);
         setPreviewLoading(true);
@@ -152,7 +194,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onHumanTask: (data) => {
+      onHumanTask: (data: OnHumanTaskData) => {
         if (!mounted) return;
         const task = {
           id: data.id,
@@ -180,7 +222,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onCheckpoint: (data) => {
+      onCheckpoint: (data: OnCheckpointData) => {
         if (!mounted) return;
         updateProject(projectId, {
           checkpointState: data.status as CheckpointState,
@@ -198,7 +240,7 @@ export function useStreamToChat(projectId: string | null) {
         }
       },
 
-      onArtifact: (data) => {
+      onArtifact: (data: OnArtifactData) => {
         if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
@@ -210,7 +252,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onComplete: () => {
+      onComplete: (data: OnCompleteData) => {
         if (!mounted) return;
         // Mark all remaining steps as completed
         const msgId = progressMsgIdRef.current;
@@ -233,7 +275,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onError: (data) => {
+      onError: (data: OnErrorData) => {
         if (!mounted) return;
         updateProject(projectId, { status: 'failed' });
 
@@ -246,7 +288,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onDemoStageReady: (data) => {
+      onDemoStageReady: (data: OnDemoStageReadyData) => {
         if (!mounted) return;
         if (data.previewUrl) {
           setPreviewUrl(data.previewUrl);
@@ -255,7 +297,7 @@ export function useStreamToChat(projectId: string | null) {
         }
       },
 
-      onSecretsMissing: (data) => {
+      onSecretsMissing: (data: OnSecretsMissingData) => {
         if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
@@ -266,7 +308,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onOutput: (data) => {
+      onOutput: (data: OnOutputData) => {
         if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
@@ -277,7 +319,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onStepProgress: (data) => {
+      onStepProgress: (data: OnStepProgressData) => {
         if (!mounted) return;
         let content = data.message || '';
         if (!content) {
@@ -302,7 +344,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onPreviewUpdated: (data) => {
+      onPreviewUpdated: (data: OnPreviewUpdatedData) => {
         if (!mounted) return;
         if (data.previewUrl) {
           const cacheBust = `${data.previewUrl}${data.previewUrl.includes('?') ? '&' : '?'}_t=${Date.now()}`;
@@ -330,7 +372,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onVersionRollback: (data) => {
+      onVersionRollback: (data: OnVersionRollbackData) => {
         if (!mounted) return;
         useStore.getState().setBuildVersion(data.rolledBackTo);
         if (data.previewUrl) {
@@ -349,7 +391,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onVariantsReady: (data) => {
+      onVariantsReady: (data: OnVariantsReadyData) => {
         if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
@@ -361,7 +403,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onIntakePrdReview: (data) => {
+      onIntakePrdReview: (data: OnIntakePrdReviewData) => {
         if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
@@ -378,7 +420,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onIntakeConsultantState: (data) => {
+      onIntakeConsultantState: (data: OnIntakeConsultantStateData) => {
         if (!mounted) return;
         useStore.getState().setConsultantState({
           phase: data.phase as string,
@@ -388,7 +430,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onBuildApprovalRequired: (data) => {
+      onBuildApprovalRequired: (data: OnBuildApprovalRequiredData) => {
         if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
@@ -405,7 +447,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onPhaseCheckpoint: (data) => {
+      onPhaseCheckpoint: (data: OnPhaseCheckpointData) => {
         if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
@@ -424,7 +466,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onThemeSelected: (data) => {
+      onThemeSelected: (data: OnThemeSelectedData) => {
         if (!mounted) return;
         if (data.philosophy) {
           setActiveTheme(data.philosophy as DesignPhilosophy);
@@ -432,7 +474,7 @@ export function useStreamToChat(projectId: string | null) {
         }
       },
 
-      onDeckOutlineReady: (data) => {
+      onDeckOutlineReady: (data: OnDeckOutlineReadyData) => {
         if (!mounted) return;
         useStore.getState().setActiveModule('pitch_deck');
         addMessage(projectId, {
@@ -440,7 +482,7 @@ export function useStreamToChat(projectId: string | null) {
           projectId,
           type: 'progress',
           content: `Deck outline: ${data.outline.length} slides planned`,
-          steps: data.outline.map((s, i) => ({
+          steps: data.outline.map((s: any, i: number) => ({
             id: `slide_${i}`,
             description: `${s.slideType}: ${s.objective}`,
             status: 'pending' as const,
@@ -449,9 +491,9 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onDeckResearchReady: (data) => {
+      onDeckResearchReady: (data: OnDeckResearchReadyData) => {
         if (!mounted) return;
-        const totalCitations = data.research.reduce((sum, r) => sum + r.citations.length, 0);
+        const totalCitations = data.research.reduce((sum: number, r: any) => sum + r.citations.length, 0);
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -461,7 +503,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onDeckSlideDraft: (data) => {
+      onDeckSlideDraft: (data: OnDeckSlideDraftData) => {
         if (!mounted) return;
         const setDeckSlides = useStore.getState().setDeckSlides;
         const current = useStore.getState().deckSlides;
@@ -478,7 +520,7 @@ export function useStreamToChat(projectId: string | null) {
         setDeckSlides(updated);
       },
 
-      onDeckDesignLint: (data) => {
+      onDeckDesignLint: (data: OnDeckDesignLintData) => {
         if (!mounted) return;
         // Store lint results in Zustand so SlidePanel can render lint status indicators
         const setDeckLintResults = useStore.getState().setDeckLintResults;
@@ -488,7 +530,7 @@ export function useStreamToChat(projectId: string | null) {
           requiresInput: data.requiresInput,
         });
         const content = data.requiresInput
-          ? `Design lint found issues that need your input:\n${data.warnings.map((w) => `- ${w}`).join('\n')}`
+          ? `Design lint found issues that need your input:\n${data.warnings.map((w: any) => `- ${w}`).join('\n')}`
           : `Design lint passed.${data.fixesApplied.length > 0 ? ` Auto-fixes applied: ${data.fixesApplied.join(', ')}` : ''}`;
         addMessage(projectId, {
           id: makeId(),
@@ -500,7 +542,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onExportProgress: (data) => {
+      onExportProgress: (data: OnExportProgressData) => {
         if (!mounted) return;
         if (data.percent >= 100) {
           addMessage(projectId, {
@@ -514,7 +556,7 @@ export function useStreamToChat(projectId: string | null) {
         }
       },
 
-      onPdfReady: (data) => {
+      onPdfReady: (data: OnPdfReadyData) => {
         if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
@@ -527,7 +569,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onNarrativeConflicts: (data) => {
+      onNarrativeConflicts: (data: OnNarrativeConflictsData) => {
         if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
@@ -538,7 +580,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onInvestorReportCard: (data) => {
+      onInvestorReportCard: (data: OnInvestorReportCardData) => {
         if (!mounted) return;
         const slideLines = data.slideRatings.map(
           (r: { slide: string; credibility: number; issue: string; recommendation: string }) =>
@@ -565,7 +607,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onPrdOutlineReady: (data) => {
+      onPrdOutlineReady: (data: OnPrdOutlineReadyData) => {
         if (!mounted) return;
         useStore.getState().setActiveModule('prd_studio');
         addMessage(projectId, {
@@ -582,7 +624,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onPrdDraftReady: () => {
+      onPrdDraftReady: (data: OnPrdDraftReadyData) => {
         if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
@@ -594,7 +636,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onScopeRisksReady: (data) => {
+      onScopeRisksReady: (data: OnScopeRisksReadyData) => {
         if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
@@ -605,7 +647,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onPricingReady: (data) => {
+      onPricingReady: (data: OnPricingReadyData) => {
         if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
@@ -616,7 +658,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onFunnelDiagnosisReady: (data) => {
+      onFunnelDiagnosisReady: (data: OnFunnelDiagnosisReadyData) => {
         if (!mounted) return;
         useStore.getState().setActiveModule('growth_lab');
         addMessage(projectId, {
@@ -628,7 +670,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onExperimentPlanReady: (data) => {
+      onExperimentPlanReady: (data: OnExperimentPlanReadyData) => {
         if (!mounted) return;
         useStore.getState().setGrowthData({
           experiments: data.experiments ?? [],
@@ -646,7 +688,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onGrowthLabComplete: (data) => {
+      onGrowthLabComplete: (data: OnGrowthLabCompleteData) => {
         if (!mounted) return;
         useStore.getState().setGrowthData({
           experiments: data.experiments,
@@ -655,7 +697,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onInstrumentationTasksReady: (data) => {
+      onInstrumentationTasksReady: (data: OnInstrumentationTasksReadyData) => {
         if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
@@ -666,7 +708,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onRunbookReady: () => {
+      onRunbookReady: (data: OnRunbookReadyData) => {
         if (!mounted) return;
         useStore.getState().setActiveModule('deploy_operate');
         addMessage(projectId, {
@@ -679,7 +721,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onOperateComplete: (data) => {
+      onOperateComplete: (data: OnOperateCompleteData) => {
         if (!mounted) return;
         useStore.getState().setOperateData({
           runbookId: data.runbookId,
@@ -700,7 +742,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onDeployPlanReady: (data) => {
+      onDeployPlanReady: (data: OnDeployPlanReadyData) => {
         if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
@@ -711,7 +753,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onOpsChecksReady: (data) => {
+      onOpsChecksReady: (data: OnOpsChecksReadyData) => {
         if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
@@ -722,7 +764,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onPlanReview: (data) => {
+      onPlanReview: (data: OnPlanReviewData) => {
         if (!mounted) return;
         addMessage(projectId, {
           id: `plan_review_${Date.now()}`,
