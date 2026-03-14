@@ -2,10 +2,20 @@ import { TaskOrchestrator } from './orchestrator/TaskOrchestrator';
 import { CollaborationDO } from './collaboration-do';
 import type { AppEnv, GoalType } from './env';
 import { parseAllowedOrigins, resolveAllowedOrigin } from './env';
+import {
+  CORS_METHODS,
+  CORS_HEADERS,
+  withCors,
+  json,
+  readJsonBody,
+  API_BASE_FROM_REQUEST,
+  resolveAnalyticsWindow,
+} from './utils/response';
 import { handleStage2Route } from './stage2/routes';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { createStripeService } from './stripe-service';
 import { generateShareToken, hashViewer, isExpired, detectForwarded } from './share-links';
+import { encryptSecret, decryptSecret, importSecretsKey, bytesToBase64, base64ToBytes } from './crypto/secrets';
 import type { ShareLinkRow } from './share-links';
 import type { SlideSpec } from './presentations/types';
 import {
@@ -45,14 +55,14 @@ import {
   getAgentSubscription,
   type AgentPlanType,
 } from '../../features/payments/backend/agent-billing';
+// Observability — structured event logging to D1
+import { logMetric, logSandboxEvent, logSecretAuditEvent } from './observability/metrics';
 
 export type Env = AppEnv;
 
 export { TaskOrchestrator, CollaborationDO };
 
-const CORS_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
-const CORS_HEADERS =
-  'Content-Type, Authorization, x-user-id, cf-access-authenticated-user-email, cf-access-jwt-assertion';
+// CORS constants, response helpers, and request utilities are now in ./utils/response.ts
 
 interface RequestContext {
   userId: string;
@@ -5642,109 +5652,11 @@ async function handleVideoGenerate(
 // Note: Legacy getPlan() removed — all plan checks now go through getBillingAccess()
 // which supports internal bypass and admin override.
 
-function withCors(request: Request, env: Env, response: Response): Response {
-  const headers = new Headers(response.headers);
-  const origin = request.headers.get('Origin');
-  const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
-  const resolvedOrigin = resolveAllowedOrigin(origin, allowedOrigins);
+// withCors, json, readJsonBody, API_BASE_FROM_REQUEST, resolveAnalyticsWindow
+// extracted to ./utils/response.ts
 
-  headers.set('Access-Control-Allow-Origin', resolvedOrigin || '*');
-
-  headers.set('Vary', 'Origin');
-  headers.set('Access-Control-Allow-Methods', CORS_METHODS);
-  headers.set('Access-Control-Allow-Headers', CORS_HEADERS);
-
-  return new Response(response.body, { status: response.status, headers });
-}
-
-function json(request: Request, env: Env, data: unknown, status = 200): Response {
-  return withCors(
-    request,
-    env,
-    new Response(JSON.stringify(data), {
-      status,
-      headers: { 'Content-Type': 'application/json' },
-    })
-  );
-}
-
-function API_BASE_FROM_REQUEST(request: Request): string {
-  const url = new URL(request.url);
-  return `${url.protocol}//${url.host}`;
-}
-
-function resolveAnalyticsWindow(
-  request: Request
-): { ok: true; from: string; to: string } | { ok: false; error: string } {
-  const params = new URL(request.url).searchParams;
-  const fromRaw = params.get('from');
-  const toRaw = params.get('to');
-  const to = toRaw ? new Date(toRaw) : new Date();
-  const from = fromRaw ? new Date(fromRaw) : new Date(to.getTime() - 7 * 24 * 60 * 60 * 1000);
-  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
-    return { ok: false, error: 'from/to must be valid ISO timestamps' };
-  }
-  if (from.getTime() > to.getTime()) {
-    return { ok: false, error: 'from must be less than or equal to to' };
-  }
-  return { ok: true, from: from.toISOString(), to: to.toISOString() };
-}
-
-async function readJsonBody<T>(request: Request): Promise<T> {
-  try {
-    return (await request.json()) as T;
-  } catch {
-    throw new Error('Invalid JSON request body');
-  }
-}
-
-async function encryptSecret(
-  plaintext: string,
-  env: Env
-): Promise<{ ciphertext: string; iv: string }> {
-  const key = await importSecretsKey(env);
-  const ivBytes = crypto.getRandomValues(new Uint8Array(12));
-  const encoded = new TextEncoder().encode(plaintext);
-  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: ivBytes }, key, encoded);
-  return {
-    ciphertext: bytesToBase64(new Uint8Array(encrypted)),
-    iv: bytesToBase64(ivBytes),
-  };
-}
-
-export async function decryptSecret(
-  ciphertext: string,
-  iv: string,
-  env: Env
-): Promise<string> {
-  const key = await importSecretsKey(env);
-  const cipherBytes = base64ToBytes(ciphertext);
-  const ivBytes = base64ToBytes(iv);
-  const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ivBytes }, key, cipherBytes);
-  return new TextDecoder().decode(decrypted);
-}
-
-async function importSecretsKey(env: Env): Promise<CryptoKey> {
-  if (!env.SECRETS_ENCRYPTION_KEY) {
-    throw new Error('Missing SECRETS_ENCRYPTION_KEY');
-  }
-  const raw = new TextEncoder().encode(env.SECRETS_ENCRYPTION_KEY);
-  const digest = await crypto.subtle.digest('SHA-256', raw);
-  return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (const b of bytes) binary += String.fromCharCode(b);
-  return btoa(binary);
-}
-
-function base64ToBytes(input: string): Uint8Array {
-  const binary = atob(input);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
+// Crypto helpers (encryptSecret, decryptSecret, importSecretsKey, bytesToBase64, base64ToBytes)
+// extracted to ./crypto/secrets.ts
 
 async function resolveTaskAccess(
   env: Env,
@@ -6190,81 +6102,7 @@ function parseJson<T>(raw: string, fallback: T): T {
   }
 }
 
-async function logMetric(
-  env: Env,
-  metricName: string,
-  metricValue: number,
-  dimensions: Record<string, unknown>
-): Promise<void> {
-  try {
-    await env.DB.prepare(
-      'INSERT INTO operational_metrics (id, metric_name, metric_value, dimensions_json, created_at) VALUES (?, ?, ?, ?, ?)'
-    )
-      .bind(
-        `met_${crypto.randomUUID().slice(0, 12)}`,
-        metricName,
-        metricValue,
-        JSON.stringify(dimensions),
-        new Date().toISOString()
-      )
-      .run();
-  } catch (error) {
-    console.warn('metric_log_failed', { metricName, error: error instanceof Error ? error.message : String(error) });
-  }
-}
-
-async function logSandboxEvent(
-  env: Env,
-  userId: string,
-  sandboxId: string | null,
-  eventName: string,
-  status: string,
-  details: Record<string, unknown>
-): Promise<void> {
-  try {
-    await env.DB.prepare(
-      `INSERT INTO sandbox_lifecycle_events (id, sandbox_id, user_id, event_name, status, details_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    )
-      .bind(
-        `sbe_${crypto.randomUUID().slice(0, 12)}`,
-        sandboxId,
-        userId,
-        eventName,
-        status,
-        JSON.stringify(details),
-        new Date().toISOString()
-      )
-      .run();
-  } catch (error) {
-    console.warn('sandbox_event_log_failed', { eventName, error: error instanceof Error ? error.message : String(error) });
-  }
-}
-
-async function logSecretAuditEvent(
-  env: Env,
-  userId: string,
-  provider: string,
-  action: 'upserted' | 'deleted',
-  metadata: Record<string, unknown>
-): Promise<void> {
-  try {
-    await env.DB.prepare(
-      'INSERT INTO secret_audit_events (id, user_id, provider, action, metadata_json, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-    )
-      .bind(
-        `sau_${crypto.randomUUID().slice(0, 12)}`,
-        userId,
-        provider,
-        action,
-        JSON.stringify(metadata),
-        new Date().toISOString()
-      )
-      .run();
-  } catch (error) {
-    console.warn('secret_audit_log_failed', { provider, action, error: error instanceof Error ? error.message : String(error) });
-  }
-}
+// logMetric, logSandboxEvent, logSecretAuditEvent — imported from ./observability/metrics
 
 // ============================================================
 // M9.2 — Automation Agent handlers
