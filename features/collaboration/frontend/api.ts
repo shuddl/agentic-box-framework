@@ -9,33 +9,25 @@
 
 import { resolveApiBase } from '@/lib/api-base';
 
+// Types imported from shared module — single source of truth
+import type {
+  TaskCollaborator,
+  TaskCollaboratorInvite,
+  ListCollaboratorsResult,
+  ListInvitesResult,
+  CreateInvitePayload,
+  RemoveCollaboratorResult,
+  RevokeInviteResult,
+  JoinSessionResult,
+  LeaveSessionResult,
+  ListSessionsResult,
+} from '../shared/types';
+
+// Re-export types so existing consumers (CollaborationModal.tsx) continue to work
+export type { TaskCollaborator, TaskCollaboratorInvite };
+
 const API_BASE = resolveApiBase(process.env.NEXT_PUBLIC_API_URL);
 const USER_ID = process.env.NEXT_PUBLIC_DEV_USER_ID || 'owner';
-
-// -------------------------------------------------------------------------
-// Types
-// -------------------------------------------------------------------------
-
-export interface TaskCollaborator {
-  id: string;
-  taskId: string;
-  userId: string;
-  role: 'viewer' | 'editor';
-  createdAt: string;
-}
-
-export interface TaskCollaboratorInvite {
-  id: string;
-  taskId: string;
-  invitedByUserId: string;
-  inviteeUserId: string;
-  role: 'viewer' | 'editor';
-  status: 'pending' | 'accepted' | 'revoked' | 'expired';
-  note?: string | null;
-  createdAt: string;
-  expiresAt?: string | null;
-  respondedAt?: string | null;
-}
 
 // -------------------------------------------------------------------------
 // Internal fetch helper
@@ -73,14 +65,14 @@ async function collabRequest<T>(path: string, options: RequestInit = {}): Promis
 
 export function listTaskCollaborators(
   taskId: string
-): Promise<{ collaborators: TaskCollaborator[] }> {
+): Promise<ListCollaboratorsResult> {
   return collabRequest(`/api/tasks/${taskId}/collaborators`);
 }
 
 export function removeTaskCollaborator(
   taskId: string,
   userId: string
-): Promise<{ taskId: string; userId: string; removed: boolean }> {
+): Promise<RemoveCollaboratorResult> {
   return collabRequest(`/api/tasks/${taskId}/collaborators/${encodeURIComponent(userId)}`, {
     method: 'DELETE',
   });
@@ -92,13 +84,13 @@ export function removeTaskCollaborator(
 
 export function listTaskCollaboratorInvites(
   taskId: string
-): Promise<{ invites: TaskCollaboratorInvite[] }> {
+): Promise<ListInvitesResult> {
   return collabRequest(`/api/tasks/${taskId}/collaborators/invites`);
 }
 
 export function createTaskCollaboratorInvite(
   taskId: string,
-  payload: { inviteeUserId: string; role: 'viewer' | 'editor'; note?: string; expiresInHours?: number }
+  payload: CreateInvitePayload
 ): Promise<TaskCollaboratorInvite> {
   return collabRequest(`/api/tasks/${taskId}/collaborators/invites`, {
     method: 'POST',
@@ -109,9 +101,50 @@ export function createTaskCollaboratorInvite(
 export function revokeTaskCollaboratorInvite(
   taskId: string,
   inviteId: string
-): Promise<{ id: string; revoked: boolean }> {
+): Promise<RevokeInviteResult> {
   return collabRequest(
     `/api/tasks/${taskId}/collaborators/invites/${encodeURIComponent(inviteId)}/revoke`,
     { method: 'POST' }
   );
+}
+
+// -------------------------------------------------------------------------
+// Collaboration Sessions (REST-backed join/leave/list)
+// -------------------------------------------------------------------------
+
+/**
+ * List active collaboration sessions for a task. This is the REST
+ * counterpart to the CollaborationDO's WebSocket presence — backed
+ * by D1 for persistence across page reloads and reconnects.
+ */
+export function listCollabSessions(
+  taskId: string
+): Promise<ListSessionsResult> {
+  return collabRequest(`/api/collab/${taskId}/collaborators`);
+}
+
+/**
+ * Join a collaboration session. Idempotent — re-joining updates the
+ * existing session to 'active' status.
+ */
+export function joinCollabSession(
+  taskId: string,
+  section?: string | null
+): Promise<JoinSessionResult> {
+  return collabRequest(`/api/collab/${taskId}/join`, {
+    method: 'POST',
+    body: JSON.stringify({ section: section ?? null }),
+  });
+}
+
+/**
+ * Leave a collaboration session. Marks the session as 'disconnected'
+ * in D1 but does not delete the row (allows re-join detection).
+ */
+export function leaveCollabSession(
+  taskId: string
+): Promise<LeaveSessionResult> {
+  return collabRequest(`/api/collab/${taskId}/leave`, {
+    method: 'POST',
+  });
 }

@@ -18,17 +18,11 @@
 
 import { useState, useRef, useCallback, DragEvent, ChangeEvent } from 'react';
 import { resolveApiBase } from '@/lib/api-base';
+import type { UploadedFile } from '../shared/types';
+import { MAX_UPLOAD_SIZE_MB, DEFAULT_ACCEPTED_TYPES } from '../shared/types';
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-export interface UploadedFile {
-  name: string;
-  url: string;
-  type: string;
-  size: number;
-}
+// Re-export so existing consumers that import UploadedFile from here keep working.
+export type { UploadedFile };
 
 export interface FileUploaderProps {
   onUpload: (file: UploadedFile) => void;
@@ -53,8 +47,8 @@ type UploadState = 'idle' | 'dragging' | 'uploading' | 'success' | 'error';
 // Constants
 // ---------------------------------------------------------------------------
 
-const DEFAULT_ACCEPT = 'image/*,.pdf,.csv,.zip,.txt,.md';
-const DEFAULT_MAX_MB = 50;
+const DEFAULT_ACCEPT = DEFAULT_ACCEPTED_TYPES;
+const DEFAULT_MAX_MB = MAX_UPLOAD_SIZE_MB;
 const API_BASE = resolveApiBase(process.env.NEXT_PUBLIC_API_URL);
 
 // Fake progress duration in ms — gives visual feedback without real XHR progress
