@@ -5,33 +5,17 @@
  *
  * Assumptions:
  *   - GET /api/email/preferences returns { build_complete, build_failed, daily_summary }
- *     as booleans. If the endpoint doesn't exist yet (route not wired in index.ts),
- *     the component degrades to showing defaults.
+ *     as booleans. The component degrades to defaults if the fetch fails.
  *   - PATCH /api/email/preferences accepts a partial body of the same shape.
  *   - Auth token is passed as Authorization: Bearer header, obtained from
  *     sessionStorage key "agentbox_token" (matching existing patterns in api.ts).
- *
- * TODO: Wire GET /api/email/preferences in index.ts (backend route not yet registered).
- * TODO: Wire PATCH /api/email/preferences in index.ts.
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import type { NotificationPreferences } from '../shared/types';
+import { DEFAULT_NOTIFICATION_PREFERENCES } from '../shared/types';
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-interface NotificationPreferences {
-  build_complete: boolean;
-  build_failed: boolean;
-  daily_summary: boolean;
-}
-
-const DEFAULT_PREFS: NotificationPreferences = {
-  build_complete: true,
-  build_failed: true,
-  daily_summary: false,
-};
+const DEFAULT_PREFS: NotificationPreferences = DEFAULT_NOTIFICATION_PREFERENCES;
 
 const LABELS: Record<keyof NotificationPreferences, { title: string; description: string }> = {
   build_complete: {
@@ -61,8 +45,6 @@ function getAuthHeader(): Record<string, string> {
 }
 
 async function fetchPreferences(): Promise<NotificationPreferences> {
-  // TODO: This endpoint must be registered in backend/src/index.ts as
-  //       GET /api/email/preferences before this call will succeed.
   const res = await fetch('/api/email/preferences', {
     headers: { ...getAuthHeader() },
   });
@@ -74,8 +56,6 @@ async function patchPreferences(
   key: keyof NotificationPreferences,
   value: boolean,
 ): Promise<void> {
-  // TODO: This endpoint must be registered in backend/src/index.ts as
-  //       PATCH /api/email/preferences before this call will succeed.
   const res = await fetch('/api/email/preferences', {
     method: 'PATCH',
     headers: {
