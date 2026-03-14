@@ -7,42 +7,15 @@
  *   - Only admin users reach this panel (access control enforced by the parent page/route).
  *   - GET /api/admin/jobs/stats returns { pending, running, completed, failed } as numbers.
  *   - GET /api/admin/jobs returns an array of job objects (see JobRow below).
- *   - Both endpoints are NOT yet wired in index.ts; the panel mocks them with static data
- *     and degrades gracefully when the fetch fails.
  *   - Auth token lives in sessionStorage key "agentbox_token" (matches existing api.ts pattern).
  *   - Auto-refresh interval is 30 seconds.
- *
- * TODO: Register GET /api/admin/jobs/stats in backend/src/index.ts (calls getJobStats from job-queue.ts).
- * TODO: Register GET /api/admin/jobs       in backend/src/index.ts (calls listJobs from job-queue.ts).
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import type { JobStatus, JobRow, JobStats } from '../shared/types';
 
 // ---------------------------------------------------------------------------
-// Types (mirrors Job interface in job-queue.ts — kept local to avoid bundling backend)
-// ---------------------------------------------------------------------------
-
-type JobStatus = 'pending' | 'running' | 'completed' | 'failed';
-
-interface JobRow {
-  id: string;
-  type: string;
-  userId: string;
-  status: JobStatus;
-  createdAt: string;   // ISO string
-  ranAt: string | null;
-  error: string | null;
-}
-
-interface JobStats {
-  pending: number;
-  running: number;
-  completed: number;
-  failed: number;
-}
-
-// ---------------------------------------------------------------------------
-// Static fallbacks (used while endpoints are not yet wired)
+// Static fallbacks (used when fetch fails)
 // ---------------------------------------------------------------------------
 
 const MOCK_STATS: JobStats = { pending: 0, running: 0, completed: 0, failed: 0 };
@@ -119,7 +92,7 @@ export default function JobsPanel() {
         setStats(data);
       }
     } catch {
-      // Endpoint not wired yet — keep mock zeros
+      // Keep mock zeros on fetch failure
     }
 
     // Fetch recent jobs — degrade to empty list if endpoint not yet registered
@@ -130,7 +103,7 @@ export default function JobsPanel() {
         setJobs(data);
       }
     } catch {
-      // Endpoint not wired yet — keep empty list
+      // Keep empty list on fetch failure
     }
 
     setLastRefreshed(new Date());

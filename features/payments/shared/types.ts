@@ -25,6 +25,16 @@ export interface PlanDef {
   features: string[];
 }
 
+export type AgentPlanType = 'agent_lite' | 'agent_standard' | 'agent_power';
+
+export interface AgentPlanDef {
+  label: string;
+  priceCents: number;
+  runsPerDay: number;
+  llmAllowed: boolean;
+  description: string;
+}
+
 export const PLANS: Record<PlanId, PlanDef> = {
   free: {
     name: 'Free',

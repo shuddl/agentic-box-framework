@@ -16,12 +16,8 @@
 type D1 = any;
 
 import Stripe from 'stripe';
-
-// ---------------------------------------------------------------------------
-// Plan identifiers (kept for type compatibility with billing access checks)
-// ---------------------------------------------------------------------------
-
-export type PlanId = 'free' | 'pro' | 'team';
+import type { PlanId } from '../shared/types';
+export type { PlanId };
 
 // ---------------------------------------------------------------------------
 // Row type (mirrors 028_subscriptions.sql)
