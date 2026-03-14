@@ -11,7 +11,7 @@ export type {
   PriceType,
   ListListingsOptions,
   ListListingsResult,
-} from './api';
+} from '../shared/types';
 
 export { MarketplaceApiError, listListings, getListing, installListing, getUserInstalls } from './api';
 

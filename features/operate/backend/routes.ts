@@ -30,48 +30,23 @@ export interface D1PreparedStatement {
   run(): Promise<{ success: boolean; meta: Record<string, unknown> }>;
 }
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+// ─── Types (re-exported from shared contract) ─────────────────────────────────
 
-export interface RunbookDeployChecklistItem {
-  phase: string;
-  description: string;
-  command?: string;
-  verifyCommand?: string;
-}
+import type {
+  RunbookDeployChecklistItem,
+  RunbookIncidentPlaybook,
+  RunbookSlo,
+  RunbookAlertRoute,
+  OperateRunbook,
+} from '../shared/types';
 
-export interface RunbookIncidentPlaybook {
-  scenario: string;
-  detect: string;
-  diagnose: string;
-  mitigate: string;
-  escalate: string;
-  postIncident: string;
-}
-
-export interface RunbookSlo {
-  metric: string;
-  target: number;
-  unit: string;
-  window: string;
-}
-
-export interface RunbookAlertRoute {
-  channel: string;
-  configured: boolean;
-  target: string;
-}
-
-export interface OperateRunbook {
-  id: string;
-  task_id: string;
-  runbook_markdown: string | null;
-  deployment_checklist: RunbookDeployChecklistItem[] | null;
-  incident_playbooks: RunbookIncidentPlaybook[] | null;
-  slos: RunbookSlo[] | null;
-  alert_routes: RunbookAlertRoute[] | null;
-  last_generated_at: string | null;
-  created_at: string;
-}
+export type {
+  RunbookDeployChecklistItem,
+  RunbookIncidentPlaybook,
+  RunbookSlo,
+  RunbookAlertRoute,
+  OperateRunbook,
+};
 
 // Raw D1 row shape — all JSON columns come back as strings
 interface D1RunbookRow {

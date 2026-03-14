@@ -13,32 +13,12 @@
  */
 
 import { resolveApiBase } from '@/lib/api-base';
+import type { GrowthExperiment } from '../shared/types';
+
+export type { GrowthExperiment };
 
 const API_BASE = resolveApiBase(process.env.NEXT_PUBLIC_API_URL);
 const USER_ID = process.env.NEXT_PUBLIC_DEV_USER_ID ?? 'owner';
-
-// ---------------------------------------------------------------------------
-// Shared types (mirrored from features/growth/backend/routes.ts)
-// ---------------------------------------------------------------------------
-
-export interface GrowthExperiment {
-  id: string;
-  task_id: string;
-  experiment_index: number;
-  title: string;
-  hypothesis: string | null;
-  metric: string | null;
-  target_value: string | null;
-  baseline_value: string | null;
-  impact: number | null;
-  confidence: number | null;
-  ease: number | null;
-  ice_score: number | null;
-  /** 'backlog' | 'running' | 'complete' */
-  status: string;
-  ad_kit_json: string | null;
-  created_at: string;
-}
 
 export class GrowthApiError extends Error {
   status: number;

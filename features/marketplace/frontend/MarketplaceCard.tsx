@@ -18,7 +18,7 @@
  */
 
 import { useState } from 'react';
-import type { MarketplaceListing, MarketplaceCategory } from './api';
+import type { MarketplaceListing, MarketplaceCategory } from '../shared/types';
 
 // ---------------------------------------------------------------------------
 // Category badge config

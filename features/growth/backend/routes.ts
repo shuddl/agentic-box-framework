@@ -20,6 +20,10 @@
  *     scoped to the authenticated user's task (enforced by the Wave 3B HTTP handler).
  */
 
+import type { GrowthExperiment } from '../shared/types';
+
+export type { GrowthExperiment };
+
 // NOTE: D1Database is declared inline to avoid a cross-package import from
 // @cloudflare/workers-types, which is a devDependency of backend/ only.
 // This keeps the feature folder self-contained and testable without the Workers runtime.
@@ -32,28 +36,6 @@ export interface D1PreparedStatement {
   first<T = Record<string, unknown>>(): Promise<T | null>;
   all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
   run(): Promise<{ success: boolean; meta: Record<string, unknown> }>;
-}
-
-// ---------------------------------------------------------------------------
-// Public types
-// ---------------------------------------------------------------------------
-
-export interface GrowthExperiment {
-  id: string;
-  task_id: string;
-  experiment_index: number;
-  title: string;
-  hypothesis: string | null;
-  metric: string | null;
-  target_value: string | null;
-  baseline_value: string | null;
-  impact: number | null;
-  confidence: number | null;
-  ease: number | null;
-  ice_score: number | null;
-  status: string;
-  ad_kit_json: string | null;
-  created_at: string;
 }
 
 // ---------------------------------------------------------------------------

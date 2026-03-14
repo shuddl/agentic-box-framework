@@ -27,30 +27,18 @@
  */
 
 // ---------------------------------------------------------------------------
-// Shared types
+// Shared types — imported from single source of truth
 // ---------------------------------------------------------------------------
 
-export type MarketplaceCategory = 'build' | 'grow' | 'operate' | 'utility';
-export type PriceType = 'free' | 'per_use' | 'subscription';
+import type {
+  MarketplaceCategory,
+  MarketplaceListing,
+  PriceType,
+  ListListingsOptions as SharedListListingsOptions,
+  ListListingsResult,
+} from '../shared/types';
 
-export interface MarketplaceListing {
-  id: string;
-  creatorUserId: string;
-  name: string;
-  slug: string;
-  tagline: string;
-  description: string;
-  category: MarketplaceCategory;
-  iconEmoji: string;
-  priceType: PriceType;
-  priceCents: number;
-  installCount: number;
-  isFeatured: boolean;
-  isPublished: boolean;
-  tags: string[];
-  createdAt: string;
-  updatedAt: string;
-}
+export type { MarketplaceCategory, PriceType, MarketplaceListing, ListListingsResult };
 
 interface RawListingRow {
   id: string;
@@ -117,17 +105,9 @@ function randomId(len = 16): string {
 // listListings — GET /api/marketplace/listings
 // ---------------------------------------------------------------------------
 
-export interface ListListingsOptions {
-  category?: string;
-  q?: string;
-  limit: number;
-  offset: number;
-}
-
-export interface ListListingsResult {
-  listings: MarketplaceListing[];
-  total: number;
-}
+/** Backend requires limit & offset to be provided (caller supplies defaults). */
+export type ListListingsOptions = Required<Pick<SharedListListingsOptions, 'limit' | 'offset'>> &
+  Omit<SharedListListingsOptions, 'limit' | 'offset'>;
 
 export async function listListings(
   db: D1Database,

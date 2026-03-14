@@ -14,42 +14,18 @@
  */
 
 // ---------------------------------------------------------------------------
-// Shared types (mirrored from backend/routes.ts for frontend use)
+// Shared types — imported from single source of truth
 // ---------------------------------------------------------------------------
 
-export type MarketplaceCategory = 'build' | 'grow' | 'operate' | 'utility';
-export type PriceType = 'free' | 'per_use' | 'subscription';
+import type {
+  MarketplaceCategory,
+  PriceType,
+  MarketplaceListing,
+  ListListingsOptions,
+  ListListingsResult,
+} from '../shared/types';
 
-export interface MarketplaceListing {
-  id: string;
-  creatorUserId: string;
-  name: string;
-  slug: string;
-  tagline: string;
-  description: string;
-  category: MarketplaceCategory;
-  iconEmoji: string;
-  priceType: PriceType;
-  priceCents: number;
-  installCount: number;
-  isFeatured: boolean;
-  isPublished: boolean;
-  tags: string[];
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface ListListingsOptions {
-  category?: string;
-  q?: string;
-  limit?: number;
-  offset?: number;
-}
-
-export interface ListListingsResult {
-  listings: MarketplaceListing[];
-  total: number;
-}
+export type { MarketplaceCategory, PriceType, MarketplaceListing, ListListingsOptions, ListListingsResult };
 
 // ---------------------------------------------------------------------------
 // Error class

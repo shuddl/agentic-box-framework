@@ -16,42 +16,13 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
-
-// ---------------------------------------------------------------------------
-// Types — mirrors the actual backend admin.ts response shapes
-// ---------------------------------------------------------------------------
-
-interface AdminStats {
-  totalApps: number;
-  publishedApps: number;
-  totalUsers: number;
-  activeLastWeek: number;
-}
-
-interface AdminUserRow {
-  user_id: string;
-  app_count: number;
-  last_active: string;
-}
-
-interface AdminAppRow {
-  id: string;
-  user_id: string;
-  status: string;
-  goal_type: string | null;
-  created_at: string;
-  updated_at: string;
-  preview_url: string | null;
-}
-
-interface AdminErrorRow {
-  task_id: string;
-  message: string;
-  stack: string;
-  created_at: string;
-}
-
-type Tab = 'overview' | 'users' | 'apps' | 'errors';
+import type {
+  AdminStats,
+  AdminUserRow,
+  AdminAppRow,
+  AdminErrorRow,
+  Tab,
+} from '../shared/types';
 
 // ---------------------------------------------------------------------------
 // Auth helper — reads Clerk token from sessionStorage if available,

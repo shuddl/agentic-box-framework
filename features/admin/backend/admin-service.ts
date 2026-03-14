@@ -14,6 +14,17 @@
  *   - D1Database is typed as `any` here; results are cast to concrete row types.
  */
 
+import type {
+  AdminStats,
+  AdminUserRow,
+  AdminUsersResult,
+  AdminTaskRow,
+  AdminTasksResult,
+} from '../shared/types';
+
+// Re-export so existing consumers that import from this file keep working.
+export type { AdminStats, AdminUserRow, AdminUsersResult, AdminTaskRow, AdminTasksResult };
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type D1Database = any;
 
@@ -38,15 +49,6 @@ export function isAdmin(env: { ADMIN_USER_IDS?: string }, userId: string): boole
 // ---------------------------------------------------------------------------
 // Stats
 // ---------------------------------------------------------------------------
-
-export interface AdminStats {
-  totalUsers: number;
-  totalTasks: number;
-  tasksToday: number;
-  totalBuilds: number;
-  activeSubscriptions: number;
-  totalRevenueCents: number;
-}
 
 /**
  * Returns platform-level aggregate metrics for the admin dashboard.
@@ -92,18 +94,6 @@ export async function getAdminStats(db: D1Database): Promise<AdminStats> {
 // User list
 // ---------------------------------------------------------------------------
 
-export interface AdminUserRow {
-  userId: string;
-  taskCount: number;
-  plan: string;
-  createdAt: string;
-}
-
-export interface AdminUsersResult {
-  users: AdminUserRow[];
-  total: number;
-}
-
 /**
  * Lists all users ordered by most recently active, with their task count and plan.
  * Performs a LEFT JOIN to subscriptions to include plan info (falls back to 'free').
@@ -142,19 +132,6 @@ export async function listAdminUsers(
 // ---------------------------------------------------------------------------
 // Task list
 // ---------------------------------------------------------------------------
-
-export interface AdminTaskRow {
-  id: string;
-  userId: string;
-  status: string;
-  goalType: string;
-  createdAt: string;
-}
-
-export interface AdminTasksResult {
-  tasks: AdminTaskRow[];
-  total: number;
-}
 
 /**
  * Lists all tasks across all users, with optional status filter.
