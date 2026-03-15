@@ -726,46 +726,24 @@ export class TaskOrchestrator extends DurableObject {
               // Fall through to build approval / execution below
             }
 
-            // ── Build approval checkpoint (skip if already approved after rehydration) ──
-            const alreadyBuildApproved = this.state.intakeState?.buildApproved === true;
-            let buildAction = alreadyBuildApproved ? 'build_approve' : '';
-            while (buildAction !== 'build_approve') {
-              this.broadcast('build_approval_required', {
-                plan: this.state.plan,
-                totalSteps: this.state.totalSteps,
-                cycle,
-                maxCycles,
-                message: `Plan ready with ${this.state.plan!.steps.length} steps. Approve to start building, or revise.`,
-              });
-              this.state.checkpointState = 'awaiting_input';
-              await this.persist();
-              buildAction = await this.waitForIntakeAction(['build_approve', 'build_revise']);
-              if (this.aborted) throw new Error('Task cancelled');
-
-              if (buildAction === 'build_revise') {
-                this.broadcast('status', {
-                  status: 'planning',
-                  message: 'Revising plan based on your feedback...',
-                  stepNumber: 0,
-                  totalSteps: 0,
-                  activePhase: 'define' as Phase,
-                  checkpointState: 'running' as CheckpointState,
-                });
-                const revisedPlan = await this.plan(cycle, retryContext);
-                this.state.plan = revisedPlan;
-                this.state.totalSteps = revisedPlan.steps.length;
-                this.broadcast('plan', {
-                  plan: revisedPlan,
-                  totalSteps: this.state.totalSteps,
-                  cycle,
-                  maxCycles,
-                });
-                await this.persist();
-              }
+            // ── Build auto-approved ──────────────────────────────────
+            // PRD approval is the only gate. Once the plan is generated,
+            // build starts immediately — no second approval step.
+            console.log('build_auto_approved', { taskId: this.state.taskId, steps: this.state.plan!.steps.length });
+            if (this.state.intakeState) {
+              this.state.intakeState.buildApproved = true;
             }
             this.state.checkpointState = 'running';
+            this.broadcast('status', {
+              status: 'building',
+              message: `Building your project (${this.state.plan!.steps.length} steps)...`,
+              stepNumber: 0,
+              totalSteps: this.state.totalSteps,
+              activePhase: 'build' as Phase,
+              checkpointState: 'running' as CheckpointState,
+            });
             await this.persist();
-            // ── End build approval checkpoint ─────────────────────────
+            // ── End build auto-approve ─────────────────────────────
 
             await this.runExecutionCycle(cycle);
 
@@ -1915,9 +1893,11 @@ Respond ONLY with JSON (no markdown fences):
         newAssumptions: Array.isArray(parsed.newAssumptions) ? (parsed.newAssumptions as string[]) : [],
       };
     } catch {
+      // On parse failure, default to ready — don't trap users in the loop.
+      // Better to build from a slightly ambiguous prompt than to never build.
       return {
-        message: "Tell me more about what you're building — what problem does it solve?",
-        readyForPrd: false,
+        message: "Got it — I have enough to get started. Building your plan now.",
+        readyForPrd: true,
         newAssumptions: [],
       };
     }
@@ -2838,7 +2818,9 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     await this.persist();
 
     // ── Conversational consultative intake ──────────────────────────────────
-    // Every request goes through natural conversation — no form questions.
+    // Detailed prompts (ambiguityScore ≤ 2) skip conversation and go straight
+    // to PRD generation. Otherwise, a short conversation (max 3 turns) gathers
+    // high-signal requirements before making assumptions and building.
 
     // Initialize conversational state
     intake.consultantPhase = intake.consultantPhase || 'GREET';
@@ -2846,6 +2828,17 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     intake.extractedRequirements = intake.extractedRequirements || {};
     intake.assumptions = intake.assumptions || [];
     intake.prdVersion = intake.prdVersion || 0;
+
+    // ── Fast-track: skip conversation for clear, detailed prompts ──
+    const isDetailedPrompt = classification.ambiguityScore <= 2;
+    if (isDetailedPrompt && intake.consultantPhase === 'GREET') {
+      console.log('intake_fast_track', { taskId: this.state.taskId, ambiguity: classification.ambiguityScore });
+      this.broadcast('output', {
+        content: `Got it — your request is clear. Building your plan now.`,
+      });
+      intake.consultantPhase = 'PRD_DRAFT';
+      await this.persist();
+    }
 
     // Phase GREET: Send initial greeting + high-signal opening questions
     if (intake.consultantPhase === 'GREET') {
@@ -2868,8 +2861,8 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
       console.log('intake_conversational_greet', { taskId: this.state.taskId });
     }
 
-    // Discovery/Converge loop
-    const MAX_TURNS = 10;
+    // Discovery/Converge loop — max 3 turns, then make assumptions and build
+    const MAX_TURNS = 3;
     let turnCount = intake.transcript.filter((t) => t.role === 'user').length;
 
     while (
@@ -2950,14 +2943,9 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
         phase: intake.consultantPhase,
       });
 
-      // Transition logic
+      // Transition logic — after first user reply, if consultant says ready, go to PRD
       if (consultantResponse.readyForPrd) {
-        if (intake.consultantPhase === 'DISCOVER') {
-          intake.consultantPhase = 'CONVERGE';
-          // Continue loop — CONVERGE gives one more exchange to confirm
-        } else {
-          intake.consultantPhase = 'PRD_DRAFT';
-        }
+        intake.consultantPhase = 'PRD_DRAFT';
       }
     }
 
