@@ -92,6 +92,8 @@ import {
 } from '../../features/payments/backend/agent-billing';
 // Observability — structured event logging to D1
 import { logMetric, logSandboxEvent, logSecretAuditEvent } from './observability/metrics';
+// Smoke test runner — used by POST /api/admin/smoke-test
+import { runSmokeTests } from '../../features/smoke-test/backend/smoke-test-runner';
 // Observability — structured metrics (platform_metrics table, migration 040)
 import { queryMetrics, queryMetricTimeSeries } from './observability/structured-metrics';
 
@@ -963,6 +965,25 @@ export default {
         const results = await verifyPendingDomains(env.DB as D1Database);
         console.log('admin_verify_domains', { userId: requestContext.userId, ...results });
         return json(request, env, results);
+      }
+
+      // -----------------------------------------------------------------------
+      // Smoke test — POST /api/admin/smoke-test
+      // Runs all health checks against the current deployment and returns a
+      // SmokeTestReport JSON payload. Admin-only.
+      // -----------------------------------------------------------------------
+      if (path === '/api/admin/smoke-test' && request.method === 'POST') {
+        const adminOk = env.ADMIN_USER_IDS
+          ? isAdmin(env, requestContext.userId)
+          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        if (!adminOk) {
+          console.log('admin_smoke_test_forbidden', { userId: requestContext.userId });
+          return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
+        }
+        const baseUrl = API_BASE_FROM_REQUEST(request);
+        const report = await runSmokeTests({ baseUrl });
+        console.log('smoke_test_complete', { userId: requestContext.userId, pass: report.passCount, fail: report.failCount, skip: report.skipCount });
+        return json(request, env, report);
       }
 
       // -----------------------------------------------------------------------

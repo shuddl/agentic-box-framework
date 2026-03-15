@@ -1,0 +1,5 @@
+{
+  "devDependencies": {
+    "stripe": "^20.4.1"
+  }
+}
