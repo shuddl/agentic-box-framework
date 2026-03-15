@@ -15,16 +15,16 @@
 import { useState, useEffect } from 'react';
 import type { Template, TemplateCategory } from '../shared/types';
 
-const API_BASE = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) || '';
+const API_BASE = (typeof globalThis !== 'undefined' && (globalThis as Record<string, unknown>).__VITE_API_URL as string) || '';
 
 const CATEGORY_LABELS: Record<TemplateCategory | 'all', string> = {
   all: 'All',
-  saas: 'SaaS',
-  tool: 'Tool',
-  landing: 'Landing',
-  dashboard: 'Dashboard',
-  api: 'API',
+  booking: 'Booking',
+  client: 'Client Portals',
+  business: 'Business Tools',
+  service: 'Service Industry',
   marketing: 'Marketing',
+  operations: 'Operations',
 };
 
 function formatUsageCount(count: number): string {

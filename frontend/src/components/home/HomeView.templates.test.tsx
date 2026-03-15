@@ -101,7 +101,7 @@ describe('HomeView template chips', () => {
 
     expect(
       (screen.getByPlaceholderText(
-        'e.g. Track my client projects and send weekly status emails...'
+        'e.g. I need my clients to book appointments and pay online...'
       ) as HTMLTextAreaElement).value
     ).toBe('Build a valid app');
   });

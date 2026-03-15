@@ -4,16 +4,16 @@
  * OnboardingWizard — 4-step first-run experience.
  *
  * Steps:
- *   0 - Welcome: choose intent (Build / Grow / Operate)
+ *   0 - Welcome: choose intent (Build / Grow / Run)
  *   1 - Pick template: 6 featured templates for chosen intent, + "Start from scratch"
  *   2 - Name it: editable project name (pre-filled from template)
- *   3 - Go: summary + "Start Building" CTA
+ *   3 - Go: summary + "Let's Go" CTA
  *
  * Assumptions:
- * - "Grow" and "Operate" intents default to the full template list since templates
+ * - All copy targets non-technical small business owners (see docs/icp.md).
+ * - "Grow" and "Run" intents default to the full template list since templates
  *   don't have explicit intent tagging yet. "Build" shows all featured templates.
- *   This can be refined when templates gain an `intent` field.
- * - On "Start Building", the wizard navigates to `/?goal=<prompt>&templateId=<id>`.
+ * - On "Let's Go", the wizard navigates to `/?goal=<prompt>&templateId=<id>`.
  *   HomeView reads the `?goal` param and pre-fills the input.
  * - No API calls are made; templates are hardcoded static data.
  * - Progress dots represent the 4 steps and animate via opacity transitions.
@@ -39,20 +39,20 @@ const INTENT_OPTIONS: IntentOption[] = [
   {
     id: 'build',
     emoji: '🔨',
-    title: 'Build something',
-    subtitle: 'App, tool, or website',
+    title: 'Build me something',
+    subtitle: 'A website, booking page, client portal, or business tool',
   },
   {
     id: 'grow',
     emoji: '📈',
-    title: 'Grow your product',
-    subtitle: 'Experiments, ads, landing pages',
+    title: 'Get me more customers',
+    subtitle: 'Landing pages, email campaigns, ads, and social posts',
   },
   {
     id: 'operate',
     emoji: '⚙️',
-    title: 'Operate it',
-    subtitle: 'Runbooks, monitoring, automation',
+    title: 'Run things for me',
+    subtitle: 'AI assistants for follow-ups, reminders, and scheduling',
   },
 ];
 
@@ -206,7 +206,7 @@ const OnboardingWizard: FC = () => {
             Good to see you again
           </h1>
           <p className="font-mono text-[12px] text-[var(--text-secondary)]">
-            You have already set up your workspace. Jump straight in, or start a new project.
+            Your workspace is ready. Jump straight in, or start a new project.
           </p>
           <div className="flex flex-col gap-3 w-full max-w-xs">
             <button
@@ -218,7 +218,7 @@ const OnboardingWizard: FC = () => {
                 transition-all hover:bg-[#16a34a] hover:border-[#16a34a] active:scale-[0.99]
               "
             >
-              Go to Dashboard
+              Go to My Projects
             </button>
             <button
               type="button"
@@ -265,10 +265,10 @@ const OnboardingWizard: FC = () => {
                 Welcome to AgentBox
               </span>
               <h1 className="font-mono text-[clamp(1.5rem,5vw,2.5rem)] font-bold text-[var(--text-primary)] leading-tight">
-                What do you want to build?
+                What can we help your business with?
               </h1>
               <p className="font-mono text-[12px] text-[var(--text-secondary)] max-w-md">
-                Tell us what you need and we will guide you to your first working product.
+                Pick one to get started. You can always come back and do more later.
               </p>
             </div>
 
@@ -324,10 +324,10 @@ const OnboardingWizard: FC = () => {
                 Step 2 of 4
               </span>
               <h2 className="font-mono text-[clamp(1.25rem,4vw,2rem)] font-bold text-[var(--text-primary)] leading-tight">
-                Start from a template
+                Pick a starting point
               </h2>
               <p className="font-mono text-[11px] text-[var(--text-secondary)]">
-                Pre-built prompts that get you to a working app in minutes.
+                Choose something close to what your business needs. We&apos;ll customize it for you.
               </p>
             </div>
 
@@ -352,7 +352,7 @@ const OnboardingWizard: FC = () => {
                 <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
                   <path d="M6 2v8M2 6h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
                 </svg>
-                Start from scratch instead
+                I&apos;ll describe what I need instead
               </button>
             </div>
           </div>
@@ -377,10 +377,10 @@ const OnboardingWizard: FC = () => {
                 Step 3 of 4
               </span>
               <h2 className="font-mono text-[clamp(1.25rem,4vw,2rem)] font-bold text-[var(--text-primary)] leading-tight">
-                Give it a name
+                What should we call it?
               </h2>
               <p className="font-mono text-[11px] text-[var(--text-secondary)]">
-                You can always rename it later.
+                Give your project a name. You can change this anytime.
               </p>
             </div>
 
@@ -453,11 +453,11 @@ const OnboardingWizard: FC = () => {
                 Ready
               </span>
               <h2 className="font-mono text-[clamp(1.5rem,5vw,2.5rem)] font-bold text-[var(--text-primary)] leading-tight">
-                Let's build {projectName || 'your project'}
+                Let&apos;s build {projectName || 'your project'}
               </h2>
               <p className="font-mono text-[12px] text-[var(--text-secondary)] max-w-sm">
-                AgentBox will plan, build, and deploy your app automatically.
-                You can chat with it to make changes at any time.
+                AgentBox will build everything your business needs and put it online.
+                You can make changes anytime — just tell us what you want in chat.
               </p>
             </div>
 
@@ -474,19 +474,25 @@ const OnboardingWizard: FC = () => {
                   <span className="font-mono text-[11px] text-[var(--text-primary)] text-right">{projectName || 'My project'}</span>
                 </div>
                 <div className="flex items-start justify-between gap-4">
-                  <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-tertiary)]">Template</span>
+                  <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-tertiary)]">Starting from</span>
                   <span className="font-mono text-[11px] text-[var(--text-primary)] text-right">
-                    {selectedTemplate ? selectedTemplate.name : 'From scratch'}
+                    {selectedTemplate ? selectedTemplate.name : 'Your description'}
                   </span>
                 </div>
                 {selectedTemplate && (
                   <div className="flex items-start justify-between gap-4">
-                    <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-tertiary)]">Est. time</span>
+                    <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-tertiary)]">Ready in</span>
                     <span className="font-mono text-[11px] text-[#22c55e]">
                       ~{selectedTemplate.estimatedMinutes} min
                     </span>
                   </div>
                 )}
+                <div className="flex items-start justify-between gap-4">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-tertiary)]">Cost</span>
+                  <span className="font-mono text-[11px] text-[#22c55e]">
+                    Free (first project)
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -500,7 +506,7 @@ const OnboardingWizard: FC = () => {
                   transition-all hover:bg-[#16a34a] hover:border-[#16a34a] active:scale-[0.99]
                 "
               >
-                Start Building
+                Let&apos;s Go
               </button>
               <button
                 type="button"

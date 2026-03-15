@@ -11,18 +11,18 @@ interface TemplateCardProps {
 }
 
 const CATEGORY_COLORS: Record<TemplateCategory, string> = {
-  saas: 'text-blue-400 border-blue-400/30 bg-blue-400/10',
-  tool: 'text-purple-400 border-purple-400/30 bg-purple-400/10',
-  landing: 'text-orange-400 border-orange-400/30 bg-orange-400/10',
-  dashboard: 'text-cyan-400 border-cyan-400/30 bg-cyan-400/10',
-  api: 'text-yellow-400 border-yellow-400/30 bg-yellow-400/10',
+  booking: 'text-blue-400 border-blue-400/30 bg-blue-400/10',
+  client: 'text-purple-400 border-purple-400/30 bg-purple-400/10',
+  business: 'text-orange-400 border-orange-400/30 bg-orange-400/10',
+  service: 'text-cyan-400 border-cyan-400/30 bg-cyan-400/10',
   marketing: 'text-pink-400 border-pink-400/30 bg-pink-400/10',
+  operations: 'text-yellow-400 border-yellow-400/30 bg-yellow-400/10',
 };
 
 const DIFFICULTY_LABELS: Record<TemplateDifficulty, { label: string; color: string }> = {
-  beginner: { label: 'Beginner', color: 'text-[#22c55e]' },
-  intermediate: { label: 'Intermediate', color: 'text-yellow-400' },
-  advanced: { label: 'Advanced', color: 'text-orange-400' },
+  beginner: { label: 'Quick', color: 'text-[#22c55e]' },
+  intermediate: { label: 'Standard', color: 'text-yellow-400' },
+  advanced: { label: 'Detailed', color: 'text-orange-400' },
 };
 
 const TemplateCard: FC<TemplateCardProps> = ({ template, onClick, selected = false }) => {
@@ -86,7 +86,7 @@ const TemplateCard: FC<TemplateCardProps> = ({ template, onClick, selected = fal
       {/* Use count footer */}
       <div className="flex items-center justify-between mt-auto pt-1 border-t border-[var(--border)]">
         <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--text-tertiary)]">
-          {formatUseCount(template.useCount)} uses
+          {formatUseCount(template.useCount)} businesses
         </span>
         {selected && (
           <span className="font-mono text-[9px] uppercase tracking-[0.15em] text-[#22c55e]">

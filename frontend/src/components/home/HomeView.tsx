@@ -16,48 +16,47 @@ interface HomeViewProps {
 }
 
 /**
- * ICP-tuned starter prompts for non-technical business owners drowning in spreadsheets.
+ * ICP-tuned starter prompts for non-technical business owners.
  * Each prompt maps to a specific, relatable pain point that lowers the barrier to entry.
  *
  * Assumptions:
- * - "Track client projects", "Automate follow-ups", "Team dashboard" cover the three
- *   most common spreadsheet-replacement use cases for SMB owners
- * - Prompt copy is intentionally verbose to give the intake flow enough signal
+ * - "Book appointments", "Follow up with leads", "Manage my clients" cover the three
+ *   most common pain points for SMB owners (see docs/icp.md)
+ * - Prompt copy uses plain English to give the intake flow enough signal
  *   to generate highly relevant discovery questions
  */
 const STARTER_PROMPTS = [
   {
-    label: 'Track client projects',
+    label: 'Book appointments online',
     prompt:
-      "Build me a client project tracker — my team tracks everything in spreadsheets and things fall through the cracks. I need a simple tool to see all clients, their project status, and what's due.",
+      'I need a way for my clients to book appointments with me online. They should be able to see my available times, pick a slot, and get a confirmation. Send them a reminder the day before.',
   },
   {
-    label: 'Automate follow-ups',
+    label: 'Follow up with leads',
     prompt:
-      "I need a CRM that reminds me to follow up with leads. Right now I track prospects in a spreadsheet but I forget to reach out. Build something that shows me who I haven't contacted in 7+ days.",
+      "I keep losing track of people who are interested in my business. I need something that shows me who I haven't followed up with and reminds me to reach out before they go cold.",
   },
   {
-    label: 'Team dashboard',
+    label: 'Manage my clients',
     prompt:
-      'Build an internal dashboard where my team (8 people) can see open tasks, update their status, and see what everyone else is working on. We currently use a shared Google Sheet.',
+      'I need one place where I can see all my clients, what we\'re working on together, and what\'s coming up next. Right now everything is scattered across texts, emails, and notes.',
   },
 ];
 
 /**
- * Comparison data: AgentBox vs hiring a freelancer on Upwork.
+ * Comparison data: AgentBox vs hiring a developer.
  *
  * Assumptions:
- * - Upwork costs reflect typical US-based developer rates for small/medium apps
- * - AgentBox pricing reflects per-build token-based model ($24–$180 per build)
- * - "Under 1 hour" is aspirational; actual time depends on app complexity
- * - "Rollback to last working version" refers to the checkpoint/rollback feature
+ * - Developer costs reflect typical US-based rates for small/medium projects
+ * - AgentBox pricing: $29 per project, $9/mo hosting (see docs/icp.md)
+ * - AI assistants and growth tools are automatically included
  */
 const COMPARISON_ROWS = [
-  { capability: 'Time to working app', upwork: '2–4 weeks', agentbox: 'Under 1 hour' },
-  { capability: 'Cost', upwork: '$2,000–$10,000', agentbox: '$24–$180 per build' },
-  { capability: 'Hosting', upwork: 'You manage it', agentbox: '$23/mo — deploy + hosting included' },
-  { capability: 'Quality guarantee', upwork: 'None', agentbox: 'Rollback to last working version' },
-  { capability: 'Changes after launch', upwork: 'Hire again', agentbox: 'Chat to update instantly' },
+  { capability: 'Time to get your tool', upwork: '2–4 weeks', agentbox: 'Under 5 minutes' },
+  { capability: 'Cost', upwork: '$2,000–$10,000', agentbox: '$29 per project' },
+  { capability: 'Keeping it running', upwork: 'You figure it out', agentbox: '$9/mo — we handle everything' },
+  { capability: 'Need a change?', upwork: 'Pay for more hours', agentbox: 'Just tell us in chat' },
+  { capability: 'AI assistants included', upwork: 'No', agentbox: 'Yes — automatically' },
 ] as const;
 
 function mapTaskStatusToGoalStatus(status: string): GoalStatus {
@@ -187,23 +186,23 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
       if (isApiError(err)) {
         switch (err.status) {
           case 401:
-            setCreateError('Sign in required to create a project.');
+            setCreateError('Sign in required to start a project.');
             break;
           case 403:
             if (err.code === 'build_limit_reached' || err.code === 'upgrade_required' || err.code === 'payment_required') {
               setCreateError(
                 err.message ||
-                  'Complete a paid build to unlock this feature.',
+                  'You\'ve reached your free project limit. Each additional project is $29.',
               );
             } else {
-              setCreateError(err.message || 'You do not have permission to create a project.');
+              setCreateError(err.message || 'You do not have permission to start a project.');
             }
             break;
           case 429:
             setCreateError(err.message || 'Too many requests. Please wait a moment and try again.');
             break;
           case 400:
-            setCreateError(err.message || 'Invalid request. Please check your input and try again.');
+            setCreateError(err.message || 'Something doesn\'t look right. Please check what you typed and try again.');
             break;
           default:
             console.error('createGoal_api_error', { status: err.status, message: err.message, code: err.code });
@@ -211,7 +210,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
         }
       } else {
         console.error('createGoal_network_error', err);
-        setCreateError('Failed to create project. Check your connection and try again.');
+        setCreateError('Couldn\'t connect. Check your internet connection and try again.');
       }
     } finally {
       setIsCreating(false);
@@ -242,9 +241,8 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
             className="type-headline text-[clamp(2rem,7vw,5rem)] text-[var(--text-primary)] animate-clip-up"
             style={{ animationDelay: '80ms' }}
           >
-            What problem does<br />
-            your business need<br />
-            to solve?
+            What does your<br />
+            business need?
           </h1>
 
           <div
@@ -256,7 +254,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
             className="type-mono-sm max-w-sm animate-stagger-up"
             style={{ animationDelay: '200ms' }}
           >
-            Tell AgentBox the problem. It builds the tool, deploys it, and keeps it running — without contractors or code.
+            Describe what you need in plain English. AgentBox builds it, puts it online, and sets up AI assistants to keep things running.
           </p>
 
           {/* First-visit explainer — dismissed on first interaction or manually */}
@@ -269,10 +267,10 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
                 <div className="space-y-1.5">
                   <p className="font-mono text-[11px] font-medium text-[var(--text-primary)]">How it works</p>
                   <ol className="space-y-1 font-mono text-[10px] text-[var(--text-secondary)]">
-                    <li>1. Describe the problem you want solved</li>
-                    <li>2. Answer a few clarifying questions</li>
-                    <li>3. Review the plan and price, then approve</li>
-                    <li>4. Your app is built and deployed in minutes</li>
+                    <li>1. Tell us what your business needs</li>
+                    <li>2. Answer a few quick questions</li>
+                    <li>3. Review what we&apos;ll build and approve</li>
+                    <li>4. Your tools are live in minutes — with AI assistants included</li>
                   </ol>
                 </div>
                 <button
@@ -294,7 +292,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
             <ChatInput
               onSend={handleCreate}
               disabled={isCreating}
-              placeholder="e.g. Track my client projects and send weekly status emails..."
+              placeholder="e.g. I need my clients to book appointments and pay online..."
               mode="centered"
               showGoalTypes
               value={inputValue}
@@ -308,7 +306,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
             className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-tertiary)] animate-stagger-up"
             style={{ animationDelay: '320ms' }}
           >
-            Builds typically cost $24–$180 based on complexity. You only pay when you approve.
+            Your first project is free. After that, $29 per project. You only pay when you approve.
           </p>
 
           {/* ICP-tuned starter prompt chips — shown when input is empty.
@@ -360,7 +358,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
                   Sign in to get started
                 </span>
                 <span className="font-mono text-[10px] tracking-[0.05em] text-[var(--text-secondary)]">
-                  Create a free account to build your first tool
+                  Create a free account to build your first project
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -383,16 +381,16 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
           )}
         </section>
 
-        {/* === Comparison Table: AgentBox vs Upwork ===
+        {/* === Comparison Table: AgentBox vs Hiring a Developer ===
             Shown when user has no projects yet (new / logged-out users).
-            Purpose: convert fence-sitters by addressing the "why not Upwork?" objection. */}
+            Purpose: convert fence-sitters by addressing the "why not hire someone?" objection. */}
         {(!isLoading && projects.length === 0) || !isSignedIn ? (
           <section
             className="relative z-10 mt-16 w-full max-w-3xl animate-stagger-up sm:mt-20"
             style={{ animationDelay: '560ms' }}
           >
             <div className="mb-6 flex items-center gap-4">
-              <span className="type-mono-label">Why not just hire a contractor?</span>
+              <span className="type-mono-label">Why not just hire someone?</span>
               <div className="flex-1 h-px bg-[var(--border)]" />
             </div>
 
@@ -402,10 +400,9 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
                 <thead>
                   <tr className="border-b-2 border-[var(--border)]">
                     <th className="px-4 py-3 font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-tertiary)]">
-                      Capability
                     </th>
                     <th className="px-4 py-3 font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-tertiary)]">
-                      Upwork Freelancer
+                      Hiring a Developer
                     </th>
                     <th className="px-4 py-3 font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--accent)]">
                       AgentBox
@@ -441,7 +438,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
                     </span>
                     <div className="flex justify-between gap-4">
                       <div className="flex flex-col gap-0.5">
-                        <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--text-tertiary)]">Upwork</span>
+                        <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--text-tertiary)]">Developer</span>
                         <span className="font-mono text-[11px] text-[var(--text-secondary)]">{row.upwork}</span>
                       </div>
                       <div className="flex flex-col gap-0.5 text-right">
@@ -461,13 +458,13 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
         {isSignedIn && (
           <section className="relative z-10 mt-16 w-full max-w-3xl pb-12 sm:mt-20">
             <div className="mb-6 flex items-center gap-4">
-              <span className="type-mono-label">Recent projects</span>
+              <span className="type-mono-label">Your projects</span>
               <div className="flex-1 h-px bg-[var(--border)] animate-line-draw" style={{ animationDelay: '600ms' }} />
               <Link
                 href="/growth"
                 className="shrink-0 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
               >
-                Growth Lab
+                Get More Customers
               </Link>
               <Link
                 href="/billing"
@@ -510,7 +507,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
               </div>
             ) : (
               <p className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-tertiary)]">
-                No projects yet -- describe your first problem above
+                No projects yet — tell us what your business needs above
               </p>
             )}
           </section>
@@ -526,7 +523,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
           className="type-mono-sm block"
           style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}
         >
-          Build / Grow / Operate
+          Build / Grow / Run
         </span>
       </div>
     </div>

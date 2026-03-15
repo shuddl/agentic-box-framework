@@ -8,7 +8,7 @@
  * - usageCount is social proof — incremented fire-and-forget, not strongly consistent.
  */
 
-export type TemplateCategory = 'saas' | 'tool' | 'landing' | 'dashboard' | 'api' | 'marketing';
+export type TemplateCategory = 'booking' | 'client' | 'business' | 'service' | 'marketing' | 'operations';
 export type TemplateDifficulty = 'beginner' | 'intermediate' | 'advanced';
 export type TemplateType = 'project' | 'task';
 

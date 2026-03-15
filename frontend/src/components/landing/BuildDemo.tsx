@@ -3,19 +3,19 @@
 import { useEffect, useState } from 'react';
 
 const DEMO_PROMPTS = [
-  'Build me a client portal where tenants submit maintenance requests with photos.',
-  "Create a CRM that shows me who I haven't followed up with in 7 days.",
-  'I need a dashboard where my team of 8 can see tasks and update their status.',
-  'Build a booking system where clients can schedule appointments and pay online.',
+  'I run a nail salon and need clients to book appointments and get reminders automatically.',
+  "I'm a property manager. Tenants text me about broken stuff at 2am. I need a better system.",
+  'I train clients one-on-one. I need them to book sessions, see their workout plans, and pay me.',
+  'I run a small medical practice. I need patient scheduling, intake forms, and follow-up reminders.',
 ];
 
 const BUILD_STEPS = [
-  'Planning your app architecture',
-  'Generating database schema',
-  'Writing frontend components',
-  'Building backend API',
-  'Configuring deployment',
-  'Deploying to live URL',
+  'Understanding your business',
+  'Figuring out what you need',
+  'Building your tools',
+  'Setting up your AI assistants',
+  'Making it look great',
+  'Putting it online',
 ];
 
 export default function BuildDemo() {
@@ -72,7 +72,7 @@ export default function BuildDemo() {
 
   return (
     <div className="w-full border-2 border-[var(--border-strong)] bg-[var(--bg-primary)] overflow-hidden">
-      {/* Fake chat input */}
+      {/* Chat input */}
       <div className="border-b-2 border-[var(--border)] px-4 py-3 flex items-start gap-3">
         <div className="mt-0.5 h-1.5 w-1.5 shrink-0 bg-[var(--accent)]" />
         <p className="font-mono text-[12px] text-[var(--text-primary)] leading-relaxed min-h-[3rem]">
@@ -86,7 +86,7 @@ export default function BuildDemo() {
       {/* Build steps */}
       {(phase === 'building' || phase === 'done') && (
         <div className="border-b-2 border-[var(--border)] px-4 py-3 space-y-1.5">
-          <span className="type-mono-sm block mb-2">Building</span>
+          <span className="type-mono-sm block mb-2">Working on it</span>
           {BUILD_STEPS.map((step, i) => (
             <div key={step} className="flex items-center gap-2.5">
               <div
@@ -112,7 +112,7 @@ export default function BuildDemo() {
           <div className="flex items-center gap-2">
             <div className="h-1.5 w-1.5 bg-[var(--success)]" />
             <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--success)]">
-              Live at preview.box.j--a.net/j7k2p
+              Your project is live — ready for customers
             </span>
           </div>
           <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--text-tertiary)]">

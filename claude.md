@@ -127,3 +127,16 @@ Every single message you send must begin with:
 2. **Files:** The exact file paths you are reading or modifying.
 
 No exceptions. State your goal and files before any other output.
+
+## 16. ICP Alignment (Non-Negotiable)
+
+Every product decision must serve the ICP defined in [`docs/icp.md`](docs/icp.md).
+
+- **Target user:** Non-technical small business owners with zero programming knowledge
+- **Language:** No technical jargon in any user-facing surface. See `docs/icp.md` "Language Rules" for the full never-say list.
+- **Features:** Must be advanced AND intuitive. Include capabilities automatically based on what the business needs — don't make users configure or "add" features.
+- **Ecosystem:** AgentBox = Portals (apps) + AI Agents + Workflows. Multi-agent chains are a core feature, not an add-on.
+- **Three phases:** Build / Grow / Operate — all included automatically, no tier-gating.
+- **Pricing:** $29/build, $9/mo hosting, free first build, $99-199 done-for-you.
+
+When in doubt, read `docs/icp.md` and ask: "Would Maria the nail salon owner understand this?"

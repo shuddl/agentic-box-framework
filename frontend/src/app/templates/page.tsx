@@ -11,6 +11,7 @@
  * - The D1 `templates` table (migration 030) will back a future dynamic API when
  *   creator-submitted templates are supported.
  * - Search filters client-side (no debounce needed for 10 static items).
+ * - All templates and copy target non-technical small business owners (see docs/icp.md).
  */
 
 import { useState, useMemo } from 'react';
@@ -28,12 +29,12 @@ const clerkEnabled = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
 
 const ALL_CATEGORIES: Array<TemplateCategory | 'all'> = [
   'all',
-  'saas',
-  'tool',
-  'landing',
-  'dashboard',
-  'api',
+  'booking',
+  'client',
+  'business',
+  'service',
   'marketing',
+  'operations',
 ];
 
 export default function TemplatesPage() {
@@ -81,8 +82,8 @@ export default function TemplatesPage() {
               Start from a template
             </h1>
             <p className="font-mono text-[12px] text-[var(--text-secondary)] max-w-md">
-              Pre-built goal prompts that get you to a working app in minutes.
-              Pick one and customise from there.
+              Pick a starting point for your business. Each template builds a complete
+              project with tools and AI assistants — ready in minutes.
             </p>
           </div>
 
@@ -103,7 +104,7 @@ export default function TemplatesPage() {
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search templates..."
+              placeholder="Search by business type..."
               className="
                 w-full border border-[var(--border)] bg-[#111] pl-9 pr-4 py-2.5
                 font-mono text-[12px] text-[var(--text-primary)] placeholder-[var(--text-tertiary)]
@@ -165,10 +166,10 @@ export default function TemplatesPage() {
           <div className="border-t border-[var(--border)] pt-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-col gap-1">
               <span className="font-mono text-[12px] font-medium text-[var(--text-primary)]">
-                Don't see what you need?
+                Don&apos;t see your business type?
               </span>
               <span className="font-mono text-[11px] text-[var(--text-secondary)]">
-                Describe your idea from scratch and AgentBox will figure out the rest.
+                Just describe what you need in your own words and AgentBox will figure out the rest.
               </span>
             </div>
             <button
@@ -181,7 +182,7 @@ export default function TemplatesPage() {
                 active:scale-[0.98]
               "
             >
-              Start from scratch
+              Describe what you need
             </button>
           </div>
         </div>
