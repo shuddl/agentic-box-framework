@@ -114,5 +114,28 @@ export interface AdminErrorRow {
 // UI helpers
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Structured metrics (migration 039, GET /api/admin/metrics)
+// ---------------------------------------------------------------------------
+
+/** A single aggregated metric row returned by GET /api/admin/metrics. */
+export interface AdminMetricRow {
+  event: string;
+  count: number;
+  totalValue: number;
+  lastSeen: string;
+}
+
+/** A single time-series bucket returned by GET /api/admin/metrics/timeseries. */
+export interface AdminMetricTimeSeriesBucket {
+  date: string;
+  count: number;
+  totalValue: number;
+}
+
+// ---------------------------------------------------------------------------
+// UI helpers
+// ---------------------------------------------------------------------------
+
 /** Tab identifiers for the admin dashboard navigation. */
-export type Tab = 'overview' | 'users' | 'apps' | 'errors';
+export type Tab = 'overview' | 'users' | 'apps' | 'errors' | 'metrics';

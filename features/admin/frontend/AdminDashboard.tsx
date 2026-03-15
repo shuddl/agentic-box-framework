@@ -21,6 +21,7 @@ import type {
   AdminUserRow,
   AdminAppRow,
   AdminErrorRow,
+  AdminMetricRow,
   Tab,
 } from '../shared/types';
 
@@ -111,6 +112,8 @@ export function AdminDashboard() {
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [apps, setApps] = useState<AdminAppRow[]>([]);
   const [errors, setErrors] = useState<AdminErrorRow[]>([]);
+  const [metrics, setMetrics] = useState<AdminMetricRow[]>([]);
+  const [metricsLoading, setMetricsLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [denied, setDenied] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -165,6 +168,20 @@ export function AdminDashboard() {
     setErrors(data.errors ?? []);
   }, []);
 
+  const fetchMetrics = useCallback(async () => {
+    setMetricsLoading(true);
+    try {
+      const headers = { 'Content-Type': 'application/json', ...getAuthHeaders() };
+      const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+      const res = await fetch(`/api/admin/metrics?since=${encodeURIComponent(since)}`, { headers });
+      if (!res.ok) return;
+      const data = (await res.json()) as { metrics: AdminMetricRow[] };
+      setMetrics(data.metrics ?? []);
+    } finally {
+      setMetricsLoading(false);
+    }
+  }, []);
+
   // Initial load — stats only (fast)
   useEffect(() => {
     void fetchAll();
@@ -184,6 +201,7 @@ export function AdminDashboard() {
     if (tab === 'users' && users.length === 0) void fetchUsers();
     if (tab === 'apps' && apps.length === 0) void fetchApps();
     if (tab === 'errors' && errors.length === 0) void fetchErrors();
+    if (tab === 'metrics' && metrics.length === 0) void fetchMetrics();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
@@ -228,7 +246,7 @@ export function AdminDashboard() {
     );
   }
 
-  const tabs: Tab[] = ['overview', 'users', 'apps', 'errors'];
+  const tabs: Tab[] = ['overview', 'users', 'apps', 'errors', 'metrics'];
 
   return (
     <div className="space-y-6">
@@ -403,6 +421,67 @@ export function AdminDashboard() {
                   )}
                 </div>
               ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Metrics tab */}
+      {tab === 'metrics' && (
+        <section>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-gray-400 font-mono text-xs uppercase tracking-wider">
+              Structured Metrics (last 7 days)
+            </h2>
+            <button
+              onClick={() => void fetchMetrics()}
+              className="text-xs text-gray-500 hover:text-[#22c55e] font-mono transition-colors"
+            >
+              Refresh
+            </button>
+          </div>
+          {metricsLoading ? (
+            <div className="flex items-center justify-center py-12">
+              <span className="text-gray-500 font-mono text-sm animate-pulse">
+                Loading metrics...
+              </span>
+            </div>
+          ) : metrics.length === 0 ? (
+            <p className="text-gray-600 font-mono text-xs py-6 text-center">
+              No metrics recorded yet. Events will appear here once the platform_metrics table is populated.
+            </p>
+          ) : (
+            <div className="bg-[#111] border border-[var(--border,#333)] rounded-lg overflow-hidden">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-[var(--border,#333)]">
+                    <th className="text-left text-gray-500 font-mono text-xs p-3">Event</th>
+                    <th className="text-right text-gray-500 font-mono text-xs p-3">Count</th>
+                    <th className="text-right text-gray-500 font-mono text-xs p-3">Total Value</th>
+                    <th className="text-left text-gray-500 font-mono text-xs p-3">Last Seen</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {metrics.map((m) => (
+                    <tr
+                      key={m.event}
+                      className="border-b border-[var(--border,#1a1a1a)] last:border-0 hover:bg-[#161616] transition-colors"
+                    >
+                      <td className="p-3 font-mono text-xs text-gray-300">{m.event}</td>
+                      <td className="p-3 text-right font-mono text-xs text-[#22c55e] font-bold">
+                        {m.count.toLocaleString()}
+                      </td>
+                      <td className="p-3 text-right font-mono text-xs text-white">
+                        {m.totalValue.toLocaleString(undefined, {
+                          minimumFractionDigits: 0,
+                          maximumFractionDigits: 2,
+                        })}
+                      </td>
+                      <td className="p-3 text-xs text-gray-500">{formatDate(m.lastSeen)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </section>

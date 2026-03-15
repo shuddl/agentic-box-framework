@@ -23,6 +23,8 @@ import { FC, useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { TEMPLATES, type Template } from './templates-data';
 import TemplateCard from './TemplateCard';
+import { API_BASE } from '@/lib/api-base';
+import type { OnboardingStatus } from '../../../../features/onboarding/shared/types';
 
 type Intent = 'build' | 'grow' | 'operate';
 
@@ -71,7 +73,32 @@ const OnboardingWizard: FC = () => {
   const [projectName, setProjectName] = useState('');
   // Fade transition state: 'visible' | 'fading'
   const [fadeState, setFadeState] = useState<'visible' | 'fading'>('visible');
+  const [alreadyCompleted, setAlreadyCompleted] = useState(false);
+  const [statusLoading, setStatusLoading] = useState(true);
   const nameInputRef = useRef<HTMLInputElement>(null);
+
+  // Check whether the user already completed onboarding
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/onboarding/status`, {
+          headers: { 'x-user-id': 'owner' },
+        });
+        if (res.ok) {
+          const data: OnboardingStatus = await res.json();
+          if (!cancelled && data.completed) {
+            setAlreadyCompleted(true);
+          }
+        }
+      } catch {
+        // Non-blocking — proceed with wizard even if status check fails
+      } finally {
+        if (!cancelled) setStatusLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   // If a templateId was passed from the gallery, pre-select it and jump to step 2
   useEffect(() => {
@@ -125,7 +152,24 @@ const OnboardingWizard: FC = () => {
     goToStep(3);
   };
 
-  const handleStartBuilding = () => {
+  const handleStartBuilding = async () => {
+    // Record onboarding completion (fire-and-forget -- don't block the user)
+    try {
+      fetch(`${API_BASE}/api/onboarding/complete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-user-id': 'owner' },
+        body: JSON.stringify({
+          intent: intent ?? 'build',
+          templateId: selectedTemplate?.id ?? null,
+          projectName: projectName.trim() || 'My project',
+        }),
+      }).catch(() => {
+        // Silently ignore -- onboarding tracking is best-effort
+      });
+    } catch {
+      // Fire-and-forget -- don't block the user
+    }
+
     // Build the pre-filled prompt. If no template was selected, send only the project name.
     const prompt = selectedTemplate
       ? selectedTemplate.goalPrompt
@@ -140,6 +184,54 @@ const OnboardingWizard: FC = () => {
   };
 
   const featuredTemplates = getFeaturedTemplates();
+
+  // Show loading spinner while checking onboarding status
+  if (statusLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0a0a0a]">
+        <div className="h-6 w-6 animate-spin border-2 border-[#22c55e] border-t-transparent" />
+      </div>
+    );
+  }
+
+  // Already-completed welcome-back screen with option to continue or re-do
+  if (alreadyCompleted && step === 0) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#0a0a0a] px-4 py-12">
+        <div className="flex flex-col gap-6 items-center text-center max-w-md">
+          <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#22c55e]">
+            Welcome back
+          </span>
+          <h1 className="font-mono text-[clamp(1.5rem,5vw,2.5rem)] font-bold text-[var(--text-primary)] leading-tight">
+            Good to see you again
+          </h1>
+          <p className="font-mono text-[12px] text-[var(--text-secondary)]">
+            You have already set up your workspace. Jump straight in, or start a new project.
+          </p>
+          <div className="flex flex-col gap-3 w-full max-w-xs">
+            <button
+              type="button"
+              onClick={() => router.push('/')}
+              className="
+                w-full border-2 border-[#22c55e] bg-[#22c55e] px-6 py-3
+                font-mono text-[12px] uppercase tracking-[0.2em] text-[#0a0a0a] font-bold
+                transition-all hover:bg-[#16a34a] hover:border-[#16a34a] active:scale-[0.99]
+              "
+            >
+              Go to Dashboard
+            </button>
+            <button
+              type="button"
+              onClick={() => setAlreadyCompleted(false)}
+              className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              Start a new project instead
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-[#0a0a0a] px-4 py-12">

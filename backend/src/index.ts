@@ -60,6 +60,8 @@ import {
   listAdminUsers,
   listAdminTasks,
 } from '../../features/admin/backend/admin-service';
+// Onboarding tracking
+import { getOnboardingStatus, completeOnboarding } from '../../features/onboarding/backend/onboarding-service';
 // M2.1 — Email preference service (Wave 2B)
 import { getUserPreferences, updatePreferences } from '../../features/email/backend/email-service';
 // M2.2 / M5 — Background job queue (Wave 2B)
@@ -85,6 +87,8 @@ import {
 } from '../../features/payments/backend/agent-billing';
 // Observability — structured event logging to D1
 import { logMetric, logSandboxEvent, logSecretAuditEvent } from './observability/metrics';
+// Observability — structured metrics (platform_metrics table, migration 040)
+import { queryMetrics, queryMetricTimeSeries } from './observability/structured-metrics';
 
 export type Env = AppEnv;
 
@@ -781,6 +785,33 @@ export default {
       }
 
       // -----------------------------------------------------------------------
+      // Onboarding completion tracking
+      // -----------------------------------------------------------------------
+      if (path === '/api/onboarding/status' && request.method === 'GET') {
+        const status = await getOnboardingStatus(env.DB as any, requestContext.userId);
+        console.log('onboarding_status_get', { userId: requestContext.userId, completed: status.completed });
+        return json(request, env, status);
+      }
+      if (path === '/api/onboarding/complete' && request.method === 'POST') {
+        const body = await readJsonBody<{ intent?: string; templateId?: string | null; projectName?: string }>(request);
+        if (!body.intent || !body.projectName) {
+          return json(request, env, { error: 'intent and projectName are required' }, 400);
+        }
+        try {
+          const result = await completeOnboarding(env.DB as any, requestContext.userId, {
+            intent: body.intent,
+            templateId: body.templateId ?? null,
+            projectName: body.projectName,
+          });
+          console.log('onboarding_completed', { userId: requestContext.userId, intent: body.intent });
+          return json(request, env, result);
+        } catch (err: unknown) {
+          const message = err instanceof Error ? err.message : 'Failed to record onboarding';
+          return json(request, env, { error: message }, 400);
+        }
+      }
+
+      // -----------------------------------------------------------------------
       // M2.2 / M7 — Job queue admin routes (Wave 2B, admin-gated in M7)
       // All /api/admin/* routes require ADMIN_USER_IDS membership.
       // Falls back to legacy ADMIN_USER_ID single-user check if ADMIN_USER_IDS unset.
@@ -861,6 +892,46 @@ export default {
         const result = await listAdminTasks(env.DB as any, { limit, offset, status });
         console.log('admin_tasks_list', { userId: requestContext.userId, limit, offset, status, total: result.total });
         return json(request, env, result);
+      }
+
+      // -----------------------------------------------------------------------
+      // M9 — Structured metrics (migration 040, platform_metrics table)
+      // Aggregated event counts and time-series for admin observability.
+      // -----------------------------------------------------------------------
+
+      // GET /api/admin/metrics — aggregated event counts
+      if (path === '/api/admin/metrics' && request.method === 'GET') {
+        const adminOk = env.ADMIN_USER_IDS
+          ? isAdmin(env, requestContext.userId)
+          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        if (!adminOk) {
+          console.log('admin_metrics_forbidden', { userId: requestContext.userId });
+          return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
+        }
+        const since = url.searchParams.get('since') || undefined;
+        const eventFilter = url.searchParams.get('event') || undefined;
+        const metrics = await queryMetrics(env.DB as any, { since, eventFilter });
+        console.log('admin_metrics_query', { userId: requestContext.userId, since, eventFilter, resultCount: metrics.length });
+        return json(request, env, { metrics });
+      }
+
+      // GET /api/admin/metrics/timeseries?event=<name>&days=30 — daily buckets
+      if (path === '/api/admin/metrics/timeseries' && request.method === 'GET') {
+        const adminOk = env.ADMIN_USER_IDS
+          ? isAdmin(env, requestContext.userId)
+          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        if (!adminOk) {
+          console.log('admin_metrics_timeseries_forbidden', { userId: requestContext.userId });
+          return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
+        }
+        const event = url.searchParams.get('event');
+        if (!event) {
+          return json(request, env, { error: 'event query parameter is required' }, 400);
+        }
+        const days = parseInt(url.searchParams.get('days') || '30', 10);
+        const series = await queryMetricTimeSeries(env.DB as any, event, days);
+        console.log('admin_metrics_timeseries', { userId: requestContext.userId, event, days, buckets: series.length });
+        return json(request, env, { event, series });
       }
 
       // -----------------------------------------------------------------------
@@ -1103,6 +1174,8 @@ export default {
         return withCors(request, env, stage2Response);
       }
 
+      // Request completed — no matching route found
+      console.log('request_completed', { path, method: request.method, durationMs: Date.now() - startTime, status: 404 });
       return json(request, env, { error: 'Not found' }, 404);
     } catch (error) {
       console.error('fatal_request_error_outer_catch', {
