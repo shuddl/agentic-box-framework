@@ -8,14 +8,20 @@ import {
   withCors,
   json,
   readJsonBody,
+  parseJson,
   API_BASE_FROM_REQUEST,
-  resolveAnalyticsWindow,
 } from './utils/response';
+import {
+  resolveTaskAccess,
+  hasTaskRole,
+  requireTaskAccessRole,
+  type TaskAccessRole,
+} from './utils/access';
 import { handleStage2Route } from './stage2/routes';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { createStripeService } from './stripe-service';
 import { generateShareToken, hashViewer, isExpired, detectForwarded } from './share-links';
-import { encryptSecret, decryptSecret, importSecretsKey, bytesToBase64, base64ToBytes } from './crypto/secrets';
+import { decryptSecret, importSecretsKey, bytesToBase64, base64ToBytes } from './crypto/secrets';
 import type { ShareLinkRow } from './share-links';
 import type { SlideSpec } from './presentations/types';
 import {
@@ -25,6 +31,28 @@ import {
 } from './routes/custom-domains';
 // Platform admin dashboard routes
 import { handleAdmin } from './routes/admin';
+// Extracted domain route handlers
+import {
+  handleGetSecretStatus,
+  handleUpsertSecret,
+  handleDeleteSecret,
+  handleGetSecretAuditEvents,
+  SECRET_PROVIDERS,
+  type SecretProvider,
+} from './routes/secrets';
+import {
+  handleAnalyticsEvents,
+  handleAnalyticsFunnel,
+  handleAnalyticsRetention,
+  handleAnalyticsErrors,
+} from './routes/analytics';
+import {
+  handleListPreviews,
+  handleGetPreview,
+  handleDeletePreview,
+  handleUpdatePreview,
+  handleServePreview,
+} from './routes/previews';
 // M7 — Admin control system
 import {
   isAdmin,
@@ -70,7 +98,7 @@ interface RequestContext {
 
 type CheckpointMode = 'phase' | 'milestone';
 type CommentIntent = 'note' | 'change_request';
-type TaskAccessRole = 'owner' | 'editor' | 'viewer';
+// TaskAccessRole now imported from ./utils/access
 type CollaboratorInviteStatus = 'pending' | 'accepted' | 'revoked' | 'expired';
 
 interface AuthResult {
@@ -82,20 +110,9 @@ interface AuthResult {
 
 const GOAL_TYPES: GoalType[] = ['build', 'grow', 'operate', 'custom', 'pitch_deck', 'plan_only'];
 const CHECKPOINT_MODES: CheckpointMode[] = ['phase', 'milestone'];
-const SECRET_PROVIDERS = ['anthropic', 'openai', 'github', 'stripe', 'resend'] as const;
-const ANALYTICS_FUNNEL_STEPS = [
-  'goal_created',
-  'goal_stream_connected',
-  'deliverable_preview_opened',
-  'human_task_completed',
-  'goal_completed',
-] as const;
-type SecretProvider = (typeof SECRET_PROVIDERS)[number];
-const TASK_ROLE_RANK: Record<TaskAccessRole, number> = {
-  owner: 3,
-  editor: 2,
-  viewer: 1,
-};
+// SECRET_PROVIDERS, SecretProvider now imported from ./routes/secrets
+// ANALYTICS_FUNNEL_STEPS now in ./routes/analytics
+// TASK_ROLE_RANK now imported from ./utils/access
 const ACCESS_CERTS_PATH = '/cdn-cgi/access/certs';
 const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 
@@ -2641,228 +2658,11 @@ async function handleListWorkspaceFiles(
   return json(request, env, { files });
 }
 
-async function handleListPreviews(
-  request: Request,
-  env: Env,
-  requestContext: RequestContext
-): Promise<Response> {
-  const result = await env.DB.prepare(
-    `SELECT DISTINCT p.id, p.task_id, p.name, p.status, p.framework, p.preview_url, p.file_manifest, p.created_at, p.updated_at
-     FROM previews p
-     LEFT JOIN task_collaborators tc ON tc.task_id = p.task_id AND tc.user_id = ?
-     WHERE p.user_id = ? OR tc.user_id = ?
-     ORDER BY p.created_at DESC
-     LIMIT 50`
-  )
-    .bind(requestContext.userId, requestContext.userId, requestContext.userId)
-    .all();
+// handleListPreviews, handleGetPreview, handleDeletePreview, handleUpdatePreview
+// — moved to ./routes/previews.ts
 
-  const previews = result.results.map((r) => ({
-    id: r.id,
-    taskId: r.task_id,
-    name: r.name,
-    status: r.status,
-    framework: r.framework,
-    previewUrl: r.preview_url,
-    files: parseJson((r.file_manifest as string) || '[]', []),
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
-  }));
-
-  return json(request, env, { previews });
-}
-
-async function handleGetPreview(
-  request: Request,
-  previewId: string,
-  env: Env,
-  requestContext: RequestContext
-): Promise<Response> {
-  const previewAccess = await requirePreviewAccessRole(env, previewId, requestContext.userId, 'viewer');
-  if (!previewAccess) return json(request, env, { error: 'Preview not found' }, 404);
-  const r = previewAccess.preview;
-
-  return json(request, env, {
-    id: r.id,
-    taskId: r.task_id,
-    userId: r.user_id,
-    name: r.name,
-    status: r.status,
-    framework: r.framework,
-    entryFile: r.entry_file,
-    r2Prefix: r.r2_prefix,
-    previewUrl: r.preview_url,
-    buildLog: parseJson((r.build_log as string) || '[]', []),
-    files: parseJson((r.file_manifest as string) || '[]', []),
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
-    expiresAt: r.expires_at,
-  });
-}
-
-async function handleDeletePreview(
-  request: Request,
-  previewId: string,
-  env: Env,
-  requestContext: RequestContext
-): Promise<Response> {
-  const previewAccess = await requirePreviewAccessRole(env, previewId, requestContext.userId, 'editor');
-  if (!previewAccess) return json(request, env, { error: 'Preview not found' }, 404);
-  const r = previewAccess.preview;
-
-  const files = parseJson<string[]>((r.file_manifest as string) || '[]', []);
-  for (const file of files) {
-    await env.WORKSPACES.delete(`${r.r2_prefix}/${file}`);
-  }
-
-  await env.DB.prepare('UPDATE previews SET status = ?, updated_at = ? WHERE id = ?')
-    .bind('stopped', new Date().toISOString(), previewId)
-    .run();
-
-  return json(request, env, { success: true });
-}
-
-async function handleUpdatePreview(
-  request: Request,
-  previewId: string,
-  bodyRequest: Request,
-  env: Env,
-  requestContext: RequestContext
-): Promise<Response> {
-  const body = await readJsonBody<{ name?: string; status?: string }>(bodyRequest);
-  const previewAccess = await requirePreviewAccessRole(env, previewId, requestContext.userId, 'editor');
-  if (!previewAccess) return json(request, env, { error: 'Preview not found' }, 404);
-
-  const updates: string[] = [];
-  const values: unknown[] = [];
-
-  if (body.name) {
-    updates.push('name = ?');
-    values.push(body.name.slice(0, 120));
-  }
-  if (body.status) {
-    updates.push('status = ?');
-    values.push(body.status);
-  }
-
-  if (updates.length === 0) {
-    return json(request, env, { error: 'No update fields provided' }, 400);
-  }
-
-  updates.push('updated_at = ?');
-  values.push(new Date().toISOString());
-  values.push(previewId);
-
-  await env.DB.prepare(`UPDATE previews SET ${updates.join(', ')} WHERE id = ?`).bind(...values).run();
-
-  return json(request, env, { success: true });
-}
-
-async function handleGetSecretStatus(
-  request: Request,
-  env: Env,
-  requestContext: RequestContext
-): Promise<Response> {
-  const rows = await env.DB.prepare(
-    'SELECT provider, updated_at, version FROM user_secret_profiles WHERE user_id = ? ORDER BY provider ASC'
-  )
-    .bind(requestContext.userId)
-    .all();
-
-  return json(request, env, {
-    secrets: rows.results.map((row) => ({
-      provider: row.provider,
-      configured: true,
-      updatedAt: row.updated_at,
-      version: row.version || 1,
-    })),
-  });
-}
-
-async function handleUpsertSecret(
-  request: Request,
-  env: Env,
-  requestContext: RequestContext
-): Promise<Response> {
-  const body = await readJsonBody<{ provider?: string; value?: string }>(request);
-  const provider = (body.provider || '').trim().toLowerCase();
-  const value = body.value || '';
-
-  if (!SECRET_PROVIDERS.includes(provider as SecretProvider)) {
-    return json(request, env, { error: `provider must be one of: ${SECRET_PROVIDERS.join(', ')}` }, 400);
-  }
-  if (value.trim().length < 8) {
-    return json(request, env, { error: 'Secret value appears invalid' }, 400);
-  }
-
-  const encrypted = await encryptSecret(value, env);
-  const now = new Date().toISOString();
-  await env.DB.prepare(
-    `INSERT INTO user_secret_profiles (user_id, provider, ciphertext, iv, version, updated_at)
-     VALUES (?, ?, ?, ?, 1, ?)
-     ON CONFLICT(user_id, provider) DO UPDATE SET
-       ciphertext = excluded.ciphertext,
-       iv = excluded.iv,
-       version = user_secret_profiles.version + 1,
-       updated_at = excluded.updated_at`
-  )
-    .bind(requestContext.userId, provider, encrypted.ciphertext, encrypted.iv, now)
-    .run();
-  await logMetric(env, 'secret_upsert_count', 1, { provider, userId: requestContext.userId });
-  await logSecretAuditEvent(env, requestContext.userId, provider, 'upserted', { source: 'api' });
-
-  return json(request, env, { provider, configured: true, updatedAt: now });
-}
-
-async function handleDeleteSecret(
-  request: Request,
-  providerPath: string,
-  env: Env,
-  requestContext: RequestContext
-): Promise<Response> {
-  const provider = providerPath.toLowerCase();
-  if (!SECRET_PROVIDERS.includes(provider as SecretProvider)) {
-    return json(request, env, { error: `provider must be one of: ${SECRET_PROVIDERS.join(', ')}` }, 400);
-  }
-
-  await env.DB.prepare('DELETE FROM user_secret_profiles WHERE user_id = ? AND provider = ?')
-    .bind(requestContext.userId, provider)
-    .run();
-  await logMetric(env, 'secret_delete_count', 1, { provider, userId: requestContext.userId });
-  await logSecretAuditEvent(env, requestContext.userId, provider, 'deleted', { source: 'api' });
-
-  return json(request, env, { provider, deleted: true });
-}
-
-async function handleGetSecretAuditEvents(
-  request: Request,
-  env: Env,
-  requestContext: RequestContext
-): Promise<Response> {
-  const rawLimit = Number(new URL(request.url).searchParams.get('limit') || '30');
-  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.round(rawLimit), 1), 200) : 30;
-
-  const rows = await env.DB.prepare(
-    `SELECT id, provider, action, metadata_json, created_at
-     FROM secret_audit_events
-     WHERE user_id = ?
-     ORDER BY created_at DESC
-     LIMIT ?`
-  )
-    .bind(requestContext.userId, limit)
-    .all()
-    .catch(() => ({ results: [] as Array<Record<string, unknown>> }));
-
-  return json(request, env, {
-    events: rows.results.map((row) => ({
-      id: row.id,
-      provider: row.provider,
-      action: row.action,
-      metadata: parseJson((row.metadata_json as string) || '{}', {}),
-      createdAt: row.created_at,
-    })),
-  });
-}
+// handleGetSecretStatus, handleUpsertSecret, handleDeleteSecret, handleGetSecretAuditEvents
+// — moved to ./routes/secrets.ts
 
 async function handleGetTaskGraph(
   request: Request,
@@ -4276,157 +4076,8 @@ async function handleSyntheticFailure(
   });
 }
 
-async function handleAnalyticsEvents(
-  request: Request,
-  env: Env,
-  requestContext: RequestContext
-): Promise<Response> {
-  const body = await readJsonBody<{ events?: Array<{ name?: string; properties?: Record<string, unknown> }> }>(request);
-  const events = Array.isArray(body.events) ? body.events.slice(0, 50) : [];
-  if (events.length === 0) return json(request, env, { error: 'events array is required' }, 400);
-
-  const now = new Date().toISOString();
-  for (const event of events) {
-    const name = (event.name || '').trim();
-    if (!name) continue;
-    await env.DB.prepare(
-      'INSERT INTO analytics_events (id, user_id, event_name, properties_json, created_at) VALUES (?, ?, ?, ?, ?)'
-    )
-      .bind(
-        `aev_${crypto.randomUUID().slice(0, 12)}`,
-        requestContext.userId,
-        name.slice(0, 120),
-        JSON.stringify(event.properties || {}),
-        now
-      )
-      .run();
-  }
-
-  return json(request, env, { accepted: events.length });
-}
-
-async function handleAnalyticsFunnel(
-  request: Request,
-  env: Env,
-  requestContext: RequestContext
-): Promise<Response> {
-  const window = resolveAnalyticsWindow(request);
-  if (!window.ok) return json(request, env, { error: window.error }, 400);
-
-  const steps: Array<{ name: string; count: number }> = [];
-  for (const step of ANALYTICS_FUNNEL_STEPS) {
-    const row = await env.DB.prepare(
-      `SELECT COUNT(*) AS count
-       FROM analytics_events
-       WHERE user_id = ? AND event_name = ? AND created_at >= ? AND created_at <= ?`
-    )
-      .bind(requestContext.userId, step, window.from, window.to)
-      .first<{ count: number }>();
-    steps.push({ name: step, count: Number(row?.count || 0) });
-  }
-
-  return json(request, env, {
-    from: window.from,
-    to: window.to,
-    steps,
-  });
-}
-
-async function handleAnalyticsRetention(
-  request: Request,
-  env: Env,
-  requestContext: RequestContext
-): Promise<Response> {
-  const window = resolveAnalyticsWindow(request);
-  if (!window.ok) return json(request, env, { error: window.error }, 400);
-
-  const params = new URL(request.url).searchParams;
-  const rawDays = parseInt(params.get('windowDays') || '7', 10);
-  const windowDays = Number.isNaN(rawDays) ? 7 : Math.min(Math.max(rawDays, 1), 60);
-  const returnedAfter = new Date(new Date(window.from).getTime() + windowDays * 24 * 60 * 60 * 1000).toISOString();
-
-  const firstSeen = await env.DB.prepare(
-    `SELECT MIN(created_at) AS first_seen
-     FROM analytics_events
-     WHERE user_id = ?`
-  )
-    .bind(requestContext.userId)
-    .first<{ first_seen: string | null }>();
-
-  const activityInRange = await env.DB.prepare(
-    `SELECT COUNT(*) AS count
-     FROM analytics_events
-     WHERE user_id = ? AND created_at >= ? AND created_at <= ?`
-  )
-    .bind(requestContext.userId, window.from, window.to)
-    .first<{ count: number }>();
-
-  const returned = await env.DB.prepare(
-    `SELECT COUNT(*) AS count
-     FROM analytics_events
-     WHERE user_id = ? AND created_at >= ? AND created_at <= ?`
-  )
-    .bind(requestContext.userId, returnedAfter, window.to)
-    .first<{ count: number }>();
-
-  const activeCount = Number(activityInRange?.count || 0);
-  const returnedCount = Number(returned?.count || 0);
-  const retentionRatio = activeCount > 0 ? Number((returnedCount / activeCount).toFixed(4)) : 0;
-
-  return json(request, env, {
-    from: window.from,
-    to: window.to,
-    windowDays,
-    firstSeenAt: firstSeen?.first_seen || null,
-    activeEventCount: activeCount,
-    returnedEventCount: returnedCount,
-    retentionRatio,
-  });
-}
-
-async function handleAnalyticsErrors(
-  request: Request,
-  env: Env,
-  requestContext: RequestContext
-): Promise<Response> {
-  const window = resolveAnalyticsWindow(request);
-  if (!window.ok) return json(request, env, { error: window.error }, 400);
-
-  const rows = await env.DB.prepare(
-    `SELECT event_name, COUNT(*) AS count
-     FROM analytics_events
-     WHERE user_id = ?
-       AND created_at >= ?
-       AND created_at <= ?
-       AND (event_name LIKE 'error_%' OR event_name LIKE '%_error' OR event_name = 'request_error')
-     GROUP BY event_name
-     ORDER BY count DESC
-     LIMIT 30`
-  )
-    .bind(requestContext.userId, window.from, window.to)
-    .all<{ event_name: string; count: number }>();
-
-  const totals = await env.DB.prepare(
-    `SELECT COUNT(*) AS count
-     FROM analytics_events
-     WHERE user_id = ?
-       AND created_at >= ?
-       AND created_at <= ?
-       AND (event_name LIKE 'error_%' OR event_name LIKE '%_error' OR event_name = 'request_error')`
-  )
-    .bind(requestContext.userId, window.from, window.to)
-    .first<{ count: number }>();
-
-  return json(request, env, {
-    from: window.from,
-    to: window.to,
-    total: Number(totals?.count || 0),
-    byEvent: rows.results.map((row) => ({
-      name: row.event_name,
-      count: Number(row.count || 0),
-    })),
-  });
-}
+// handleAnalyticsEvents, handleAnalyticsFunnel, handleAnalyticsRetention, handleAnalyticsErrors
+// — moved to ./routes/analytics.ts
 
 async function handleListTaskAgents(
   request: Request,
@@ -4753,62 +4404,7 @@ async function handleRevokeTaskCollaboratorInvite(
   return json(request, env, { inviteId, taskId, revoked: true, revokedAt: now });
 }
 
-async function handleServePreview(path: string, env: Env): Promise<Response> {
-  const parts = path.replace(/^\/preview\//, '').split('/');
-  const previewId = parts[0];
-  let filepath = parts.slice(1).join('/') || '';
-  if (!filepath || filepath.endsWith('/')) filepath += 'index.html';
-
-  const normalized = filepath
-    .split('/')
-    .filter((s) => s !== '.' && s !== '..' && s !== '')
-    .join('/');
-  if (normalized !== filepath.replace(/^\/+/, '')) return new Response('Invalid path', { status: 400 });
-  filepath = normalized;
-
-  const preview = await env.DB.prepare('SELECT r2_prefix, status, entry_file FROM previews WHERE id = ?')
-    .bind(previewId)
-    .first();
-
-  if (!preview) return new Response('Preview not found', { status: 404 });
-  if (preview.status === 'stopped') return new Response('Preview has been stopped', { status: 410 });
-
-  const r2Key = `${preview.r2_prefix}/${filepath}`;
-  const object = await env.WORKSPACES.get(r2Key);
-
-  if (!object) {
-    const fallbackKey = `${preview.r2_prefix}/${preview.entry_file || 'index.html'}`;
-    const fallback = await env.WORKSPACES.get(fallbackKey);
-    if (!fallback) return new Response('File not found', { status: 404 });
-    return new Response(fallback.body, {
-      headers: { 'Content-Type': 'text/html', 'Cache-Control': 'no-cache' },
-    });
-  }
-
-  const contentType = mimeTypeFromPath(filepath) || object.httpMetadata?.contentType || 'application/octet-stream';
-  return new Response(object.body, {
-    headers: { 'Content-Type': contentType, 'Cache-Control': 'no-cache' },
-  });
-}
-
-function mimeTypeFromPath(path: string): string {
-  const ext = path.split('.').pop()?.toLowerCase() || '';
-  const types: Record<string, string> = {
-    html: 'text/html',
-    css: 'text/css',
-    js: 'application/javascript',
-    json: 'application/json',
-    svg: 'image/svg+xml',
-    png: 'image/png',
-    jpg: 'image/jpeg',
-    gif: 'image/gif',
-    ico: 'image/x-icon',
-    woff: 'font/woff',
-    woff2: 'font/woff2',
-    ttf: 'font/ttf',
-  };
-  return types[ext] || '';
-}
+// handleServePreview, mimeTypeFromPath — moved to ./routes/previews.ts
 
 async function requireAuth(request: Request, env: Env, path: string): Promise<AuthResult> {
   if (path === '/api/health' || path.startsWith('/preview/')) {
@@ -5658,86 +5254,9 @@ async function handleVideoGenerate(
 // Crypto helpers (encryptSecret, decryptSecret, importSecretsKey, bytesToBase64, base64ToBytes)
 // extracted to ./crypto/secrets.ts
 
-async function resolveTaskAccess(
-  env: Env,
-  taskId: string,
-  userId: string
-): Promise<{ role: TaskAccessRole } | null> {
-  const owner = await env.DB.prepare('SELECT id FROM tasks WHERE id = ? AND user_id = ?')
-    .bind(taskId, userId)
-    .first();
-  if (owner) return { role: 'owner' };
+// resolveTaskAccess, hasTaskRole, requireTaskAccessRole — moved to ./utils/access.ts
 
-  const collaborator = await env.DB.prepare('SELECT role FROM task_collaborators WHERE task_id = ? AND user_id = ?')
-    .bind(taskId, userId)
-    .first<{ role: 'viewer' | 'editor' }>();
-  if (!collaborator) return null;
-  if (collaborator.role === 'editor') return { role: 'editor' };
-  return { role: 'viewer' };
-}
-
-function hasTaskRole(access: { role: TaskAccessRole }, minimumRole: TaskAccessRole): boolean {
-  return TASK_ROLE_RANK[access.role] >= TASK_ROLE_RANK[minimumRole];
-}
-
-async function requireTaskAccessRole(
-  env: Env,
-  taskId: string,
-  userId: string,
-  minimumRole: TaskAccessRole
-): Promise<{ role: TaskAccessRole } | null> {
-  const access = await resolveTaskAccess(env, taskId, userId);
-  if (!access) return null;
-  if (!hasTaskRole(access, minimumRole)) return null;
-  return access;
-}
-
-type PreviewAccessRecord = {
-  id: string;
-  task_id: string | null;
-  user_id: string;
-  name: string;
-  status: string;
-  framework: string | null;
-  entry_file: string | null;
-  r2_prefix: string;
-  preview_url: string;
-  build_log: string;
-  file_manifest: string;
-  created_at: string;
-  updated_at: string;
-  expires_at: string | null;
-};
-
-async function requirePreviewAccessRole(
-  env: Env,
-  previewId: string,
-  userId: string,
-  minimumRole: TaskAccessRole
-): Promise<{ role: TaskAccessRole; preview: PreviewAccessRecord } | null> {
-  const preview = await env.DB.prepare(
-    `SELECT id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, created_at, updated_at, expires_at
-     FROM previews
-     WHERE id = ?
-     LIMIT 1`
-  )
-    .bind(previewId)
-    .first<PreviewAccessRecord>()
-    .catch(() => null);
-  if (!preview) return null;
-
-  if (preview.user_id === userId) {
-    return { role: 'owner', preview };
-  }
-
-  if (preview.task_id) {
-    const access = await requireTaskAccessRole(env, preview.task_id, userId, minimumRole);
-    if (!access) return null;
-    return { role: access.role, preview };
-  }
-
-  return null;
-}
+// PreviewAccessRecord, requirePreviewAccessRole — moved to ./routes/previews.ts
 
 async function isTaskAgentIdentity(env: Env, taskId: string, agentId: string): Promise<boolean> {
   const normalized = agentId.trim();
@@ -6094,13 +5613,7 @@ function validateTaskGraph(nodes: TaskGraphNodeRecord[]): { valid: boolean; erro
   return { valid: true };
 }
 
-function parseJson<T>(raw: string, fallback: T): T {
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
+// parseJson — moved to ./utils/response.ts
 
 // logMetric, logSandboxEvent, logSecretAuditEvent — imported from ./observability/metrics
 

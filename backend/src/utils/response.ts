@@ -101,3 +101,18 @@ export async function readJsonBody<T>(request: Request): Promise<T> {
     throw new Error('Invalid JSON request body');
   }
 }
+
+// ---------------------------------------------------------------------------
+// JSON parse helper
+// ---------------------------------------------------------------------------
+
+/**
+ * Safely parse a JSON string, returning a fallback value on failure.
+ */
+export function parseJson<T>(raw: string, fallback: T): T {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
