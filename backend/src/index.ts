@@ -29,6 +29,11 @@ import {
   handleGetCustomDomain as routeGetCustomDomain,
   handleDeleteCustomDomain as routeDeleteCustomDomain,
 } from './routes/custom-domains';
+// DNS auto-verification for custom domains
+import {
+  verifyPendingDomains,
+  verifySingleDomain,
+} from '../../features/custom-domains/backend/dns-verifier';
 // Platform admin dashboard routes
 import { handleAdmin } from './routes/admin';
 // Extracted domain route handlers
@@ -397,6 +402,15 @@ export default {
       if (path.match(/^\/api\/tasks\/[\w-]+\/custom-domain$/) && request.method === 'DELETE') {
         const taskId = path.split('/')[3];
         return withCors(request, env, await routeDeleteCustomDomain(request, taskId, env, requestContext));
+      }
+      // User-facing DNS verification trigger — "Check DNS Now" button
+      if (path.match(/^\/api\/tasks\/[\w-]+\/custom-domain\/verify$/) && request.method === 'POST') {
+        const taskId = path.split('/')[3];
+        const result = await verifySingleDomain(env.DB as D1Database, taskId);
+        return withCors(request, env, new Response(JSON.stringify(result), {
+          status: result.status === 'not_found' ? 404 : 200,
+          headers: { 'Content-Type': 'application/json' },
+        }));
       }
       if (path.match(/^\/api\/tasks\/[\w-]+\/health-checks$/) && request.method === 'GET') {
         const taskId = path.split('/')[3];
@@ -932,6 +946,23 @@ export default {
         const series = await queryMetricTimeSeries(env.DB as any, event, days);
         console.log('admin_metrics_timeseries', { userId: requestContext.userId, event, days, buckets: series.length });
         return json(request, env, { event, series });
+      }
+
+      // -----------------------------------------------------------------------
+      // Admin — Batch DNS verification for all pending custom domains
+      // POST /api/admin/verify-domains — triggers verification for all pending domains
+      // -----------------------------------------------------------------------
+      if (path === '/api/admin/verify-domains' && request.method === 'POST') {
+        const adminOk = env.ADMIN_USER_IDS
+          ? isAdmin(env, requestContext.userId)
+          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        if (!adminOk) {
+          console.log('admin_verify_domains_forbidden', { userId: requestContext.userId });
+          return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
+        }
+        const results = await verifyPendingDomains(env.DB as D1Database);
+        console.log('admin_verify_domains', { userId: requestContext.userId, ...results });
+        return json(request, env, results);
       }
 
       // -----------------------------------------------------------------------
