@@ -107,7 +107,10 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
         });
 
         try {
-          await createGoalComment(selectedProjectId, message, 'note');
+          // Use 'change_request' for completed projects so the backend routes
+          // to the iterate path AND billing tracks the update correctly.
+          // For in-progress builds, use 'note' to queue for the next checkpoint.
+          await createGoalComment(selectedProjectId, message, isCompleted ? 'change_request' : 'note');
         } catch {
           // Comment failed — revert status if we changed it
           if (isCompleted) {

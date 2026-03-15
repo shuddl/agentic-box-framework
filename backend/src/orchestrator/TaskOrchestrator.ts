@@ -20,6 +20,13 @@ import { runBuildPipeline, BuildPipelineParams } from './build-pipeline';
 import { phaseForAction, PHASE_BUDGETS, canAffordStep, estimateStepTokens } from './token-budget';
 import { suggestRetryStrategy } from './retry-strategy';
 import { compactContext } from './prompt-compactor';
+import { INVESTOR_PROFILES, AUDIENCE_PROFILES } from './investor-profiles';
+import { buildClassificationPrompt, parseClassificationResult } from './classification';
+import type { Classification, DesignPhilosophy, IntegrationManifestItem } from './classification';
+import { getPresentationIntakeQuestions, buildIntakeQuestionsPrompt, parseIntakeQuestionsResponse } from './intake-questions';
+import type { IntakeQuestion, IntakeAnswer } from './intake-questions';
+import { formatPrdSummary, buildPresentationSystemPrompt } from './prd-helpers';
+import type { CanonicalPrd, PresentationVariant, PrdPage, PhaseGate } from './prd-helpers';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -53,80 +60,9 @@ interface TaskRequirements {
   autonomousIteration?: AutonomousIterationConfig;
 }
 
-interface IntakeOption {
-  id: string;
-  label: string;
-  description: string;
-}
-
-interface IntakeSubfield {
-  id: string;
-  label: string;
-  type: 'file' | 'color' | 'text';
-  default?: string;
-}
-
-interface IntakeQuestion {
-  id: string;
-  resolves: string;
-  question: string;
-  type?: 'freeform' | 'single_choice' | 'philosophy' | 'brand_upload';
-  required?: boolean;
-  isPhilosophyQuestion?: boolean;
-  options: IntakeOption[];
-  subfields?: IntakeSubfield[];
-}
-
-interface IntakeAnswer {
-  questionId: string;
-  selectedOption: string;
-  freeformNote?: string;
-}
-
-type DesignPhilosophy =
-  | 'void_glass'
-  | 'editorial_precision'
-  | 'raw_signal'
-  | 'terra_warmth'
-  | 'neon_flux';
-
-interface PrdPage {
-  name: string;
-  route: string;
-  purpose: string;
-  sections: Array<{
-    name: string;
-    description: string;
-  }>;
-  priority: 'must_have' | 'nice_to_have';
-}
-
-interface PhaseGate {
-  phase: number;
-  name: string;
-  description: string;
-  deliverables: string[];
-  acceptanceCriteria: string[];
-  checkpoint: boolean;
-  skipIf?: string;
-}
-
-interface CanonicalPrd {
-  version: '1.0';
-  productName: string;
-  oneLiner: string;
-  pages: PrdPage[];
-  designPhilosophy: DesignPhilosophy;
-  designTokens: Record<string, string>;
-  fontImports: string;
-  hasDataLayer: boolean;
-  hasAuth: boolean;
-  phaseGates: PhaseGate[];
-  estimatedTokens: number;
-  priceCents: number;
-  outOfScope: string[];
-  successDefinition: string;
-}
+// IntakeOption, IntakeSubfield, IntakeQuestion, IntakeAnswer — imported from ./intake-questions
+// DesignPhilosophy, IntegrationManifestItem, Classification — imported from ./classification
+// PrdPage, PhaseGate, CanonicalPrd, PresentationVariant — imported from ./prd-helpers
 
 
 interface IntegrationLineItem {
@@ -163,35 +99,8 @@ interface UserFacingProposal {
   estimatedTokens?: number;
 }
 
-interface PresentationVariant {
-  investorType: string;
-  label: string;
-  narrativeEmphasis: string;
-  slideOrder: string[];
-  callToAction: string;
-}
-
-interface IntegrationManifestItem {
-  type: IntegrationType;
-  reason: string;
-}
-
-interface Classification {
-  appType: string;
-  complexity: 'simple' | 'medium' | 'complex';
-  hasDataLayer: boolean;
-  hasAuth: boolean;
-  hasPayments: boolean;
-  hasExternalApis: boolean;
-  ambiguityScore: number;
-  missingRequirements: string[];
-  estimatedTokens: number;
-  priceCents: number;
-  suggestedPhilosophy: DesignPhilosophy;
-  buildType?: 'general' | 'presentation' | 'prd_studio' | 'growth_lab' | 'deploy_operate';
-  integrations: IntegrationManifestItem[];
-  addOnMonthlyCents: number;
-}
+// PresentationVariant — imported from ./prd-helpers
+// IntegrationManifestItem, Classification — imported from ./classification
 
 interface CriterionResult {
   criterion: string;
@@ -416,18 +325,7 @@ const PHILOSOPHY_INSTRUCTIONS: Record<string, string> = {
   neon_flux: 'Use gradient text on hero heading via background-clip: text. Animated gradient mesh background with @keyframes. Colored glow shadows. Glass cards with backdrop-filter: blur(16px). Include animated counter or metric. Gradient: linear-gradient(135deg, #00F0FF, #8B5CF6, #FF2A6D).',
 };
 
-const PHILOSOPHY_AUTO_SELECT: Record<string, DesignPhilosophy> = {
-  landing_page: 'editorial_precision',
-  web_app: 'void_glass',
-  dashboard: 'void_glass',
-  portfolio: 'editorial_precision',
-  ecommerce: 'terra_warmth',
-  blog: 'editorial_precision',
-  tool: 'void_glass',
-  saas: 'void_glass',
-  game: 'neon_flux',
-  other: 'void_glass',
-};
+// PHILOSOPHY_AUTO_SELECT — moved into ./classification.ts (used by parseClassificationResult)
 
 export class TaskOrchestrator extends DurableObject {
   private state: TaskState | null = null;
@@ -454,57 +352,7 @@ export class TaskOrchestrator extends DurableObject {
   private static readonly MAX_BUILD_RETRIES = 2;
   private static readonly MAX_TOKENS_PER_TASK = 600_000;
 
-  private static readonly INVESTOR_PROFILES: Record<string, {
-    label: string; priorBeliefs: string; riskBias: string; dominantFears: string[];
-  }> = {
-    seed: {
-      label: 'Seed-Stage Investor',
-      priorBeliefs: 'Teams matter more than traction at this stage. Story and vision are signals.',
-      riskBias: 'Accepts high execution risk. Fears founder mismatch and market size issues.',
-      dominantFears: ['founder-market fit', 'market too small', 'feature not product'],
-    },
-    series_a: {
-      label: 'Series A Investor',
-      priorBeliefs: 'Needs evidence of product-market fit. Traction metrics are paramount.',
-      riskBias: 'Moderate risk tolerance. Fears capital inefficiency and slow growth.',
-      dominantFears: ['weak unit economics', 'no clear moat', 'high burn with low growth'],
-    },
-    series_b: {
-      label: 'Series B+ Investor',
-      priorBeliefs: 'Expects proven model and path to profitability. Market leadership matters.',
-      riskBias: 'Low risk tolerance. Fears competitive threats and margin compression.',
-      dominantFears: ['market saturation', 'competition from incumbents', 'inability to scale ops'],
-    },
-    angel: {
-      label: 'Angel Investor',
-      priorBeliefs: 'Invests in people and ideas. Wants to feel the founder passion.',
-      riskBias: 'Highest risk tolerance. Fears wasted time more than lost capital.',
-      dominantFears: ['uncommitted founder', 'unclear problem', 'no personal conviction'],
-    },
-  };
-
-  private static readonly AUDIENCE_PROFILES: Record<string, {
-    label: string; priorBeliefs: string; riskBias: string; dominantFears: string[];
-  }> = {
-    internal: {
-      label: 'Internal Team',
-      priorBeliefs: 'Familiar with the project and company context. Looking for updates and alignment.',
-      riskBias: 'Low tolerance for internal misalignment. Fears project delays and resource misallocation.',
-      dominantFears: ['scope creep', 'unclear goals', 'lack of progress'],
-    },
-    external: {
-      label: 'External General',
-      priorBeliefs: 'May not be familiar with the topic. Looking for a clear and compelling story.',
-      riskBias: 'Varies depending on the audience. Generally, fears confusion and lack of clarity.',
-      dominantFears: ['confusing message', 'lack of clear call to action', 'unprofessional design'],
-    },
-    investor: {
-      label: 'Investors',
-      priorBeliefs: 'Teams matter more than traction at this stage. Story and vision are signals.',
-      riskBias: 'Accepts high execution risk. Fears founder mismatch and market size issues.',
-      dominantFears: ['founder-market fit', 'market too small', 'feature not product'],
-    },
-  };
+  // INVESTOR_PROFILES and AUDIENCE_PROFILES — imported from ./investor-profiles
 
   constructor(ctx: DurableObjectState, env: AppEnv) {
     super(ctx, env);
@@ -1836,115 +1684,16 @@ Rules:
 
   private async classifyRequest(): Promise<Classification> {
     const instruction = this.state!.instruction;
-    const response = await this.claude(
-      `Classify this app build request and estimate its scope.
+    const prompt = buildClassificationPrompt(instruction);
+    const response = await this.claude(prompt, 1000);
 
-REQUEST: "${instruction}"
-
-Respond ONLY with JSON (no markdown fences):
-{
-  "appType": "landing_page|web_app|dashboard|portfolio|ecommerce|blog|tool|saas|game|other",
-  "complexity": "simple|medium|complex",
-  "hasDataLayer": true,
-  "hasAuth": false,
-  "hasPayments": false,
-  "hasExternalApis": false,
-  "ambiguityScore": 5,
-  "missingRequirements": [],
-  "estimatedTokens": 60000,
-  "suggestedPhilosophy": "void_glass",
-  "buildType": "general|presentation|growth_lab|deploy_operate",
-  "rationale": "one sentence"
-}
-
-COMPLEXITY RULES:
-- simple: landing page, portfolio, static site — 15000-25000 tokens
-- medium: web app, dashboard, multi-page — 40000-80000 tokens
-- complex: auth + data + APIs + multiple pages — 100000-200000 tokens
-
-AMBIGUITY RULES:
-- 0-2: Clear enough to build with no questions
-- 3-5: 2-3 targeted questions needed
-- 6-10: 4-5 questions needed
-
-PHILOSOPHY SELECTION:
-- landing_page, portfolio, blog → editorial_precision
-- web_app, dashboard, tool, saas → void_glass
-- ecommerce, lifestyle, wellness → terra_warmth
-- game, crypto, AI → neon_flux
-- creative agencies, indie → raw_signal`,
-      1000
+    const parsed = parseClassificationResult(
+      response.text,
+      instruction,
+      (text, label) => this.parseJsonObject(text, label) as Record<string, unknown>,
+      calculateBuildFee,
+      calculateAddOnTotal,
     );
-
-    let raw: Record<string, unknown>;
-    try {
-      raw = this.parseJsonObject(response.text, 'classification') as Record<string, unknown>;
-    } catch {
-      console.log('classification_parse_fallback', { taskId: this.state!.taskId });
-      raw = { appType: 'web_app', complexity: 'medium', hasDataLayer: false, hasAuth: false, hasPayments: false, hasExternalApis: false, ambiguityScore: 5, missingRequirements: [], estimatedTokens: 60000, suggestedPhilosophy: 'void_glass', buildType: 'general', integrations: [], addOnMonthlyCents: 0 };
-    }
-    const complexityRaw = raw.complexity as string;
-    const complexity: 'simple' | 'medium' | 'complex' =
-      complexityRaw === 'simple' ? 'simple' : complexityRaw === 'medium' ? 'medium' : 'complex';
-
-    const tokensByComplexity = { simple: 20000, medium: 60000, complex: 150000 };
-    const estimatedTokens = (raw.estimatedTokens as number) || tokensByComplexity[complexity];
-    const priceCents = calculateBuildFee({ estimatedTokens });
-
-    const parsed: Classification = {
-      appType: (raw.appType as string) || 'web_app',
-      complexity,
-      hasDataLayer: Boolean(raw.hasDataLayer),
-      hasAuth: Boolean(raw.hasAuth),
-      hasPayments: Boolean(raw.hasPayments),
-      hasExternalApis: Boolean(raw.hasExternalApis),
-      ambiguityScore: (raw.ambiguityScore as number) || 5,
-      missingRequirements: (raw.missingRequirements as string[]) || [],
-      estimatedTokens,
-      priceCents,
-      suggestedPhilosophy:
-        (raw.suggestedPhilosophy as DesignPhilosophy) ||
-        PHILOSOPHY_AUTO_SELECT[raw.appType as string] ||
-        'void_glass',
-      buildType: (raw.buildType as 'general' | 'presentation' | 'prd_studio' | 'growth_lab' | 'deploy_operate') || 'general',
-      integrations: [],
-      addOnMonthlyCents: 0,
-    };
-
-    // ── Derive integration manifest from classification flags ──
-    const integrations: IntegrationManifestItem[] = [];
-
-    if (parsed.hasDataLayer) {
-      integrations.push({ type: 'database', reason: 'App stores and manages data' });
-    }
-    if (parsed.hasAuth) {
-      integrations.push({ type: 'auth_basic', reason: 'App needs login or access control' });
-    }
-    if (parsed.hasPayments) {
-      integrations.push({ type: 'payments', reason: 'App processes payments or transactions' });
-    }
-    if (parsed.hasExternalApis) {
-      integrations.push({ type: 'external_api', reason: 'App connects to third-party services' });
-    }
-
-    // Always include basic email and file storage when data layer is present
-    if (parsed.hasDataLayer) {
-      if (!integrations.find(i => i.type === 'email_basic')) {
-        integrations.push({ type: 'email_basic', reason: 'Notifications for data changes' });
-      }
-      if (!integrations.find(i => i.type === 'file_storage_basic')) {
-        integrations.push({ type: 'file_storage_basic', reason: 'Basic file upload support' });
-      }
-    }
-
-    parsed.integrations = integrations;
-    parsed.addOnMonthlyCents = calculateAddOnTotal(integrations.map(i => i.type));
-
-    // M1: Most requests go through the consultative general build flow.
-    // Presentations use the SlideSpec pipeline; everything else is forced to 'general'.
-    if (parsed.buildType !== 'presentation') {
-      parsed.buildType = 'general';
-    }
 
     // Gate integrations behind feature flag
     const integrationsEnabled = this.appEnv.INTEGRATIONS_ENABLED !== 'false';
@@ -1956,116 +1705,16 @@ PHILOSOPHY SELECTION:
     return parsed;
   }
 
-  private getPresentationIntakeQuestions(answeredIds: string[]): IntakeQuestion[] {
-    const allQuestions: IntakeQuestion[] = [
-      { id: 'company_name', resolves: 'company identity', question: 'What is your organization/project name and a one-line description?', type: 'freeform', required: true, options: [] },
-      { id: 'problem', resolves: 'problem definition', question: 'What specific problem does this presentation address, and who is the audience?', type: 'freeform', required: true, options: [] },
-      { id: 'solution', resolves: 'solution clarity', question: 'What is the key message or solution being presented?', type: 'freeform', required: true, options: [] },
-      { id: 'market', resolves: 'market context', question: 'What is the context or background for this presentation?', type: 'freeform', required: true, options: [] },
-      { id: 'traction', resolves: 'supporting data', question: 'What data, evidence, or traction supports your message?', type: 'freeform', required: true, options: [] },
-      { id: 'team', resolves: 'presenter credibility', question: 'Who is presenting this and why are they credible?', type: 'freeform', required: true, options: [] },
-      { id: 'ask', resolves: 'presentation goals', question: 'What is the primary goal or call to action for this presentation?', type: 'freeform', required: true, options: [] },
-      { id: 'audience_type', resolves: 'audience targeting', question: 'Who is the primary audience for this presentation?', type: 'single_choice', required: true, options: [
-        { id: 'internal', label: 'Internal Team', description: 'Employees, stakeholders within the company' },
-        { id: 'external', label: 'External General', description: 'Customers, partners, or a general audience' },
-        { id: 'investor', label: 'Investors', description: 'VCs, angel investors, for fundraising' },
-      ]},
-      { id: 'brand_kit', resolves: 'brand identity assets', question: 'Do you have brand assets? Upload your logo and set your brand colors.', type: 'brand_upload', required: false, options: [], subfields: [
-        { id: 'logo', label: 'Logo (PNG/SVG)', type: 'file' },
-        { id: 'primary_color', label: 'Primary color', type: 'color', default: '#1e293b' },
-        { id: 'accent_color', label: 'Accent color', type: 'color', default: '#3b82f6' },
-        { id: 'font_family', label: 'Font', type: 'text', default: 'Inter' },
-      ]},
-      { id: 'design_philosophy', resolves: 'visual design direction', question: 'Choose the visual aesthetic for your presentation', type: 'philosophy', required: true, isPhilosophyQuestion: true, options: [
-        { id: 'void_glass', label: 'Void Glass', description: 'Dark, precise, glass surfaces — like Linear or Vercel' },
-        { id: 'editorial_precision', label: 'Editorial', description: 'Clean, white, typographic — like Stripe or Apple' },
-        { id: 'raw_signal', label: 'Raw Signal', description: 'Bold, black borders, hard shadows — brutalist & confident' },
-        { id: 'terra_warmth', label: 'Terra Warmth', description: 'Warm, organic, serif — like Aesop or DTC brands' },
-        { id: 'neon_flux', label: 'Neon Flux', description: 'Dark, neon glows, gradient mesh — cutting-edge AI/tech' },
-      ]},
-    ];
-    return allQuestions.filter(q => !answeredIds.includes(q.id));
-  }
+  // getPresentationIntakeQuestions — delegates to ./intake-questions.ts
 
   private async generateIntakeQuestions(
     classification: Classification,
     previousAnswers: IntakeAnswer[]
   ): Promise<IntakeQuestion[]> {
     const answeredIds = previousAnswers.map((a) => a.questionId);
-    const answeredContext =
-      previousAnswers.length > 0
-        ? `\nPREVIOUS ANSWERS:\n${previousAnswers
-            .map(
-              (a) =>
-                `- ${a.questionId}: ${a.selectedOption}${a.freeformNote ? ` (note: ${a.freeformNote})` : ''}`
-            )
-            .join('\n')}`
-        : '';
-
-    const response = await this.claude(
-      `Generate targeted intake questions for this app build request.
-
-REQUEST: "${this.state!.instruction}"
-APP TYPE: ${classification.appType}
-COMPLEXITY: ${classification.complexity}
-AMBIGUITY SCORE: ${classification.ambiguityScore}
-MISSING: ${classification.missingRequirements.join(', ') || 'none'}
-ALREADY ANSWERED IDs: ${answeredIds.join(', ') || 'none'}${answeredContext}
-
-Generate 2-4 questions (NOT already answered) that resolve key ambiguities.
-ALWAYS include one question with id="design_philosophy" for visual style.
-
-Respond ONLY with a JSON array (no markdown):
-[
-  {
-    "id": "unique_snake_case_id",
-    "resolves": "what ambiguity this resolves",
-    "question": "The question text?",
-    "isPhilosophyQuestion": false,
-    "options": [
-      { "id": "a", "label": "Short label", "description": "One sentence description" }
-    ]
-  }
-]
-
-RULES:
-- design_philosophy question MUST have id="design_philosophy", isPhilosophyQuestion=true
-- design_philosophy options MUST use exactly these ids: void_glass, editorial_precision, raw_signal, terra_warmth, neon_flux
-- Max 3 options per question (4 if genuinely needed)
-- Do NOT ask questions already answered`,
-      1200
-    );
-
-    let raw: unknown;
-    try {
-      const text = response.text.trim();
-      const start = text.indexOf('[');
-      const end = text.lastIndexOf(']');
-      raw = start >= 0 && end > start ? JSON.parse(text.slice(start, end + 1)) : [];
-    } catch {
-      raw = [];
-    }
-
-    if (!Array.isArray(raw)) return [];
-
-    const hasPhilosophy = (raw as IntakeQuestion[]).some((q) => q.id === 'design_philosophy');
-    if (!hasPhilosophy && !answeredIds.includes('design_philosophy')) {
-      (raw as IntakeQuestion[]).push({
-        id: 'design_philosophy',
-        resolves: 'visual design direction',
-        question: 'What visual direction do you want?',
-        isPhilosophyQuestion: true,
-        options: [
-          { id: 'void_glass', label: 'Void Glass', description: 'Dark, precise, glass surfaces — like Linear or Vercel' },
-          { id: 'editorial_precision', label: 'Editorial', description: 'Clean, white, typographic — like Stripe or Apple' },
-          { id: 'raw_signal', label: 'Raw Signal', description: 'Bold, black borders, hard shadows — brutalist & confident' },
-          { id: 'terra_warmth', label: 'Terra Warmth', description: 'Warm, organic, serif — like Aesop or DTC brands' },
-          { id: 'neon_flux', label: 'Neon Flux', description: 'Dark, neon glows, gradient mesh — cutting-edge AI/tech' },
-        ],
-      });
-    }
-
-    return (raw as IntakeQuestion[]).filter((q) => !answeredIds.includes(q.id));
+    const prompt = buildIntakeQuestionsPrompt(this.state!.instruction, classification, previousAnswers);
+    const response = await this.claude(prompt, 1200);
+    return parseIntakeQuestionsResponse(response.text, answeredIds);
   }
 
   /**
@@ -2796,8 +2445,8 @@ Respond with JSON only:
     raiseSuccessProbability: number;
     postRewriteProbability: number;
   }> {
-    const profile = TaskOrchestrator.INVESTOR_PROFILES[investorType]
-      ?? TaskOrchestrator.INVESTOR_PROFILES.seed;
+    const profile = INVESTOR_PROFILES[investorType]
+      ?? INVESTOR_PROFILES.seed;
 
     const COGNITIVE_ATTACK_PROMPT = `You are a ruthless ${profile.label} evaluating a presentation. Your job is to stress-test every claim for credibility.
 
@@ -3025,11 +2674,7 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     return raw as CriterionResult[];
   }
 
-  private formatPrdSummary(prd: CanonicalPrd): string {
-    const pages = prd.pages.map((p) => `${p.name} (${p.route})`).join(', ');
-    const price = (prd.priceCents / 100).toFixed(2);
-    return `**${prd.productName}** — ${prd.oneLiner}\n\nPages: ${pages}\nDesign: ${prd.designPhilosophy.replace(/_/g, ' ')}\nEstimated cost: $${price}`;
-  }
+  // formatPrdSummary — delegates to ./prd-helpers.ts
 
   private handleProposalPdf(): Response {
     const proposal = this.state?.intakeState?.userFacingProposal;
@@ -3115,44 +2760,7 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     });
   }
 
-  private buildPresentationSystemPrompt(prd: CanonicalPrd & { variants?: PresentationVariant[] }, selectedVariant: string): string {
-    const variant = prd.variants?.find(v => v.investorType === selectedVariant) ?? prd.variants?.[0];
-    const tokens = prd.designTokens ?? {};
-
-    return `You are an elite presentation engineer. Generate a complete presentation as three files.
-
-COMPANY: ${prd.productName}
-ONE-LINER: ${prd.oneLiner}
-DESIGN PHILOSOPHY: ${prd.designPhilosophy}
-INVESTOR TYPE: ${variant?.label ?? 'Seed'}
-NARRATIVE EMPHASIS: ${variant?.narrativeEmphasis ?? ''}
-SLIDE ORDER: ${variant?.slideOrder?.join(' → ') ?? ''}
-
-CSS DESIGN TOKENS:
-${Object.entries(tokens).map(([k, v]) => `${k}: ${v}`).join('\n')}
-
-RULES:
-1. index.html: Full 10-slide deck. Each slide is a <section class="slide"> filling 100vw/100vh. Arrow keys + spacebar navigate. Slide counter bottom-right.
-2. styles.css: Apply the design tokens. Slides use the exact colors, fonts, and spacing defined. No fallback to Tailwind.
-3. app.js: Keyboard navigation, touch swipe, presenter mode (P key shows speaker notes), slide counter.
-
-CRITICAL OUTPUT FORMAT:
-Output exactly this structure — no markdown, no explanation:
-===FILE:index.html===
-[complete html]
-===FILE:styles.css===
-[complete css]
-===FILE:app.js===
-[complete js]
-
-ANTI-FILLER RULES:
-- Every number must be real (from founder answers) or clearly marked as "[TK]"
-- No "revolutionary", "game-changing", "disruptive"
-- One claim per sentence
-- Active voice only
-
-CALL TO ACTION (Ask slide): "${variant?.callToAction ?? ''}"`;
-  }
+  // buildPresentationSystemPrompt — delegates to ./prd-helpers.ts
 
   private waitForIntakeAction(allowedActions: string[]): Promise<string> {
     this.intakeAllowedActions = allowedActions;
