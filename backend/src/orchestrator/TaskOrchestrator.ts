@@ -7507,27 +7507,31 @@ render();
   private async persist(): Promise<void> {
     if (!this.state) return;
 
+    // D1 throws "Type 'undefined' not supported" — coerce all undefined to null
+    const n = (v: unknown): string | number | null =>
+      v === undefined || v === null ? null : (v as string | number);
+
     await this.appEnv.DB.prepare(
       `UPDATE tasks SET status=?, plan=?, current_step=?, total_steps=?, output_data=?, artifacts=?, execution_log=?, llm_tokens_used=?, cost_cents=?, checkpoint_mode=?, requirements_json=?, canonical_prd=?, active_phase=?, checkpoint_state=?, started_at=?, completed_at=?, error_message=?, intake_state=?, updated_at=? WHERE id=?`
     )
       .bind(
-        this.state.status,
-        JSON.stringify(this.state.plan),
-        this.state.currentStep,
-        this.state.totalSteps,
-        JSON.stringify(this.state.outputData),
-        JSON.stringify(this.state.artifacts),
-        JSON.stringify(this.state.executionLog),
-        this.state.tokensUsed,
-        this.state.costCents,
-        this.state.checkpointMode,
-        JSON.stringify(this.state.requirements),
-        this.state.canonicalPrd,
-        this.state.activePhase,
-        this.state.checkpointState,
-        this.state.startedAt,
-        this.state.completedAt,
-        this.state.errorMessage,
+        n(this.state.status),
+        JSON.stringify(this.state.plan ?? null),
+        this.state.currentStep ?? 0,
+        this.state.totalSteps ?? 0,
+        JSON.stringify(this.state.outputData ?? {}),
+        JSON.stringify(this.state.artifacts ?? []),
+        JSON.stringify(this.state.executionLog ?? []),
+        this.state.tokensUsed ?? 0,
+        this.state.costCents ?? 0,
+        n(this.state.checkpointMode),
+        JSON.stringify(this.state.requirements ?? {}),
+        n(this.state.canonicalPrd),
+        n(this.state.activePhase),
+        n(this.state.checkpointState),
+        n(this.state.startedAt),
+        n(this.state.completedAt),
+        n(this.state.errorMessage),
         this.state.intakeState ? JSON.stringify(this.state.intakeState) : null,
         new Date().toISOString(),
         this.state.taskId
