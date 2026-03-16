@@ -359,15 +359,33 @@ export class TaskOrchestrator extends DurableObject {
     this.appEnv = env;
   }
 
-  /** DO alarm handler — fires as backstop when a wave exceeds its timeout. */
+  /** DO alarm handler — fires as backstop when a wave exceeds its timeout,
+   *  or as a keepalive ping during intake to prevent hibernation. */
   async alarm(): Promise<void> {
+    // Rehydrate if needed (alarm can fire after hibernation)
+    if (!this.state) {
+      await this.rehydrateFromD1(null);
+    }
+
     console.log('do_alarm_fired', {
       taskId: this.state?.taskId,
       activeControllers: this.activeAbortControllers.size,
       executing: this.executing,
       status: this.state?.status,
       currentStep: this.state?.currentStep,
+      intakePhase: this.state?.intakeState?.consultantPhase,
     });
+
+    // ── Intake keepalive: re-set alarm to prevent hibernation while waiting for user input ──
+    const intakePhase = this.state?.intakeState?.consultantPhase;
+    const isWaitingForUser = this.state?.status === 'planning' &&
+      intakePhase && !['APPROVED', 'CONFIRMED'].includes(intakePhase) &&
+      !this.state?.intakeState?.prdApproved;
+    if (isWaitingForUser) {
+      // Keep the DO alive by scheduling next alarm in 8 seconds
+      this.ctx.storage.setAlarm(Date.now() + 8_000);
+      return;
+    }
 
     // Abort all active API calls — the alarm runs concurrently with pending I/O
     for (const controller of this.activeAbortControllers) {
@@ -388,10 +406,18 @@ export class TaskOrchestrator extends DurableObject {
       await this.rehydrateFromD1(taskIdHint);
     }
 
-    // Auto-resume: if task was active but DO was evicted (e.g. deploy), resume execution
+    // Auto-resume: if task was active but DO was evicted (e.g. deploy), resume execution.
+    // GUARD: Only resume if not already executing (in-memory flag) AND not waiting for
+    // user input during intake (persisted via intakeState). This prevents the SSE reconnect
+    // storm from spawning duplicate execute() calls that overwrite each other's resolvers.
     if (this.state && !this.executing) {
       const activeStatuses = new Set(['planning', 'executing']);
-      if (activeStatuses.has(this.state.status)) {
+      const isWaitingForIntakeInput = this.state.status === 'planning' &&
+        this.state.intakeState &&
+        !this.state.intakeState.prdApproved &&
+        this.state.intakeState.consultantPhase !== 'GREET';
+
+      if (activeStatuses.has(this.state.status) && !isWaitingForIntakeInput) {
         console.log('auto_resume_detected', {
           taskId: this.state.taskId,
           status: this.state.status,
@@ -510,6 +536,12 @@ export class TaskOrchestrator extends DurableObject {
       activePreviewId: null,
       phaseTokensUsed: {},
     };
+    // Restore pendingIntakeAction from persisted intakeState (survives hibernation)
+    if (this.state!.intakeState && (this.state!.intakeState as Record<string, unknown>).pendingAction) {
+      this.pendingIntakeAction = (this.state!.intakeState as Record<string, unknown>).pendingAction as Record<string, unknown>;
+      delete (this.state!.intakeState as Record<string, unknown>).pendingAction;
+      console.log('rehydrated_pending_intake_action', { taskId, actionType: this.pendingIntakeAction?.type });
+    }
     console.log('rehydrated_from_d1', { taskId, status: this.state!.status, checkpointState: this.state!.checkpointState });
   }
 
@@ -2755,6 +2787,10 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
       return Promise.resolve(actionType);
     }
 
+    // Set a keepalive alarm to prevent DO hibernation while waiting for user input.
+    // The alarm handler re-sets itself every 8s until we exit the intake wait.
+    this.ctx.storage.setAlarm(Date.now() + 8_000);
+
     return new Promise((resolve) => {
       this.intakeResolver = (action) => {
         if (allowedActions.includes(action.type as string)) {
@@ -3749,9 +3785,17 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
         this.intakeResolver({ type: 'message', text });
       } else {
         // DO was hibernated — queue the action so waitForIntakeAction() picks it up
-        // when execute() resumes (auto-resume in fetch() handles restarting execute).
+        // when execute() resumes. Persist to intakeState so it survives further hibernation.
         console.log('message_queued_pending', { taskId: this.state!.taskId });
         this.pendingIntakeAction = { type: 'message', text };
+        if (intake) {
+          (intake as Record<string, unknown>).pendingAction = this.pendingIntakeAction;
+        }
+        await this.persist();
+        // Kick off execute() since we're not waiting (no resolver means no active execute loop)
+        if (!this.executing) {
+          this.ctx.waitUntil(this.execute());
+        }
       }
       return new Response(JSON.stringify({ ok: true }));
     }
