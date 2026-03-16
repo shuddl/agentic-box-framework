@@ -48,13 +48,13 @@ const STARTER_PROMPTS = [
  *
  * Assumptions:
  * - Developer costs reflect typical US-based rates for small/medium projects
- * - AgentBox pricing: $29 per project, $9/mo hosting (see docs/icp.md)
+ * - AgentBox pricing: pay-per-build based on complexity, $23/mo hosting
  * - AI assistants and growth tools are automatically included
  */
 const COMPARISON_ROWS = [
   { capability: 'Time to get your tool', upwork: '2–4 weeks', agentbox: 'Under 5 minutes' },
-  { capability: 'Cost', upwork: '$2,000–$10,000', agentbox: '$29 per project' },
-  { capability: 'Keeping it running', upwork: 'You figure it out', agentbox: '$9/mo — we handle everything' },
+  { capability: 'Cost', upwork: '$2,000–$10,000', agentbox: 'Starting at $24' },
+  { capability: 'Keeping it running', upwork: 'You figure it out', agentbox: '$23/mo — we handle everything' },
   { capability: 'Need a change?', upwork: 'Pay for more hours', agentbox: 'Just tell us in chat' },
   { capability: 'AI assistants included', upwork: 'No', agentbox: 'Yes — automatically' },
 ] as const;
@@ -192,7 +192,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
             if (err.code === 'build_limit_reached' || err.code === 'upgrade_required' || err.code === 'payment_required') {
               setCreateError(
                 err.message ||
-                  'You\'ve reached your free project limit. Each additional project is $29.',
+                  'You\'ve reached your build limit. Upgrade your plan or pay per build to continue.',
               );
             } else {
               setCreateError(err.message || 'You do not have permission to start a project.');
@@ -306,7 +306,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
             className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-tertiary)] animate-stagger-up"
             style={{ animationDelay: '320ms' }}
           >
-            Your first project is free. After that, $29 per project. You only pay when you approve.
+            Priced by complexity — most projects $24 to $180. You see the price and approve before we build.
           </p>
 
           {/* ICP-tuned starter prompt chips — shown when input is empty.
@@ -358,7 +358,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
                   Sign in to get started
                 </span>
                 <span className="font-mono text-[10px] tracking-[0.05em] text-[var(--text-secondary)]">
-                  Create a free account to build your first project
+                  Create an account to start building
                 </span>
               </div>
               <div className="flex items-center gap-2">
