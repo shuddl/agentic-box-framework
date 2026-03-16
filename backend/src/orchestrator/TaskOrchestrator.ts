@@ -337,6 +337,8 @@ export class TaskOrchestrator extends DurableObject {
   private intakeAllowedActions: string[] | null = null;
   /** Queued intake action received while DO was hibernated (no resolver yet) */
   private pendingIntakeAction: Record<string, unknown> | null = null;
+  /** Tracks whether the current alarm is a keepalive (vs wave-timeout) */
+  private isKeepaliveAlarm = false;
   private connections: Set<ReadableStreamDefaultController<Uint8Array>> = new Set();
   private appEnv: AppEnv;
   private queuedComments: QueuedComment[] = [];
@@ -374,6 +376,7 @@ export class TaskOrchestrator extends DurableObject {
       status: this.state?.status,
       currentStep: this.state?.currentStep,
       intakePhase: this.state?.intakeState?.consultantPhase,
+      isKeepalive: this.isKeepaliveAlarm,
     });
 
     // ── Intake keepalive: re-set alarm to prevent hibernation while waiting for user input ──
@@ -383,7 +386,15 @@ export class TaskOrchestrator extends DurableObject {
       !this.state?.intakeState?.prdApproved;
     if (isWaitingForUser) {
       // Keep the DO alive by scheduling next alarm in 8 seconds
+      this.isKeepaliveAlarm = true;
       this.ctx.storage.setAlarm(Date.now() + 8_000);
+      return;
+    }
+
+    // If this was a keepalive alarm but intake has since completed,
+    // just clear the flag and return — do NOT abort execution.
+    if (this.isKeepaliveAlarm) {
+      this.isKeepaliveAlarm = false;
       return;
     }
 
@@ -2789,6 +2800,7 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
 
     // Set a keepalive alarm to prevent DO hibernation while waiting for user input.
     // The alarm handler re-sets itself every 8s until we exit the intake wait.
+    this.isKeepaliveAlarm = true;
     this.ctx.storage.setAlarm(Date.now() + 8_000);
 
     return new Promise((resolve) => {
