@@ -1266,7 +1266,7 @@ export default {
       // Performance note: processNextBatch claims up to 10 jobs per run,
       // completing in well under the 30 s CPU limit.
       ctx.waitUntil(
-        processNextBatch(env.DB as any).then(({ processed, failed }) => {
+        processNextBatch(env.DB as any, env as any).then(({ processed, failed }) => {
           console.log('cron_job_batch_complete', { processed, failed });
         }).catch((err: unknown) => {
           console.error('cron_job_batch_error', { message: err instanceof Error ? err.message : String(err) });

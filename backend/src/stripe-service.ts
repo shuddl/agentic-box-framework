@@ -35,12 +35,22 @@ export function createStripeService(secretKey: string): StripeService {
     },
 
     async verifyPayment(paymentIntentId: string) {
-      const pi = await stripe.paymentIntents.retrieve(paymentIntentId);
-      return pi.status === 'succeeded';
+      try {
+        const pi = await stripe.paymentIntents.retrieve(paymentIntentId);
+        return pi.status === 'succeeded';
+      } catch (err) {
+        console.error('[stripe] verifyPayment failed:', err instanceof Error ? err.message : err);
+        return false;
+      }
     },
 
     async issueRefund(paymentIntentId: string) {
-      return stripe.refunds.create({ payment_intent: paymentIntentId });
+      try {
+        return await stripe.refunds.create({ payment_intent: paymentIntentId });
+      } catch (err) {
+        console.error('[stripe] issueRefund failed:', err instanceof Error ? err.message : err);
+        throw new Error(`Refund failed for payment ${paymentIntentId}: ${err instanceof Error ? err.message : String(err)}`);
+      }
     },
 
     async createAddonCheckoutSession(opts: AddonCheckoutOptions) {
@@ -54,15 +64,24 @@ export function createStripeService(secretKey: string): StripeService {
     },
 
     async getOrCreateCustomer(userId: string, email?: string) {
-      // Look up existing customer by metadata
-      const existing = await stripe.customers.list({ limit: 1 });
-      const found = (await stripe.customers.search({ query: `metadata['userId']:'${userId}'` })).data[0];
-      if (found) return found.id;
-      const customer = await stripe.customers.create({
-        metadata: { userId },
-        ...(email ? { email } : {}),
-      });
-      return customer.id;
+      try {
+        // Search for existing customer by userId metadata
+        const searchResult = await stripe.customers.search({
+          query: `metadata['userId']:'${userId}'`,
+        });
+        if (searchResult.data.length > 0) {
+          return searchResult.data[0].id;
+        }
+        // No existing customer found — create one
+        const customer = await stripe.customers.create({
+          metadata: { userId },
+          ...(email ? { email } : {}),
+        });
+        return customer.id;
+      } catch (err) {
+        console.error('[stripe] getOrCreateCustomer failed:', err instanceof Error ? err.message : err);
+        throw new Error(`Failed to get or create Stripe customer for user ${userId}: ${err instanceof Error ? err.message : String(err)}`);
+      }
     },
 
     async createHostingSubscription(customerId: string, hostingPriceId: string, taskId: string) {
