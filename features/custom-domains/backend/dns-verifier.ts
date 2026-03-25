@@ -13,6 +13,7 @@
  */
 
 import type { VerificationResult, VerificationBatchResult } from '../shared/types';
+import { recordMetric } from '../../../backend/src/observability/structured-metrics';
 
 /** The expected CNAME target for custom domains */
 export const CNAME_TARGET = 'preview.box.j--a.net';
@@ -198,6 +199,7 @@ export async function verifySingleDomain(
       .bind(attempts, now, row.id)
       .run();
     console.log('domain_verified_manual', { domain: row.domain, taskId, attempts });
+    void recordMetric(db as any, 'domain_verified', 1, { domain: row.domain, trigger: 'manual', attempts });
     return { ...result, status: 'verified' };
   }
 

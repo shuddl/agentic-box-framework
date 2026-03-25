@@ -141,20 +141,49 @@ export async function getRunbook(
 /**
  * POST /api/operate/:taskId/runbook/generate
  *
- * Signals intent to (re)generate the runbook. Returns immediately with
- * { queued: true } — actual generation is handled by TaskOrchestrator DO
- * via `generate_runbook` action.
- *
- * Assumption: The route handler registered by Wave 3B will forward this signal
- * to the TaskOrchestrator DO. This function itself is a lightweight stub so the
- * frontend can call it without knowing about the DO internals.
+ * Signals intent to (re)generate the runbook. Upserts a placeholder row in
+ * operate_runbooks (so the UI knows generation is in progress) and returns
+ * { queued: true }. The actual generation is triggered by the route handler
+ * in index.ts which forwards the signal to the TaskOrchestrator DO.
  *
  * @logs operate:triggerRunbookGeneration — taskId, queued
  */
 export async function triggerRunbookGeneration(
-  _db: D1Database,
+  db: D1Database,
   taskId: string
 ): Promise<{ queued: true }> {
+  const now = new Date().toISOString();
+
+  // Upsert a placeholder row so the frontend can show "generation in progress"
+  try {
+    await db
+      .prepare(
+        `INSERT INTO operate_runbooks (id, task_id, runbook_markdown, last_generated_at, created_at)
+         VALUES (?, ?, NULL, NULL, ?)
+         ON CONFLICT(task_id) DO UPDATE SET last_generated_at = NULL`
+      )
+      .bind(`rb_${taskId}`, taskId, now)
+      .run();
+  } catch {
+    // operate_runbooks table may not have UNIQUE on task_id — try simple insert
+    try {
+      const existing = await db
+        .prepare('SELECT id FROM operate_runbooks WHERE task_id = ? LIMIT 1')
+        .bind(taskId)
+        .first();
+      if (!existing) {
+        await db
+          .prepare(
+            'INSERT INTO operate_runbooks (id, task_id, created_at) VALUES (?, ?, ?)'
+          )
+          .bind(`rb_${taskId}`, taskId, now)
+          .run();
+      }
+    } catch {
+      // Table may not exist at all — that's fine, DO will create it when generating
+    }
+  }
+
   console.log(`[operate:triggerRunbookGeneration] taskId=${taskId} queued=true`);
   return { queued: true };
 }

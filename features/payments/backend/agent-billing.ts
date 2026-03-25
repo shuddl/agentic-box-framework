@@ -73,31 +73,55 @@ export async function enableAgentBilling(
   const id = `asub_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
   const now = new Date().toISOString();
   let stripeItemId: string | null = null;
+  let status: 'active' | 'pending' = 'active';
 
-  // Create Stripe SubscriptionItem if user has an active paid subscription
-  if (stripe && params.stripeSubscriptionId && params.stripePriceId) {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-    const item = await stripe.subscriptionItems.create({
-      subscription: params.stripeSubscriptionId,
-      price: params.stripePriceId,
-      quantity: 1,
-    });
-    stripeItemId = (item as { id: string }).id;
-    console.log('agent_billing_item_created', {
+  // Determine if Stripe billing can be set up
+  const hasStripeConfig = !!(stripe && params.stripeSubscriptionId && params.stripePriceId);
+
+  if (hasStripeConfig) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+      const item = await stripe!.subscriptionItems.create({
+        subscription: params.stripeSubscriptionId,
+        price: params.stripePriceId,
+        quantity: 1,
+      });
+      stripeItemId = (item as { id: string }).id;
+      console.log('agent_billing_item_created', {
+        userId: params.userId,
+        jobId: params.jobId,
+        planType: params.planType,
+        stripeItemId,
+      });
+    } catch (err) {
+      // Stripe call failed — set status to pending so it can be retried
+      console.error('agent_billing_stripe_error', {
+        userId: params.userId,
+        jobId: params.jobId,
+        planType: params.planType,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      status = 'pending';
+    }
+  } else {
+    // No Stripe config — agent runs in dev/free mode without billing
+    // Set status to 'pending' so the system knows billing isn't active
+    console.warn('agent_billing_no_stripe', {
       userId: params.userId,
       jobId: params.jobId,
       planType: params.planType,
-      stripeItemId,
+      reason: !stripe ? 'no_stripe_client' : !params.stripeSubscriptionId ? 'no_subscription_id' : 'no_price_id',
     });
+    status = 'pending';
   }
 
   await db
     .prepare(
       `INSERT OR REPLACE INTO agent_subscriptions
         (id, user_id, task_id, job_id, stripe_item_id, plan_type, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .bind(id, params.userId, params.taskId, params.jobId, stripeItemId, params.planType, now, now)
+    .bind(id, params.userId, params.taskId, params.jobId, stripeItemId, params.planType, status, now, now)
     .run();
 
   // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment

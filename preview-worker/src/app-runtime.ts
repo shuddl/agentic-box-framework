@@ -528,8 +528,91 @@ export class AppRuntime {
         }
       }
 
-      case 'image_generate':
-        return { skipped: true, reason: 'not implemented' };
+      case 'image_generate': {
+        if (!this.env.ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY not configured for image generation');
+        const imagePrompt = step.prompt
+          ? interpolate(step.prompt, context)
+          : 'Generate a professional image based on the context';
+
+        // Use Claude to generate an image description + SVG, since we can't
+        // call a dedicated image API without additional bindings. Claude
+        // produces high-quality SVG illustrations that can be embedded directly.
+        const systemPrompt = `You are an image generation assistant. The user will describe an image they need.
+Generate a complete, self-contained SVG image that matches their description.
+
+Rules:
+- Output ONLY the SVG markup, starting with <svg and ending with </svg>
+- Use viewBox="0 0 800 600" for landscape, "0 0 600 800" for portrait
+- Use professional colors, clean shapes, and modern design
+- Include relevant icons, shapes, and text as appropriate
+- Make the SVG visually appealing and production-ready`;
+
+        const resp = await fetch('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': this.env.ANTHROPIC_API_KEY,
+            'anthropic-version': '2023-06-01',
+          },
+          body: JSON.stringify({
+            model: step.model || 'claude-sonnet-4-5-20250514',
+            max_tokens: 4096,
+            system: systemPrompt,
+            messages: [{ role: 'user', content: imagePrompt }],
+          }),
+        });
+
+        if (!resp.ok) {
+          const errorText = await resp.text().catch(() => '');
+          throw new Error(`Image generation API error (${resp.status}): ${errorText.slice(0, 200)}`);
+        }
+
+        const data = await resp.json() as {
+          content: Array<{ type: string; text?: string }>;
+        };
+        const svgContent = data.content?.find(c => c.type === 'text')?.text ?? '';
+
+        // Store the generated SVG in R2 if we have a bucket reference
+        const imageId = `img_${crypto.randomUUID().slice(0, 12)}`;
+        const outputKey = step.output || 'generated_image';
+
+        if (svgContent.includes('<svg')) {
+          // Extract just the SVG portion
+          const svgMatch = svgContent.match(/<svg[\s\S]*<\/svg>/);
+          const cleanSvg = svgMatch ? svgMatch[0] : svgContent;
+
+          try {
+            const r2Key = `generated/${this.appId}/${imageId}.svg`;
+            await this.env.BUCKET.put(r2Key, cleanSvg, {
+              httpMetadata: { contentType: 'image/svg+xml' },
+            });
+            return {
+              [outputKey]: cleanSvg,
+              imageId,
+              r2Key,
+              format: 'svg',
+              promptUsed: imagePrompt.slice(0, 200),
+            };
+          } catch {
+            // R2 upload failed — still return the SVG inline
+            return {
+              [outputKey]: cleanSvg,
+              imageId,
+              format: 'svg',
+              promptUsed: imagePrompt.slice(0, 200),
+            };
+          }
+        }
+
+        // Fallback: Claude didn't produce valid SVG
+        return {
+          [outputKey]: svgContent,
+          imageId,
+          format: 'text',
+          promptUsed: imagePrompt.slice(0, 200),
+          warning: 'Response did not contain valid SVG markup',
+        };
+      }
 
       default:
         return { skipped: true };

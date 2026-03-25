@@ -36,6 +36,8 @@ import {
 } from '../../features/custom-domains/backend/dns-verifier';
 // Platform admin dashboard routes
 import { handleAdmin } from './routes/admin';
+// Structured metrics — fire-and-forget event recording for admin dashboard
+import { recordMetric, queryMetrics, queryMetricTimeSeries } from './observability/structured-metrics';
 // Extracted domain route handlers
 import {
   handleGetSecretStatus,
@@ -94,8 +96,7 @@ import {
 import { logMetric, logSandboxEvent, logSecretAuditEvent } from './observability/metrics';
 // Smoke test runner — used by POST /api/admin/smoke-test
 import { runSmokeTests } from '../../features/smoke-test/backend/smoke-test-runner';
-// Observability — structured metrics (platform_metrics table, migration 040)
-import { queryMetrics, queryMetricTimeSeries } from './observability/structured-metrics';
+// Observability — structured metrics are imported alongside recordMetric above
 
 export type Env = AppEnv;
 
@@ -164,11 +165,18 @@ export default {
     // Templates are public — browsable without sign-in
     if (path === '/api/templates' && request.method === 'GET') {
       try { return await handleListTemplates(request, env); }
-      catch (e: any) { return json(request, env, { templates: [], error: e.message }, 200); }
+      catch (e: any) {
+        console.error('templates_list_error', { error: e.message, stack: e.stack?.split('\n')[0] });
+        void recordMetric(env.DB as any, 'templates_list_error', 1, { error: (e.message ?? '').slice(0, 100) });
+        return json(request, env, { templates: [], error: 'Failed to load templates. Please try again.' }, 500);
+      }
     }
     if (path.match(/^\/api\/templates\/[\w-]+$/) && request.method === 'GET') {
       try { return await handleGetTemplate(request, path.split('/')[3], env); }
-      catch (e: any) { return json(request, env, { error: 'Template not found' }, 404); }
+      catch (e: any) {
+        console.error('template_get_error', { slug: path.split('/')[3], error: e.message });
+        return json(request, env, { error: 'Template not found' }, 404);
+      }
     }
 
     let requestContext: RequestContext = { userId: 'unknown' };
@@ -417,12 +425,36 @@ export default {
       if (path.match(/^\/api\/tasks\/[\w-]+\/health-checks$/) && request.method === 'GET') {
         const taskId = path.split('/')[3];
         const checks = await env.DB.prepare(
-          'SELECT endpoint, status_code, latency_ms, checked_at FROM health_checks WHERE task_id = ? ORDER BY checked_at DESC LIMIT 50'
-        ).bind(taskId).all();
-        const total = (checks.results ?? []).length;
-        const healthy = (checks.results ?? []).filter((c: any) => c.status_code >= 200 && c.status_code < 400).length;
+          'SELECT endpoint, status_code, latency_ms, error_reason, checked_at FROM health_checks WHERE task_id = ? ORDER BY checked_at DESC LIMIT 50'
+        ).bind(taskId).all().catch(() =>
+          // Fallback if error_reason column doesn't exist yet
+          env.DB.prepare(
+            'SELECT endpoint, status_code, latency_ms, checked_at FROM health_checks WHERE task_id = ? ORDER BY checked_at DESC LIMIT 50'
+          ).bind(taskId).all()
+        );
+        const results = checks.results ?? [];
+        const total = results.length;
+        const healthy = results.filter((c: any) => c.status_code >= 200 && c.status_code < 400).length;
+        const failed = results.filter((c: any) => c.status_code === 0).length;
+        const serverErrors = results.filter((c: any) => c.status_code >= 500).length;
         const uptimePct = total > 0 ? Math.round((healthy / total) * 1000) / 10 : 100;
-        return json(request, env, { checks: checks.results ?? [], uptimePct });
+        const avgLatencyMs = total > 0 ? Math.round(results.reduce((sum: number, c: any) => sum + (c.latency_ms ?? 0), 0) / total) : 0;
+
+        // Build failure reason breakdown
+        const failureReasons: Record<string, number> = {};
+        for (const c of results as any[]) {
+          if (c.status_code === 0 && c.error_reason) {
+            failureReasons[c.error_reason] = (failureReasons[c.error_reason] ?? 0) + 1;
+          }
+        }
+
+        return json(request, env, {
+          checks: results,
+          uptimePct,
+          avgLatencyMs,
+          summary: { total, healthy, failed, serverErrors },
+          failureReasons,
+        });
       }
       if (path.match(/^\/api\/tasks\/[\w-]+\/analytics$/) && request.method === 'GET') {
         const taskId = path.split('/')[3];
@@ -490,9 +522,9 @@ export default {
         return json(request, env, { downloadUrl: `/api/files/${exportKey}` });
       }
 
-      // POST /api/tasks/:id/domain — Iteration 7: Custom Domain Automation
-      // Registers a custom hostname via Cloudflare Custom Hostnames API and returns DNS instructions.
-      // Assumption: CF_ZONE_ID, CF_ACCOUNT_ID, CF_API_TOKEN are set in env.
+      // POST /api/tasks/:id/domain — Iteration 7: Custom Domain Automation (legacy endpoint)
+      // Registers a custom hostname via Cloudflare Custom Hostnames API.
+      // Prefer /api/tasks/:id/custom-domain (full CRUD with DNS verification).
       if (path.match(/^\/api\/tasks\/[\w-]+\/domain$/) && request.method === 'POST') {
         const taskId = path.split('/')[3];
         const { domain } = await readJsonBody<{ domain: string }>(request);
@@ -501,18 +533,14 @@ export default {
           return json(request, env, { error: 'Invalid domain format' }, 400);
         }
 
-        if (!env.CF_ZONE_ID || !env.CF_ACCOUNT_ID || !env.CF_API_TOKEN) {
-          // Graceful degradation when Cloudflare credentials are not yet configured
-          return json(request, env, { status: 'pending_dns', cnameTarget: 'preview.box.j--a.net' });
-        }
-
         const { CustomDomainProvisioner } = await import('./orchestrator/steps/CustomDomainProvisioner');
         const provisioner = new CustomDomainProvisioner(
           { CF_ACCOUNT_ID: env.CF_ACCOUNT_ID, CF_API_TOKEN: env.CF_API_TOKEN, CF_ZONE_ID: env.CF_ZONE_ID },
-          env.DB
+          env.DB as any
         );
-        const result = await provisioner.connect(taskId, domain);
-        return json(request, env, result);
+        const domainId = crypto.randomUUID();
+        const result = await provisioner.registerHostname(domainId, domain, taskId);
+        return json(request, env, { status: 'pending_dns', cnameTarget: 'preview.box.j--a.net', cfRegistered: result.registered });
       }
 
       if (path.match(/^\/api\/tasks\/[\w-]+\/errors$/) && request.method === 'GET') {
@@ -926,9 +954,15 @@ export default {
         }
         const since = url.searchParams.get('since') || undefined;
         const eventFilter = url.searchParams.get('event') || undefined;
-        const metrics = await queryMetrics(env.DB as any, { since, eventFilter });
-        console.log('admin_metrics_query', { userId: requestContext.userId, since, eventFilter, resultCount: metrics.length });
-        return json(request, env, { metrics });
+        try {
+          const metrics = await queryMetrics(env.DB as any, { since, eventFilter });
+          console.log('admin_metrics_query', { userId: requestContext.userId, since, eventFilter, resultCount: metrics.length });
+          return json(request, env, { metrics });
+        } catch (err) {
+          // Graceful fallback if platform_metrics table doesn't exist yet
+          console.warn('admin_metrics_query_failed', { error: err instanceof Error ? err.message : String(err) });
+          return json(request, env, { metrics: [] });
+        }
       }
 
       // GET /api/admin/metrics/timeseries?event=<name>&days=30 — daily buckets
@@ -945,9 +979,14 @@ export default {
           return json(request, env, { error: 'event query parameter is required' }, 400);
         }
         const days = parseInt(url.searchParams.get('days') || '30', 10);
-        const series = await queryMetricTimeSeries(env.DB as any, event, days);
-        console.log('admin_metrics_timeseries', { userId: requestContext.userId, event, days, buckets: series.length });
-        return json(request, env, { event, series });
+        try {
+          const series = await queryMetricTimeSeries(env.DB as any, event, days);
+          console.log('admin_metrics_timeseries', { userId: requestContext.userId, event, days, buckets: series.length });
+          return json(request, env, { event, series });
+        } catch (err) {
+          console.warn('admin_metrics_timeseries_failed', { error: err instanceof Error ? err.message : String(err) });
+          return json(request, env, { event, series: [] });
+        }
       }
 
       // -----------------------------------------------------------------------
@@ -1155,7 +1194,24 @@ export default {
         const access = await resolveTaskAccess(env, taskId, requestContext.userId);
         if (!access) return json(request, env, { error: 'Task not found' }, 404);
         try {
-          await triggerRunbookGeneration(env.DB as any, taskId);
+          // Send generate_runbook action to the TaskOrchestrator Durable Object
+          const orchestratorId = env.TASK_ORCHESTRATOR.idFromName(taskId);
+          const orchestrator = env.TASK_ORCHESTRATOR.get(orchestratorId);
+          ctx.waitUntil(
+            orchestrator.fetch(
+              new Request('https://internal/intake', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'x-task-id': taskId },
+                body: JSON.stringify({ type: 'generate_runbook' }),
+              })
+            ).catch((err: unknown) => {
+              console.error('runbook_generation_do_error', {
+                taskId,
+                error: err instanceof Error ? err.message : String(err),
+              });
+            })
+          );
+          void recordMetric(env.DB as any, 'runbook_generation_triggered', 1, { task_id: taskId });
           console.log('operate_runbook_generation_queued', { userId: requestContext.userId, taskId });
           return json(request, env, { queued: true });
         } catch (err) {
@@ -1266,10 +1322,50 @@ export default {
       // Performance note: processNextBatch claims up to 10 jobs per run,
       // completing in well under the 30 s CPU limit.
       ctx.waitUntil(
-        processNextBatch(env.DB as any).then(({ processed, failed }) => {
+        processNextBatch(env.DB as any, env as any).then(({ processed, failed }) => {
           console.log('cron_job_batch_complete', { processed, failed });
         }).catch((err: unknown) => {
           console.error('cron_job_batch_error', { message: err instanceof Error ? err.message : String(err) });
+        })
+      );
+      // Auto-verify pending custom domain DNS records on every cron tick
+      ctx.waitUntil(
+        verifyPendingDomains(env.DB as any).then((results) => {
+          const total = results.verified.length + results.failed.length + results.pending.length;
+          if (total > 0) {
+            console.log('cron_domain_verification', results);
+            for (const d of results.verified) {
+              void recordMetric(env.DB as any, 'domain_verified', 1, { domain: d });
+            }
+            for (const d of results.failed) {
+              void recordMetric(env.DB as any, 'domain_verification_failed', 1, { domain: d });
+            }
+          }
+        }).catch((err: unknown) => {
+          // Graceful: don't break cron if custom_domains table doesn't exist
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!msg.includes('no such table')) {
+            console.error('cron_domain_verification_error', { message: msg });
+          }
+        })
+      );
+      // Clean up stale collaboration sessions (idle > 30 minutes)
+      ctx.waitUntil(
+        env.DB.prepare(
+          `UPDATE collab_sessions SET status = 'disconnected'
+           WHERE status = 'active' AND last_seen_at < datetime('now', '-30 minutes')`
+        ).run().then((result: any) => {
+          const cleaned = result?.meta?.changes ?? 0;
+          if (cleaned > 0) {
+            console.log('cron_collab_cleanup', { cleaned });
+            void recordMetric(env.DB as any, 'collab_sessions_cleaned', cleaned);
+          }
+        }).catch((err: unknown) => {
+          // collab_sessions table may not exist yet — that's fine
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!msg.includes('no such table')) {
+            console.error('cron_collab_cleanup_error', { message: msg });
+          }
         })
       );
       const { default: healthCheck } = await import('./health-check-worker');
@@ -1453,6 +1549,7 @@ async function handleCreateTask(
       )
       .run();
     console.log('handleCreateTask_db_success', { taskId });
+    void recordMetric(env.DB as any, 'task_created', 1, { goal_type: goalType, user_id: requestContext.userId });
   } catch (dbErr) {
     console.error('handleCreateTask_db_error', {
       taskId,
@@ -1848,7 +1945,7 @@ async function handleCreateTaskComment(
     })
   );
   console.log('comment_routed_to_do', { taskId, commentId: id, intent, useIterate });
-  await logMetric(env, 'comment_queue_count', 1, { taskId, userId: requestContext.userId, intent });
+  void recordMetric(env.DB as any, 'comment_queue_count', 1, { taskId, userId: requestContext.userId, intent });
 
   return json(request, env, { id, taskId, message, intent, createdAt: now }, 201);
 }
@@ -1872,7 +1969,7 @@ async function handleTaskRollback(
     })
   );
   const result = await resp.json();
-  await logMetric(env, 'rollback_count', 1, { taskId, userId: requestContext.userId });
+  void recordMetric(env.DB as any, 'rollback_count', 1, { taskId, userId: requestContext.userId });
   return json(request, env, result, resp.status);
 }
 
@@ -1965,6 +2062,11 @@ async function handleCreatePaymentIntent(
     .bind(crypto.randomUUID(), taskId, requestContext.userId, pi.id, amountCents, 'pending', now, now)
     .run();
 
+  void recordMetric(env.DB as any, 'payment_intent_created', amountCents, {
+    task_id: taskId,
+    user_id: requestContext.userId,
+  });
+
   return json(request, env, { clientSecret: pi.client_secret, publishableKey: env.STRIPE_PUBLISHABLE_KEY });
 }
 
@@ -1973,7 +2075,7 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
   const sig = request.headers.get('stripe-signature');
   if (!sig) return new Response('Missing signature', { status: 400 });
 
-  let event: { type: string; data: { object: Record<string, unknown> } };
+  let event: { id: string; type: string; data: { object: Record<string, unknown> } };
   try {
     const Stripe = (await import('stripe')).default;
     const stripe = new Stripe(env.STRIPE_SECRET_KEY!, {
@@ -1985,26 +2087,97 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
     return new Response('Invalid signature', { status: 400 });
   }
 
+  // Idempotency: skip if we've already processed this event
+  try {
+    const existing = await env.DB.prepare(
+      'SELECT event_id FROM stripe_webhook_events WHERE event_id = ?'
+    ).bind(event.id).first();
+    if (existing) {
+      console.log('stripe_webhook_duplicate', { eventId: event.id, type: event.type });
+      return new Response('ok');
+    }
+    await env.DB.prepare(
+      'INSERT INTO stripe_webhook_events (event_id, event_type, processed_at) VALUES (?, ?, ?)'
+    ).bind(event.id, event.type, new Date().toISOString()).run();
+  } catch {
+    // Dedup table may not exist yet — continue processing (at-least-once is fine)
+  }
+
+  const now = new Date().toISOString();
+
+  // --- charge.refunded ---
   if (event.type === 'charge.refunded') {
     const pi = (event.data.object as { payment_intent?: string }).payment_intent;
     if (pi) {
       await env.DB.prepare(
         'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ?'
-      ).bind('refunded', new Date().toISOString(), pi).run();
+      ).bind('refunded', now, pi).run();
+      void recordMetric(env.DB as any, 'payment_refunded', 1, { payment_intent: pi });
     }
   }
 
-
+  // --- payment_intent.succeeded ---
   if (event.type === 'payment_intent.succeeded') {
     const pi = (event.data.object as { id?: string }).id;
+    const amount = (event.data.object as { amount?: number }).amount ?? 0;
     if (pi) {
       await env.DB.prepare(
         'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ? AND status = ?'
-      ).bind('succeeded', new Date().toISOString(), pi, 'pending').run();
+      ).bind('succeeded', now, pi, 'pending').run();
+      void recordMetric(env.DB as any, 'payment_succeeded', amount, { payment_intent: pi });
     }
   }
 
-  // Hosting subscription cancellation — deactivate hosted app
+  // --- checkout.session.completed --- Addon purchases (custom-domain, real-database, payments)
+  if (event.type === 'checkout.session.completed') {
+    const session = event.data.object as {
+      id?: string;
+      metadata?: { userId?: string; taskId?: string; addonId?: string };
+      payment_status?: string;
+    };
+    const { userId, taskId, addonId } = session.metadata ?? {};
+    if (userId && taskId && addonId && session.payment_status === 'paid') {
+      try {
+        await env.DB.prepare(
+          `INSERT OR IGNORE INTO addon_purchases (id, task_id, user_id, addon_id, stripe_session_id, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`
+        ).bind(crypto.randomUUID(), taskId, userId, addonId, session.id ?? '', now, now).run();
+        console.log('addon_activated', { userId, taskId, addonId, sessionId: session.id });
+        void recordMetric(env.DB as any, 'addon_activated', 1, { addon_id: addonId, task_id: taskId });
+      } catch (err) {
+        // addon_purchases table may not exist yet
+        console.warn('addon_activation_failed', {
+          userId, taskId, addonId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  // --- customer.subscription.updated --- Plan changes (upgrades/downgrades)
+  if (event.type === 'customer.subscription.updated') {
+    const sub = event.data.object as {
+      id?: string;
+      status?: string;
+      cancel_at_period_end?: boolean;
+    };
+    if (sub.id) {
+      if (sub.status === 'active' || sub.status === 'trialing') {
+        await env.DB.prepare(
+          'UPDATE tasks SET hosting_active = 1 WHERE hosting_stripe_sub_id = ?'
+        ).bind(sub.id).run();
+      } else if (sub.status === 'past_due' || sub.status === 'unpaid') {
+        console.log('subscription_past_due', { subscriptionId: sub.id, status: sub.status });
+        void recordMetric(env.DB as any, 'subscription_past_due', 1, { subscription_id: sub.id });
+      }
+      if (sub.cancel_at_period_end) {
+        console.log('subscription_pending_cancel', { subscriptionId: sub.id });
+        void recordMetric(env.DB as any, 'subscription_pending_cancel', 1, { subscription_id: sub.id });
+      }
+    }
+  }
+
+  // --- customer.subscription.deleted --- Hosting cancellation
   if (event.type === 'customer.subscription.deleted') {
     const subId = (event.data.object as { id?: string }).id;
     if (subId) {
@@ -2012,8 +2185,60 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
         'UPDATE tasks SET hosting_active = 0 WHERE hosting_stripe_sub_id = ?'
       ).bind(subId).run();
       console.log('hosting_subscription_cancelled', { subscriptionId: subId, rowsAffected: result.meta?.changes ?? 0 });
+      void recordMetric(env.DB as any, 'subscription_cancelled', 1, { subscription_id: subId });
     }
   }
+
+  // --- invoice.payment_failed --- Payment failure notification
+  if (event.type === 'invoice.payment_failed') {
+    const invoice = event.data.object as {
+      id?: string;
+      customer?: string;
+      subscription?: string;
+      amount_due?: number;
+      attempt_count?: number;
+    };
+    console.log('invoice_payment_failed', {
+      invoiceId: invoice.id,
+      customer: invoice.customer,
+      subscription: invoice.subscription,
+      amountDue: invoice.amount_due,
+      attemptCount: invoice.attempt_count,
+    });
+    void recordMetric(env.DB as any, 'invoice_payment_failed', invoice.amount_due ?? 0, {
+      subscription_id: invoice.subscription ?? 'unknown',
+      attempt_count: invoice.attempt_count ?? 0,
+    });
+
+    // If this is for a hosting subscription, flag it for the user
+    if (invoice.subscription) {
+      await env.DB.prepare(
+        "UPDATE tasks SET hosting_active = 0 WHERE hosting_stripe_sub_id = ? AND hosting_active = 1"
+      ).bind(invoice.subscription).run().catch(() => {});
+    }
+  }
+
+  // --- charge.dispute.created --- Chargeback alert
+  if (event.type === 'charge.dispute.created') {
+    const dispute = event.data.object as {
+      id?: string;
+      amount?: number;
+      reason?: string;
+      payment_intent?: string;
+    };
+    console.error('charge_dispute_created', {
+      disputeId: dispute.id,
+      amount: dispute.amount,
+      reason: dispute.reason,
+      paymentIntent: dispute.payment_intent,
+    });
+    void recordMetric(env.DB as any, 'charge_dispute', dispute.amount ?? 0, {
+      reason: dispute.reason ?? 'unknown',
+    });
+  }
+
+  // Track all Stripe webhook events for observability
+  void recordMetric(env.DB as any, 'stripe_webhook', 1, { event_type: event.type });
 
   return new Response('ok');
 }
@@ -2069,7 +2294,7 @@ async function handleTaskReplan(
       body: JSON.stringify({ commentId: id, prdDelta, userId: requestContext.userId, createdAt: now }),
     })
   );
-  await logMetric(env, 'replan_apply_requested', 1, { taskId, userId: requestContext.userId });
+  void recordMetric(env.DB as any, 'replan_apply_requested', 1, { taskId, userId: requestContext.userId });
 
   return json(request, env, { accepted: true, id, applyAtCheckpoint: true, queuedAt: now }, 202);
 }
@@ -2152,24 +2377,108 @@ async function handleExportPdf(
   env: Env,
   requestContext: RequestContext
 ): Promise<Response> {
-  const task = await env.DB.prepare('SELECT preview_url FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1')
-    .bind(taskId).first() as { preview_url: string } | null;
-  if (!task?.preview_url) return json(request, env, { error: 'No preview available' }, 404);
+  const preview = await env.DB.prepare('SELECT preview_url, r2_prefix FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1')
+    .bind(taskId).first() as { preview_url: string; r2_prefix: string } | null;
+  if (!preview?.preview_url) return json(request, env, { error: 'No preview available' }, 404);
 
   // Verify the user owns this task or is a collaborator
   const access = await resolveTaskAccess(env, taskId, requestContext.userId);
   if (!access) return json(request, env, { error: 'Task not found' }, 404);
 
-  // Store PDF key in R2 (actual Browser Rendering API integration requires binding)
   const pdfKey = `deliverables/${taskId}/deck-${Date.now()}.pdf`;
-  const downloadUrl = `/api/tasks/${taskId}/deliverables/${encodeURIComponent('pitch-deck.pdf')}`;
-
   const now = new Date().toISOString();
+
+  // Try to fetch the preview HTML from R2 and generate a printable PDF-ready document
+  let pdfBytes: ArrayBuffer | null = null;
+
+  // Strategy 1: If Browser Rendering API binding exists, use it for real PDF
+  const browser = (env as unknown as Record<string, unknown>).BROWSER;
+  if (browser && typeof (browser as any).newPage === 'function') {
+    try {
+      const page = await (browser as any).newPage();
+      await page.goto(preview.preview_url, { waitUntil: 'networkidle0', timeout: 15000 });
+      pdfBytes = await page.pdf({
+        format: 'A4',
+        printBackground: true,
+        margin: { top: '0.5in', bottom: '0.5in', left: '0.5in', right: '0.5in' },
+      });
+      await page.close();
+      console.log('pdf_export_browser_rendering', { taskId, size: pdfBytes?.byteLength });
+    } catch (err) {
+      console.warn('pdf_export_browser_rendering_failed', {
+        taskId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  // Strategy 2: Fetch HTML from R2 and create a print-ready HTML document
+  // This serves as a fallback that browsers can File > Print > Save as PDF
+  if (!pdfBytes) {
+    try {
+      const htmlObj = await env.WORKSPACES.get(`${preview.r2_prefix}/index.html`);
+      if (htmlObj) {
+        const originalHtml = await htmlObj.text();
+        // Wrap in a print-optimized HTML document
+        const printHtml = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Export — ${taskId}</title>
+<style>
+  @media print {
+    body { margin: 0; padding: 20px; }
+    @page { size: A4; margin: 0.5in; }
+  }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+</style>
+</head>
+<body>
+${originalHtml}
+<script>
+  // Auto-trigger print dialog for immediate PDF save
+  if (window.location.search.includes('autoprint')) {
+    window.onload = () => window.print();
+  }
+</script>
+</body>
+</html>`;
+        pdfBytes = new TextEncoder().encode(printHtml).buffer;
+        console.log('pdf_export_html_fallback', { taskId, size: pdfBytes.byteLength });
+      }
+    } catch (err) {
+      console.warn('pdf_export_html_fallback_failed', {
+        taskId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  if (!pdfBytes) {
+    return json(request, env, { error: 'Failed to generate PDF — no preview content available' }, 500);
+  }
+
+  // Upload to R2
+  const contentType = pdfBytes instanceof ArrayBuffer && new Uint8Array(pdfBytes).slice(0, 4).toString() === '37,80,68,70'
+    ? 'application/pdf'
+    : 'text/html';
+
+  await env.WORKSPACES.put(pdfKey, pdfBytes, {
+    httpMetadata: { contentType },
+  });
+
+  const downloadUrl = `/api/files/${pdfKey}`;
+
   await env.DB.prepare(
     'INSERT INTO deliverables (id, task_id, user_id, type, filename, r2_key, download_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
   ).bind(crypto.randomUUID(), taskId, requestContext.userId, 'pdf', 'pitch-deck.pdf', pdfKey, downloadUrl, now).run();
 
-  return json(request, env, { downloadUrl });
+  void recordMetric(env.DB as any, 'pdf_exported', 1, {
+    task_id: taskId,
+    format: contentType === 'application/pdf' ? 'native_pdf' : 'html_fallback',
+  });
+
+  return json(request, env, { downloadUrl, format: contentType === 'application/pdf' ? 'pdf' : 'html' });
 }
 
 async function handleExportPptx(
@@ -3689,7 +3998,7 @@ async function handleUpsertAgentRuntimePolicy(
     )
     .run();
 
-  await logMetric(env, 'runtime_policy_upsert_count', 1, {
+  void recordMetric(env.DB as any, 'runtime_policy_upsert_count', 1, {
     taskId,
     agentId,
     policyVersion,
@@ -3797,7 +4106,7 @@ async function handleUpsertTaskAgentMemory(
     .bind(id, taskId, requestContext.userId, agentId, key, JSON.stringify(body.value || {}), scope, now, now)
     .run();
 
-  await logMetric(env, 'agent_memory_upsert_count', 1, { taskId, agentId, key, scope });
+  void recordMetric(env.DB as any, 'agent_memory_upsert_count', 1, { taskId, agentId, key, scope });
   return json(request, env, { taskId, agentId, key, scope, updatedAt: now }, 201);
 }
 
@@ -3893,7 +4202,7 @@ async function handleCreateTaskMessage(
     .bind(id, taskId, requestContext.userId, fromAgentId, toAgentId, type, JSON.stringify(body.payload || {}), now)
     .run();
 
-  await logMetric(env, 'agent_message_created_count', 1, { taskId, fromAgentId, toAgentId, type });
+  void recordMetric(env.DB as any, 'agent_message_created_count', 1, { taskId, fromAgentId, toAgentId, type });
   return json(request, env, {
     id,
     taskId,
@@ -4174,7 +4483,7 @@ async function handleSyntheticFailure(
       .run();
   }
 
-  await logMetric(env, mode === 'runtime_error' ? 'synthetic_failure_triggered' : 'synthetic_failure_logged', 1, {
+  void recordMetric(env.DB as any, mode === 'runtime_error' ? 'synthetic_failure_triggered' : 'synthetic_failure_logged', 1, {
     environment: env.ENVIRONMENT || 'production',
   });
 
@@ -6053,11 +6362,17 @@ async function handleActivateAutomationAgent(
   if (!access) return json(request, env, { error: 'Task not found' }, 404);
   if (!hasTaskRole(access, 'editor')) return json(request, env, { error: 'Insufficient permissions' }, 403);
 
-  let body: { planType?: string } = {};
-  try { body = await request.json() as { planType?: string }; } catch { /* ok */ }
-  const planType: AgentPlanType = (['agent_lite', 'agent_standard', 'agent_power'].includes(body.planType ?? ''))
-    ? (body.planType as AgentPlanType)
-    : 'agent_standard';
+  let body: { planType?: string };
+  try {
+    body = await request.json() as { planType?: string };
+  } catch {
+    return json(request, env, { error: 'Invalid JSON body. Expected: { "planType": "agent_lite" | "agent_standard" | "agent_power" }' }, 400);
+  }
+  const validPlans: AgentPlanType[] = ['agent_lite', 'agent_standard', 'agent_power'];
+  if (body.planType && !validPlans.includes(body.planType as AgentPlanType)) {
+    return json(request, env, { error: `Invalid planType: "${body.planType}". Must be one of: ${validPlans.join(', ')}` }, 400);
+  }
+  const planType: AgentPlanType = (body.planType as AgentPlanType) || 'agent_standard';
 
   // Check billing access for bypass support
   const billingAccess = await getBillingAccess(env.DB as any, requestContext.userId, env);

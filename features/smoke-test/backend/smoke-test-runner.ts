@@ -119,6 +119,125 @@ const CHECKS: CheckDef[] = [
     method: 'GET',
     acceptableStatuses: [404],
   },
+
+  // -----------------------------------------------------------------------
+  // Deep validation checks — verify response structure, not just status codes
+  // -----------------------------------------------------------------------
+
+  {
+    name: 'Health check body structure',
+    endpoint: '/api/health',
+    method: 'GET',
+    validate: (_res, body) => {
+      const b = body as Record<string, unknown> | null;
+      if (!b) return 'Empty response body';
+      if (typeof b.status !== 'string') return 'Expected body.status to be a string';
+      if (b.status !== 'ok') return `Expected body.status === "ok", got "${b.status}"`;
+      return undefined;
+    },
+  },
+  {
+    name: 'Templates have required fields',
+    endpoint: '/api/templates',
+    method: 'GET',
+    validate: (_res, body) => {
+      const b = body as { templates?: Array<Record<string, unknown>> } | null;
+      if (!b?.templates || !Array.isArray(b.templates)) return 'Expected templates array';
+      if (b.templates.length === 0) return 'Templates array is empty — seed data may be missing';
+      const first = b.templates[0];
+      if (!first.slug || typeof first.slug !== 'string') return 'Template missing slug field';
+      if (!first.title || typeof first.title !== 'string') return 'Template missing title field';
+      return undefined;
+    },
+  },
+  {
+    name: 'CORS allows required methods',
+    endpoint: '/api/health',
+    method: 'OPTIONS',
+    acceptableStatuses: [204, 200],
+    validate: (res) => {
+      const methods = res.headers.get('Access-Control-Allow-Methods') ?? '';
+      if (!methods) return 'Missing Access-Control-Allow-Methods header';
+      const required = ['GET', 'POST', 'PUT', 'DELETE'];
+      const missing = required.filter(m => !methods.includes(m));
+      if (missing.length > 0) return `CORS missing methods: ${missing.join(', ')}`;
+      const allowHeaders = res.headers.get('Access-Control-Allow-Headers') ?? '';
+      if (!allowHeaders) return 'Missing Access-Control-Allow-Headers header';
+      return undefined;
+    },
+  },
+  {
+    name: 'Invalid auth token rejected',
+    endpoint: '/api/tasks',
+    method: 'GET',
+    acceptableStatuses: [401, 403],
+    validate: (res) => {
+      // Verify we get a JSON error response, not an HTML error page
+      const ct = res.headers.get('Content-Type') ?? '';
+      if (!ct.includes('application/json')) return `Expected JSON error response, got Content-Type: ${ct}`;
+      return undefined;
+    },
+  },
+  {
+    name: 'User plan response structure (auth)',
+    endpoint: '/api/user/plan',
+    method: 'GET',
+    requiresAuth: true,
+    validate: (_res, body) => {
+      const b = body as Record<string, unknown> | null;
+      if (!b) return 'Empty response body';
+      // Should have at least a plan indicator (free/pro/team)
+      if (typeof b.plan !== 'string' && typeof b.tier !== 'string' && b.access === undefined) {
+        return 'Response missing plan/tier/access field — expected user plan data';
+      }
+      return undefined;
+    },
+  },
+  {
+    name: 'Builds list returns array (auth)',
+    endpoint: '/api/user/builds',
+    method: 'GET',
+    requiresAuth: true,
+    validate: (_res, body) => {
+      const b = body as Record<string, unknown> | null;
+      if (!b) return 'Empty response body';
+      // Should return tasks/builds array
+      if (!Array.isArray(b.tasks) && !Array.isArray(b.builds)) {
+        return 'Response missing tasks or builds array';
+      }
+      return undefined;
+    },
+  },
+  {
+    name: 'Admin stats require auth',
+    endpoint: '/api/admin/stats',
+    method: 'GET',
+    acceptableStatuses: [401, 403],
+  },
+  {
+    name: 'Stripe webhook rejects missing signature',
+    endpoint: '/api/webhooks/stripe',
+    method: 'POST',
+    acceptableStatuses: [400],
+    validate: (_res, body) => {
+      const b = body as string | null;
+      // Should reject with clear error, not crash
+      return undefined;
+    },
+  },
+  {
+    name: 'API returns JSON for errors',
+    endpoint: '/api/tasks/nonexistent-task-id/status',
+    method: 'GET',
+    acceptableStatuses: [401, 403, 404],
+    validate: (res) => {
+      const ct = res.headers.get('Content-Type') ?? '';
+      if (!ct.includes('application/json')) {
+        return `Error responses should be JSON, got Content-Type: ${ct}`;
+      }
+      return undefined;
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------

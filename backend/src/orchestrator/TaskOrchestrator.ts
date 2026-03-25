@@ -1,5 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { AppEnv, GoalType } from '../env';
+import { recordMetric } from '../observability/structured-metrics';
+import { sendNotification } from '../../../features/email/backend/email-service';
 import { parseAllowedOrigins, resolveAllowedOrigin } from '../env';
 import { createStripeService } from '../stripe-service';
 import { buildOutlinePrompt, parseOutlineResponse } from '../presentations/outline-agent';
@@ -895,6 +897,13 @@ export class TaskOrchestrator extends DurableObject {
       this.state.completedAt = new Date().toISOString();
       this.state.checkpointState = 'idle';
       await this.persist();
+      void recordMetric(this.appEnv.DB as any, 'build_completed', this.state.costCents ?? 0, {
+        task_id: this.state.taskId,
+        goal_type: this.state.goalType ?? 'unknown',
+        tokens_used: this.state.tokensUsed ?? 0,
+        duration_ms: this.duration(),
+      });
+      void this.sendBuildNotification('build_complete');
       await this.emitCoordinatorStatus('completed', 'Execution completed successfully.', {
         totalTokens: this.state.tokensUsed,
         totalCostCents: this.state.costCents,
@@ -913,6 +922,12 @@ export class TaskOrchestrator extends DurableObject {
       this.state.errorMessage = error instanceof Error ? error.message : 'Unknown error';
       this.state.completedAt = new Date().toISOString();
       this.state.checkpointState = 'idle';
+      void recordMetric(this.appEnv.DB as any, 'build_failed', 1, {
+        task_id: this.state.taskId,
+        goal_type: this.state.goalType ?? 'unknown',
+        error: (this.state.errorMessage ?? '').slice(0, 200),
+      });
+      void this.sendBuildNotification('build_failed');
       await this.recordFailureAndEscalation(this.state.errorMessage || 'Unknown execution error');
       await this.persist();
       this.broadcast('error', {
@@ -976,6 +991,12 @@ export class TaskOrchestrator extends DurableObject {
       this.state.completedAt = new Date().toISOString();
       this.state.checkpointState = 'idle';
       await this.persist();
+      void recordMetric(this.appEnv.DB as any, 'build_completed', this.state.costCents ?? 0, {
+        task_id: this.state.taskId,
+        goal_type: this.state.goalType ?? 'unknown',
+        tokens_used: this.state.tokensUsed ?? 0,
+        resumed: true,
+      });
       await this.emitCoordinatorStatus('completed', 'Execution completed successfully (resumed).', {
         totalTokens: this.state.tokensUsed,
         totalCostCents: this.state.costCents,
@@ -994,6 +1015,12 @@ export class TaskOrchestrator extends DurableObject {
       this.state.errorMessage = error instanceof Error ? error.message : 'Unknown error';
       this.state.completedAt = new Date().toISOString();
       this.state.checkpointState = 'idle';
+      void recordMetric(this.appEnv.DB as any, 'build_failed', 1, {
+        task_id: this.state.taskId,
+        goal_type: this.state.goalType ?? 'unknown',
+        error: (this.state.errorMessage ?? '').slice(0, 200),
+        resumed: true,
+      });
       await this.persist();
       this.broadcast('error', {
         status: 'failed',
@@ -5663,6 +5690,11 @@ Return:
             files: Object.keys(generatedFiles).length,
             remainingIssues: buildResult.remainingIssues.length,
           });
+          void recordMetric(this.appEnv.DB as any, 'preview_deployed', Object.keys(generatedFiles).length, {
+            task_id: this.state!.taskId,
+            goal_type: this.state!.goalType ?? 'unknown',
+            version,
+          });
 
           // Create hosting subscription if Stripe is configured
           if (this.appEnv.STRIPE_SECRET_KEY && this.appEnv.STRIPE_HOSTING_PRICE_ID) {
@@ -5679,6 +5711,10 @@ Return:
                 'UPDATE tasks SET hosting_stripe_sub_id = ? WHERE id = ?'
               ).bind(subscription.id, this.state!.taskId).run();
               console.log('hosting_subscription_created', { taskId: this.state!.taskId, subscriptionId: subscription.id });
+              void recordMetric(this.appEnv.DB as any, 'hosting_subscription_created', 1, {
+                task_id: this.state!.taskId,
+                subscription_id: subscription.id,
+              });
             } catch (subErr) {
               // Non-blocking — don't fail the build over billing
               console.error('hosting_subscription_error', { taskId: this.state!.taskId, error: subErr instanceof Error ? subErr.message : 'unknown' });
@@ -5893,6 +5929,31 @@ RULES:
         const tableCount = runtimeConfig.tables.length;
         const endpointCount = runtimeConfig.endpoints.length;
         this.broadcast('output', { content: `Created ${tableCount} database table(s) with ${endpointCount} API endpoints and sample data.` });
+
+        // Per-app D1 provisioning — creates an isolated database when CF credentials are available
+        // This is in addition to the shared D1 tables above (which serve as the immediate fallback).
+        try {
+          const { DatabaseProvisioner } = await import('./steps/DatabaseProvisioner');
+          const provisioner = new DatabaseProvisioner(
+            { CF_ACCOUNT_ID: this.appEnv.CF_ACCOUNT_ID, CF_API_TOKEN: this.appEnv.CF_API_TOKEN },
+            this.appEnv.DB as any,
+          );
+          const dbResult = await provisioner.provision(this.state!.taskId, runtimeConfig);
+          if (dbResult) {
+            void recordMetric(this.appEnv.DB as any, 'per_app_db_provisioned', 1, {
+              task_id: this.state!.taskId,
+              tables: dbResult.tablesCreated,
+              rows_seeded: dbResult.rowsSeeded,
+            });
+            this.broadcast('output', { content: `Provisioned dedicated database with ${dbResult.tablesCreated} table(s).` });
+          }
+        } catch (dbErr) {
+          // Non-blocking: shared D1 tables already created above
+          console.warn('per_app_db_provision_failed', {
+            taskId: this.state!.taskId,
+            error: dbErr instanceof Error ? dbErr.message : String(dbErr),
+          });
+        }
 
         return {
           success: true,
@@ -6527,11 +6588,24 @@ Rules:
 
         const { text } = await this.callGemini(verifyPrompt, 2048);
 
-        let verdict: { passed: boolean; score: number; issues: string[]; summary: string };
+        let verdict: { passed: boolean; score: number; issues: string[]; summary: string; skipped?: boolean };
         try {
           verdict = this.parseJsonObject(text, 'verify_quality') as typeof verdict;
         } catch {
-          verdict = { passed: true, score: 80, issues: [], summary: 'Could not parse Gemini response' };
+          verdict = { passed: true, score: 50, issues: ['Could not parse Gemini response'], summary: 'Verification response unparseable — proceeding with caution' };
+        }
+
+        // If verification was skipped (no API key or API error), don't block the build
+        // but surface it to the user so they know quality wasn't verified
+        if (verdict.skipped) {
+          this.broadcast('output', { content: `⚠ Quality verification skipped: ${verdict.summary}` });
+          void recordMetric(this.appEnv.DB as any, 'quality_verification_skipped', 1, {
+            task_id: this.state!.taskId,
+            reason: verdict.summary,
+          });
+          // Allow build to proceed — treat as soft pass
+          verdict.passed = true;
+          verdict.score = 50;
         }
 
         console.log(`verify_quality taskId=${taskId} passed=${verdict.passed} score=${verdict.score}`);
@@ -6667,12 +6741,63 @@ Rules:
     });
   }
 
+  /**
+   * Send build_complete or build_failed email notification to the user.
+   * Fire-and-forget — never blocks the build flow or throws.
+   */
+  private async sendBuildNotification(type: 'build_complete' | 'build_failed'): Promise<void> {
+    if (!this.state) return;
+    try {
+      // Look up user email from email_events (same fallback used by weekly digest)
+      const emailRow = await this.appEnv.DB.prepare(
+        'SELECT recipient FROM email_events WHERE user_id = ? ORDER BY created_at DESC LIMIT 1'
+      ).bind(this.state.userId).first<{ recipient: string }>();
+
+      if (!emailRow?.recipient) {
+        // Try users table as secondary fallback
+        const userRow = await this.appEnv.DB.prepare(
+          'SELECT email FROM users WHERE id = ?'
+        ).bind(this.state.userId).first<{ email: string }>().catch(() => null);
+        if (!userRow?.email) return;
+        emailRow && (emailRow.recipient = userRow.email);
+        if (!emailRow) return;
+      }
+
+      // Find preview URL for the build_complete notification
+      let previewUrl: string | undefined;
+      if (type === 'build_complete') {
+        const preview = await this.appEnv.DB.prepare(
+          'SELECT preview_url FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
+        ).bind(this.state.taskId).first<{ preview_url: string }>().catch(() => null);
+        previewUrl = preview?.preview_url ?? undefined;
+      }
+
+      await sendNotification(this.appEnv, this.appEnv.DB as any, {
+        userId: this.state.userId,
+        type,
+        taskId: this.state.taskId,
+        taskTitle: this.state.title ?? this.state.taskId,
+        previewUrl,
+        errorMessage: type === 'build_failed' ? this.state.errorMessage ?? undefined : undefined,
+        recipientEmail: emailRow.recipient,
+      });
+    } catch (err) {
+      // Never block the build flow over email failures
+      console.warn('build_notification_error', {
+        taskId: this.state.taskId,
+        type,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   private async callGemini(prompt: string, maxTokens = 8192): Promise<{ text: string }> {
     const model = (this.appEnv as unknown as Record<string, string>).GEMINI_QA_MODEL || 'gemini-2.5-pro';
     const apiKey = this.appEnv.GEMINI_API_KEY;
     if (!apiKey) {
       console.log('verify_quality_skip reason=no_gemini_key');
-      return { text: '{"passed":true,"score":80,"issues":[],"summary":"Gemini key not configured, skipping verification"}' };
+      // Return honest skip signal — callers should check for this and handle accordingly
+      return { text: '{"passed":false,"score":0,"issues":["Gemini API key not configured — quality verification skipped"],"summary":"SKIPPED: No GEMINI_API_KEY configured. Set this env var to enable AI-powered quality checks.","skipped":true}' };
     }
 
     const resp = await fetch(
@@ -6688,8 +6813,11 @@ Rules:
     );
 
     if (!resp.ok) {
-      console.log(`verify_quality_gemini_error status=${resp.status}`);
-      return { text: '{"passed":true,"score":80,"issues":[],"summary":"Gemini API error, skipping verification"}' };
+      const status = resp.status;
+      console.log(`verify_quality_gemini_error status=${status}`);
+      void recordMetric(this.appEnv.DB as any, 'gemini_api_error', 1, { status, model });
+      // Return honest failure — don't pretend verification passed
+      return { text: `{"passed":false,"score":0,"issues":["Gemini API returned HTTP ${status} — quality verification could not complete"],"summary":"FAILED: Gemini API error (${status}). Check API key and quota.","skipped":true}` };
     }
 
     const data = await resp.json() as {
