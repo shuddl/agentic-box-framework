@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { AppEnv, GoalType } from '../env';
+import { recordMetric } from '../observability/structured-metrics';
 import { parseAllowedOrigins, resolveAllowedOrigin } from '../env';
 import { createStripeService } from '../stripe-service';
 import { buildOutlinePrompt, parseOutlineResponse } from '../presentations/outline-agent';
@@ -895,6 +896,12 @@ export class TaskOrchestrator extends DurableObject {
       this.state.completedAt = new Date().toISOString();
       this.state.checkpointState = 'idle';
       await this.persist();
+      void recordMetric(this.appEnv.DB as any, 'build_completed', this.state.costCents ?? 0, {
+        task_id: this.state.taskId,
+        goal_type: this.state.goalType ?? 'unknown',
+        tokens_used: this.state.tokensUsed ?? 0,
+        duration_ms: this.duration(),
+      });
       await this.emitCoordinatorStatus('completed', 'Execution completed successfully.', {
         totalTokens: this.state.tokensUsed,
         totalCostCents: this.state.costCents,
@@ -913,6 +920,11 @@ export class TaskOrchestrator extends DurableObject {
       this.state.errorMessage = error instanceof Error ? error.message : 'Unknown error';
       this.state.completedAt = new Date().toISOString();
       this.state.checkpointState = 'idle';
+      void recordMetric(this.appEnv.DB as any, 'build_failed', 1, {
+        task_id: this.state.taskId,
+        goal_type: this.state.goalType ?? 'unknown',
+        error: (this.state.errorMessage ?? '').slice(0, 200),
+      });
       await this.recordFailureAndEscalation(this.state.errorMessage || 'Unknown execution error');
       await this.persist();
       this.broadcast('error', {
@@ -976,6 +988,12 @@ export class TaskOrchestrator extends DurableObject {
       this.state.completedAt = new Date().toISOString();
       this.state.checkpointState = 'idle';
       await this.persist();
+      void recordMetric(this.appEnv.DB as any, 'build_completed', this.state.costCents ?? 0, {
+        task_id: this.state.taskId,
+        goal_type: this.state.goalType ?? 'unknown',
+        tokens_used: this.state.tokensUsed ?? 0,
+        resumed: true,
+      });
       await this.emitCoordinatorStatus('completed', 'Execution completed successfully (resumed).', {
         totalTokens: this.state.tokensUsed,
         totalCostCents: this.state.costCents,
@@ -994,6 +1012,12 @@ export class TaskOrchestrator extends DurableObject {
       this.state.errorMessage = error instanceof Error ? error.message : 'Unknown error';
       this.state.completedAt = new Date().toISOString();
       this.state.checkpointState = 'idle';
+      void recordMetric(this.appEnv.DB as any, 'build_failed', 1, {
+        task_id: this.state.taskId,
+        goal_type: this.state.goalType ?? 'unknown',
+        error: (this.state.errorMessage ?? '').slice(0, 200),
+        resumed: true,
+      });
       await this.persist();
       this.broadcast('error', {
         status: 'failed',
@@ -5663,6 +5687,11 @@ Return:
             files: Object.keys(generatedFiles).length,
             remainingIssues: buildResult.remainingIssues.length,
           });
+          void recordMetric(this.appEnv.DB as any, 'preview_deployed', Object.keys(generatedFiles).length, {
+            task_id: this.state!.taskId,
+            goal_type: this.state!.goalType ?? 'unknown',
+            version,
+          });
 
           // Create hosting subscription if Stripe is configured
           if (this.appEnv.STRIPE_SECRET_KEY && this.appEnv.STRIPE_HOSTING_PRICE_ID) {
@@ -5679,6 +5708,10 @@ Return:
                 'UPDATE tasks SET hosting_stripe_sub_id = ? WHERE id = ?'
               ).bind(subscription.id, this.state!.taskId).run();
               console.log('hosting_subscription_created', { taskId: this.state!.taskId, subscriptionId: subscription.id });
+              void recordMetric(this.appEnv.DB as any, 'hosting_subscription_created', 1, {
+                task_id: this.state!.taskId,
+                subscription_id: subscription.id,
+              });
             } catch (subErr) {
               // Non-blocking — don't fail the build over billing
               console.error('hosting_subscription_error', { taskId: this.state!.taskId, error: subErr instanceof Error ? subErr.message : 'unknown' });

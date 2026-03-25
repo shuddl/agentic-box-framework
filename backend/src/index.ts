@@ -36,6 +36,8 @@ import {
 } from '../../features/custom-domains/backend/dns-verifier';
 // Platform admin dashboard routes
 import { handleAdmin } from './routes/admin';
+// Structured metrics — fire-and-forget event recording for admin dashboard
+import { recordMetric, queryMetrics, queryMetricTimeSeries } from './observability/structured-metrics';
 // Extracted domain route handlers
 import {
   handleGetSecretStatus,
@@ -94,8 +96,7 @@ import {
 import { logMetric, logSandboxEvent, logSecretAuditEvent } from './observability/metrics';
 // Smoke test runner — used by POST /api/admin/smoke-test
 import { runSmokeTests } from '../../features/smoke-test/backend/smoke-test-runner';
-// Observability — structured metrics (platform_metrics table, migration 040)
-import { queryMetrics, queryMetricTimeSeries } from './observability/structured-metrics';
+// Observability — structured metrics are imported alongside recordMetric above
 
 export type Env = AppEnv;
 
@@ -926,9 +927,15 @@ export default {
         }
         const since = url.searchParams.get('since') || undefined;
         const eventFilter = url.searchParams.get('event') || undefined;
-        const metrics = await queryMetrics(env.DB as any, { since, eventFilter });
-        console.log('admin_metrics_query', { userId: requestContext.userId, since, eventFilter, resultCount: metrics.length });
-        return json(request, env, { metrics });
+        try {
+          const metrics = await queryMetrics(env.DB as any, { since, eventFilter });
+          console.log('admin_metrics_query', { userId: requestContext.userId, since, eventFilter, resultCount: metrics.length });
+          return json(request, env, { metrics });
+        } catch (err) {
+          // Graceful fallback if platform_metrics table doesn't exist yet
+          console.warn('admin_metrics_query_failed', { error: err instanceof Error ? err.message : String(err) });
+          return json(request, env, { metrics: [] });
+        }
       }
 
       // GET /api/admin/metrics/timeseries?event=<name>&days=30 — daily buckets
@@ -945,9 +952,14 @@ export default {
           return json(request, env, { error: 'event query parameter is required' }, 400);
         }
         const days = parseInt(url.searchParams.get('days') || '30', 10);
-        const series = await queryMetricTimeSeries(env.DB as any, event, days);
-        console.log('admin_metrics_timeseries', { userId: requestContext.userId, event, days, buckets: series.length });
-        return json(request, env, { event, series });
+        try {
+          const series = await queryMetricTimeSeries(env.DB as any, event, days);
+          console.log('admin_metrics_timeseries', { userId: requestContext.userId, event, days, buckets: series.length });
+          return json(request, env, { event, series });
+        } catch (err) {
+          console.warn('admin_metrics_timeseries_failed', { error: err instanceof Error ? err.message : String(err) });
+          return json(request, env, { event, series: [] });
+        }
       }
 
       // -----------------------------------------------------------------------
@@ -1453,6 +1465,7 @@ async function handleCreateTask(
       )
       .run();
     console.log('handleCreateTask_db_success', { taskId });
+    void recordMetric(env.DB as any, 'task_created', 1, { goal_type: goalType, user_id: requestContext.userId });
   } catch (dbErr) {
     console.error('handleCreateTask_db_error', {
       taskId,
@@ -1965,6 +1978,11 @@ async function handleCreatePaymentIntent(
     .bind(crypto.randomUUID(), taskId, requestContext.userId, pi.id, amountCents, 'pending', now, now)
     .run();
 
+  void recordMetric(env.DB as any, 'payment_intent_created', amountCents, {
+    task_id: taskId,
+    user_id: requestContext.userId,
+  });
+
   return json(request, env, { clientSecret: pi.client_secret, publishableKey: env.STRIPE_PUBLISHABLE_KEY });
 }
 
@@ -1991,16 +2009,19 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
       await env.DB.prepare(
         'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ?'
       ).bind('refunded', new Date().toISOString(), pi).run();
+      void recordMetric(env.DB as any, 'payment_refunded', 1, { payment_intent: pi });
     }
   }
 
 
   if (event.type === 'payment_intent.succeeded') {
     const pi = (event.data.object as { id?: string }).id;
+    const amount = (event.data.object as { amount?: number }).amount ?? 0;
     if (pi) {
       await env.DB.prepare(
         'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ? AND status = ?'
       ).bind('succeeded', new Date().toISOString(), pi, 'pending').run();
+      void recordMetric(env.DB as any, 'payment_succeeded', amount, { payment_intent: pi });
     }
   }
 
@@ -2012,8 +2033,12 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
         'UPDATE tasks SET hosting_active = 0 WHERE hosting_stripe_sub_id = ?'
       ).bind(subId).run();
       console.log('hosting_subscription_cancelled', { subscriptionId: subId, rowsAffected: result.meta?.changes ?? 0 });
+      void recordMetric(env.DB as any, 'subscription_cancelled', 1, { subscription_id: subId });
     }
   }
+
+  // Track all Stripe webhook events for observability
+  void recordMetric(env.DB as any, 'stripe_webhook', 1, { event_type: event.type });
 
   return new Response('ok');
 }
