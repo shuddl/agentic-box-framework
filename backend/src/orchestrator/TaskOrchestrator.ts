@@ -5927,6 +5927,31 @@ RULES:
         const endpointCount = runtimeConfig.endpoints.length;
         this.broadcast('output', { content: `Created ${tableCount} database table(s) with ${endpointCount} API endpoints and sample data.` });
 
+        // Per-app D1 provisioning — creates an isolated database when CF credentials are available
+        // This is in addition to the shared D1 tables above (which serve as the immediate fallback).
+        try {
+          const { DatabaseProvisioner } = await import('./steps/DatabaseProvisioner');
+          const provisioner = new DatabaseProvisioner(
+            { CF_ACCOUNT_ID: this.appEnv.CF_ACCOUNT_ID, CF_API_TOKEN: this.appEnv.CF_API_TOKEN },
+            this.appEnv.DB as any,
+          );
+          const dbResult = await provisioner.provision(this.state!.taskId, runtimeConfig);
+          if (dbResult) {
+            void recordMetric(this.appEnv.DB as any, 'per_app_db_provisioned', 1, {
+              task_id: this.state!.taskId,
+              tables: dbResult.tablesCreated,
+              rows_seeded: dbResult.rowsSeeded,
+            });
+            this.broadcast('output', { content: `Provisioned dedicated database with ${dbResult.tablesCreated} table(s).` });
+          }
+        } catch (dbErr) {
+          // Non-blocking: shared D1 tables already created above
+          console.warn('per_app_db_provision_failed', {
+            taskId: this.state!.taskId,
+            error: dbErr instanceof Error ? dbErr.message : String(dbErr),
+          });
+        }
+
         return {
           success: true,
           tokensUsed: this.resolveTokens(response.raw, step.estimatedTokens),
