@@ -8,7 +8,8 @@
 import type { AppEnv } from '../env';
 import { json, readJsonBody, parseJson } from '../utils/response';
 import { encryptSecret } from '../crypto/secrets';
-import { logMetric, logSecretAuditEvent } from '../observability/metrics';
+import { logSecretAuditEvent } from '../observability/metrics';
+import { recordMetric } from '../observability/structured-metrics';
 
 export const SECRET_PROVIDERS = ['anthropic', 'openai', 'github', 'stripe', 'resend'] as const;
 export type SecretProvider = (typeof SECRET_PROVIDERS)[number];
@@ -67,7 +68,7 @@ export async function handleUpsertSecret(
   )
     .bind(requestContext.userId, provider, encrypted.ciphertext, encrypted.iv, now)
     .run();
-  await logMetric(env, 'secret_upsert_count', 1, { provider, userId: requestContext.userId });
+  void recordMetric(env.DB as any, 'secret_upsert_count', 1, { provider, userId: requestContext.userId });
   await logSecretAuditEvent(env, requestContext.userId, provider, 'upserted', { source: 'api' });
 
   return json(request, env, { provider, configured: true, updatedAt: now });
@@ -87,7 +88,7 @@ export async function handleDeleteSecret(
   await env.DB.prepare('DELETE FROM user_secret_profiles WHERE user_id = ? AND provider = ?')
     .bind(requestContext.userId, provider)
     .run();
-  await logMetric(env, 'secret_delete_count', 1, { provider, userId: requestContext.userId });
+  void recordMetric(env.DB as any, 'secret_delete_count', 1, { provider, userId: requestContext.userId });
   await logSecretAuditEvent(env, requestContext.userId, provider, 'deleted', { source: 'api' });
 
   return json(request, env, { provider, deleted: true });

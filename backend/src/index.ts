@@ -165,11 +165,18 @@ export default {
     // Templates are public — browsable without sign-in
     if (path === '/api/templates' && request.method === 'GET') {
       try { return await handleListTemplates(request, env); }
-      catch (e: any) { return json(request, env, { templates: [], error: e.message }, 200); }
+      catch (e: any) {
+        console.error('templates_list_error', { error: e.message, stack: e.stack?.split('\n')[0] });
+        void recordMetric(env.DB as any, 'templates_list_error', 1, { error: (e.message ?? '').slice(0, 100) });
+        return json(request, env, { templates: [], error: 'Failed to load templates. Please try again.' }, 500);
+      }
     }
     if (path.match(/^\/api\/templates\/[\w-]+$/) && request.method === 'GET') {
       try { return await handleGetTemplate(request, path.split('/')[3], env); }
-      catch (e: any) { return json(request, env, { error: 'Template not found' }, 404); }
+      catch (e: any) {
+        console.error('template_get_error', { slug: path.split('/')[3], error: e.message });
+        return json(request, env, { error: 'Template not found' }, 404);
+      }
     }
 
     let requestContext: RequestContext = { userId: 'unknown' };
@@ -1938,7 +1945,7 @@ async function handleCreateTaskComment(
     })
   );
   console.log('comment_routed_to_do', { taskId, commentId: id, intent, useIterate });
-  await logMetric(env, 'comment_queue_count', 1, { taskId, userId: requestContext.userId, intent });
+  void recordMetric(env.DB as any, 'comment_queue_count', 1, { taskId, userId: requestContext.userId, intent });
 
   return json(request, env, { id, taskId, message, intent, createdAt: now }, 201);
 }
@@ -1962,7 +1969,7 @@ async function handleTaskRollback(
     })
   );
   const result = await resp.json();
-  await logMetric(env, 'rollback_count', 1, { taskId, userId: requestContext.userId });
+  void recordMetric(env.DB as any, 'rollback_count', 1, { taskId, userId: requestContext.userId });
   return json(request, env, result, resp.status);
 }
 
@@ -2287,7 +2294,7 @@ async function handleTaskReplan(
       body: JSON.stringify({ commentId: id, prdDelta, userId: requestContext.userId, createdAt: now }),
     })
   );
-  await logMetric(env, 'replan_apply_requested', 1, { taskId, userId: requestContext.userId });
+  void recordMetric(env.DB as any, 'replan_apply_requested', 1, { taskId, userId: requestContext.userId });
 
   return json(request, env, { accepted: true, id, applyAtCheckpoint: true, queuedAt: now }, 202);
 }
@@ -3991,7 +3998,7 @@ async function handleUpsertAgentRuntimePolicy(
     )
     .run();
 
-  await logMetric(env, 'runtime_policy_upsert_count', 1, {
+  void recordMetric(env.DB as any, 'runtime_policy_upsert_count', 1, {
     taskId,
     agentId,
     policyVersion,
@@ -4099,7 +4106,7 @@ async function handleUpsertTaskAgentMemory(
     .bind(id, taskId, requestContext.userId, agentId, key, JSON.stringify(body.value || {}), scope, now, now)
     .run();
 
-  await logMetric(env, 'agent_memory_upsert_count', 1, { taskId, agentId, key, scope });
+  void recordMetric(env.DB as any, 'agent_memory_upsert_count', 1, { taskId, agentId, key, scope });
   return json(request, env, { taskId, agentId, key, scope, updatedAt: now }, 201);
 }
 
@@ -4195,7 +4202,7 @@ async function handleCreateTaskMessage(
     .bind(id, taskId, requestContext.userId, fromAgentId, toAgentId, type, JSON.stringify(body.payload || {}), now)
     .run();
 
-  await logMetric(env, 'agent_message_created_count', 1, { taskId, fromAgentId, toAgentId, type });
+  void recordMetric(env.DB as any, 'agent_message_created_count', 1, { taskId, fromAgentId, toAgentId, type });
   return json(request, env, {
     id,
     taskId,
@@ -4476,7 +4483,7 @@ async function handleSyntheticFailure(
       .run();
   }
 
-  await logMetric(env, mode === 'runtime_error' ? 'synthetic_failure_triggered' : 'synthetic_failure_logged', 1, {
+  void recordMetric(env.DB as any, mode === 'runtime_error' ? 'synthetic_failure_triggered' : 'synthetic_failure_logged', 1, {
     environment: env.ENVIRONMENT || 'production',
   });
 
@@ -6355,11 +6362,17 @@ async function handleActivateAutomationAgent(
   if (!access) return json(request, env, { error: 'Task not found' }, 404);
   if (!hasTaskRole(access, 'editor')) return json(request, env, { error: 'Insufficient permissions' }, 403);
 
-  let body: { planType?: string } = {};
-  try { body = await request.json() as { planType?: string }; } catch { /* ok */ }
-  const planType: AgentPlanType = (['agent_lite', 'agent_standard', 'agent_power'].includes(body.planType ?? ''))
-    ? (body.planType as AgentPlanType)
-    : 'agent_standard';
+  let body: { planType?: string };
+  try {
+    body = await request.json() as { planType?: string };
+  } catch {
+    return json(request, env, { error: 'Invalid JSON body. Expected: { "planType": "agent_lite" | "agent_standard" | "agent_power" }' }, 400);
+  }
+  const validPlans: AgentPlanType[] = ['agent_lite', 'agent_standard', 'agent_power'];
+  if (body.planType && !validPlans.includes(body.planType as AgentPlanType)) {
+    return json(request, env, { error: `Invalid planType: "${body.planType}". Must be one of: ${validPlans.join(', ')}` }, 400);
+  }
+  const planType: AgentPlanType = (body.planType as AgentPlanType) || 'agent_standard';
 
   // Check billing access for bypass support
   const billingAccess = await getBillingAccess(env.DB as any, requestContext.userId, env);
