@@ -2351,24 +2351,108 @@ async function handleExportPdf(
   env: Env,
   requestContext: RequestContext
 ): Promise<Response> {
-  const task = await env.DB.prepare('SELECT preview_url FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1')
-    .bind(taskId).first() as { preview_url: string } | null;
-  if (!task?.preview_url) return json(request, env, { error: 'No preview available' }, 404);
+  const preview = await env.DB.prepare('SELECT preview_url, r2_prefix FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1')
+    .bind(taskId).first() as { preview_url: string; r2_prefix: string } | null;
+  if (!preview?.preview_url) return json(request, env, { error: 'No preview available' }, 404);
 
   // Verify the user owns this task or is a collaborator
   const access = await resolveTaskAccess(env, taskId, requestContext.userId);
   if (!access) return json(request, env, { error: 'Task not found' }, 404);
 
-  // Store PDF key in R2 (actual Browser Rendering API integration requires binding)
   const pdfKey = `deliverables/${taskId}/deck-${Date.now()}.pdf`;
-  const downloadUrl = `/api/tasks/${taskId}/deliverables/${encodeURIComponent('pitch-deck.pdf')}`;
-
   const now = new Date().toISOString();
+
+  // Try to fetch the preview HTML from R2 and generate a printable PDF-ready document
+  let pdfBytes: ArrayBuffer | null = null;
+
+  // Strategy 1: If Browser Rendering API binding exists, use it for real PDF
+  const browser = (env as unknown as Record<string, unknown>).BROWSER;
+  if (browser && typeof (browser as any).newPage === 'function') {
+    try {
+      const page = await (browser as any).newPage();
+      await page.goto(preview.preview_url, { waitUntil: 'networkidle0', timeout: 15000 });
+      pdfBytes = await page.pdf({
+        format: 'A4',
+        printBackground: true,
+        margin: { top: '0.5in', bottom: '0.5in', left: '0.5in', right: '0.5in' },
+      });
+      await page.close();
+      console.log('pdf_export_browser_rendering', { taskId, size: pdfBytes?.byteLength });
+    } catch (err) {
+      console.warn('pdf_export_browser_rendering_failed', {
+        taskId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  // Strategy 2: Fetch HTML from R2 and create a print-ready HTML document
+  // This serves as a fallback that browsers can File > Print > Save as PDF
+  if (!pdfBytes) {
+    try {
+      const htmlObj = await env.WORKSPACES.get(`${preview.r2_prefix}/index.html`);
+      if (htmlObj) {
+        const originalHtml = await htmlObj.text();
+        // Wrap in a print-optimized HTML document
+        const printHtml = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Export — ${taskId}</title>
+<style>
+  @media print {
+    body { margin: 0; padding: 20px; }
+    @page { size: A4; margin: 0.5in; }
+  }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+</style>
+</head>
+<body>
+${originalHtml}
+<script>
+  // Auto-trigger print dialog for immediate PDF save
+  if (window.location.search.includes('autoprint')) {
+    window.onload = () => window.print();
+  }
+</script>
+</body>
+</html>`;
+        pdfBytes = new TextEncoder().encode(printHtml).buffer;
+        console.log('pdf_export_html_fallback', { taskId, size: pdfBytes.byteLength });
+      }
+    } catch (err) {
+      console.warn('pdf_export_html_fallback_failed', {
+        taskId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  if (!pdfBytes) {
+    return json(request, env, { error: 'Failed to generate PDF — no preview content available' }, 500);
+  }
+
+  // Upload to R2
+  const contentType = pdfBytes instanceof ArrayBuffer && new Uint8Array(pdfBytes).slice(0, 4).toString() === '37,80,68,70'
+    ? 'application/pdf'
+    : 'text/html';
+
+  await env.WORKSPACES.put(pdfKey, pdfBytes, {
+    httpMetadata: { contentType },
+  });
+
+  const downloadUrl = `/api/files/${pdfKey}`;
+
   await env.DB.prepare(
     'INSERT INTO deliverables (id, task_id, user_id, type, filename, r2_key, download_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
   ).bind(crypto.randomUUID(), taskId, requestContext.userId, 'pdf', 'pitch-deck.pdf', pdfKey, downloadUrl, now).run();
 
-  return json(request, env, { downloadUrl });
+  void recordMetric(env.DB as any, 'pdf_exported', 1, {
+    task_id: taskId,
+    format: contentType === 'application/pdf' ? 'native_pdf' : 'html_fallback',
+  });
+
+  return json(request, env, { downloadUrl, format: contentType === 'application/pdf' ? 'pdf' : 'html' });
 }
 
 async function handleExportPptx(
