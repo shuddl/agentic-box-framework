@@ -418,12 +418,36 @@ export default {
       if (path.match(/^\/api\/tasks\/[\w-]+\/health-checks$/) && request.method === 'GET') {
         const taskId = path.split('/')[3];
         const checks = await env.DB.prepare(
-          'SELECT endpoint, status_code, latency_ms, checked_at FROM health_checks WHERE task_id = ? ORDER BY checked_at DESC LIMIT 50'
-        ).bind(taskId).all();
-        const total = (checks.results ?? []).length;
-        const healthy = (checks.results ?? []).filter((c: any) => c.status_code >= 200 && c.status_code < 400).length;
+          'SELECT endpoint, status_code, latency_ms, error_reason, checked_at FROM health_checks WHERE task_id = ? ORDER BY checked_at DESC LIMIT 50'
+        ).bind(taskId).all().catch(() =>
+          // Fallback if error_reason column doesn't exist yet
+          env.DB.prepare(
+            'SELECT endpoint, status_code, latency_ms, checked_at FROM health_checks WHERE task_id = ? ORDER BY checked_at DESC LIMIT 50'
+          ).bind(taskId).all()
+        );
+        const results = checks.results ?? [];
+        const total = results.length;
+        const healthy = results.filter((c: any) => c.status_code >= 200 && c.status_code < 400).length;
+        const failed = results.filter((c: any) => c.status_code === 0).length;
+        const serverErrors = results.filter((c: any) => c.status_code >= 500).length;
         const uptimePct = total > 0 ? Math.round((healthy / total) * 1000) / 10 : 100;
-        return json(request, env, { checks: checks.results ?? [], uptimePct });
+        const avgLatencyMs = total > 0 ? Math.round(results.reduce((sum: number, c: any) => sum + (c.latency_ms ?? 0), 0) / total) : 0;
+
+        // Build failure reason breakdown
+        const failureReasons: Record<string, number> = {};
+        for (const c of results as any[]) {
+          if (c.status_code === 0 && c.error_reason) {
+            failureReasons[c.error_reason] = (failureReasons[c.error_reason] ?? 0) + 1;
+          }
+        }
+
+        return json(request, env, {
+          checks: results,
+          uptimePct,
+          avgLatencyMs,
+          summary: { total, healthy, failed, serverErrors },
+          failureReasons,
+        });
       }
       if (path.match(/^\/api\/tasks\/[\w-]+\/analytics$/) && request.method === 'GET') {
         const taskId = path.split('/')[3];
