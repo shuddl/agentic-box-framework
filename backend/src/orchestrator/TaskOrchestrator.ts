@@ -6585,11 +6585,24 @@ Rules:
 
         const { text } = await this.callGemini(verifyPrompt, 2048);
 
-        let verdict: { passed: boolean; score: number; issues: string[]; summary: string };
+        let verdict: { passed: boolean; score: number; issues: string[]; summary: string; skipped?: boolean };
         try {
           verdict = this.parseJsonObject(text, 'verify_quality') as typeof verdict;
         } catch {
-          verdict = { passed: true, score: 80, issues: [], summary: 'Could not parse Gemini response' };
+          verdict = { passed: true, score: 50, issues: ['Could not parse Gemini response'], summary: 'Verification response unparseable — proceeding with caution' };
+        }
+
+        // If verification was skipped (no API key or API error), don't block the build
+        // but surface it to the user so they know quality wasn't verified
+        if (verdict.skipped) {
+          this.broadcast('output', { content: `⚠ Quality verification skipped: ${verdict.summary}` });
+          void recordMetric(this.appEnv.DB as any, 'quality_verification_skipped', 1, {
+            task_id: this.state!.taskId,
+            reason: verdict.summary,
+          });
+          // Allow build to proceed — treat as soft pass
+          verdict.passed = true;
+          verdict.score = 50;
         }
 
         console.log(`verify_quality taskId=${taskId} passed=${verdict.passed} score=${verdict.score}`);
@@ -6730,7 +6743,8 @@ Rules:
     const apiKey = this.appEnv.GEMINI_API_KEY;
     if (!apiKey) {
       console.log('verify_quality_skip reason=no_gemini_key');
-      return { text: '{"passed":true,"score":80,"issues":[],"summary":"Gemini key not configured, skipping verification"}' };
+      // Return honest skip signal — callers should check for this and handle accordingly
+      return { text: '{"passed":false,"score":0,"issues":["Gemini API key not configured — quality verification skipped"],"summary":"SKIPPED: No GEMINI_API_KEY configured. Set this env var to enable AI-powered quality checks.","skipped":true}' };
     }
 
     const resp = await fetch(
@@ -6746,8 +6760,11 @@ Rules:
     );
 
     if (!resp.ok) {
-      console.log(`verify_quality_gemini_error status=${resp.status}`);
-      return { text: '{"passed":true,"score":80,"issues":[],"summary":"Gemini API error, skipping verification"}' };
+      const status = resp.status;
+      console.log(`verify_quality_gemini_error status=${status}`);
+      void recordMetric(this.appEnv.DB as any, 'gemini_api_error', 1, { status, model });
+      // Return honest failure — don't pretend verification passed
+      return { text: `{"passed":false,"score":0,"issues":["Gemini API returned HTTP ${status} — quality verification could not complete"],"summary":"FAILED: Gemini API error (${status}). Check API key and quota.","skipped":true}` };
     }
 
     const data = await resp.json() as {
