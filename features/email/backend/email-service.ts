@@ -69,7 +69,25 @@ export async function sendTransactional(
   opts: EmailOptions,
 ): Promise<{ id: string } | null> {
   if (!env.RESEND_API_KEY) {
-    console.warn('[email] RESEND_API_KEY not set — skipping send to', opts.to);
+    console.warn('[email] RESEND_API_KEY not set — queuing email for later delivery to', opts.to);
+    // Persist the unsent email in email_events with status 'queued' so it can
+    // be retried when RESEND_API_KEY is eventually configured. This prevents
+    // silent email loss during development or before production setup.
+    try {
+      await (env as any).DB?.prepare(
+        `INSERT INTO email_events
+           (id, user_id, type, recipient, subject, status, resend_id, task_id, created_at, sent_at)
+         VALUES (?, ?, 'transactional', ?, ?, 'queued', NULL, NULL, ?, NULL)`
+      ).bind(
+        crypto.randomUUID(),
+        'system',
+        opts.to,
+        opts.subject,
+        new Date().toISOString(),
+      ).run();
+    } catch {
+      // email_events table may not exist — that's OK
+    }
     return null;
   }
 

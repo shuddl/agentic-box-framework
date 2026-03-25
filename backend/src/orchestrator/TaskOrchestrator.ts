@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { AppEnv, GoalType } from '../env';
 import { recordMetric } from '../observability/structured-metrics';
+import { sendNotification } from '../../../features/email/backend/email-service';
 import { parseAllowedOrigins, resolveAllowedOrigin } from '../env';
 import { createStripeService } from '../stripe-service';
 import { buildOutlinePrompt, parseOutlineResponse } from '../presentations/outline-agent';
@@ -902,6 +903,7 @@ export class TaskOrchestrator extends DurableObject {
         tokens_used: this.state.tokensUsed ?? 0,
         duration_ms: this.duration(),
       });
+      void this.sendBuildNotification('build_complete');
       await this.emitCoordinatorStatus('completed', 'Execution completed successfully.', {
         totalTokens: this.state.tokensUsed,
         totalCostCents: this.state.costCents,
@@ -925,6 +927,7 @@ export class TaskOrchestrator extends DurableObject {
         goal_type: this.state.goalType ?? 'unknown',
         error: (this.state.errorMessage ?? '').slice(0, 200),
       });
+      void this.sendBuildNotification('build_failed');
       await this.recordFailureAndEscalation(this.state.errorMessage || 'Unknown execution error');
       await this.persist();
       this.broadcast('error', {
@@ -6736,6 +6739,56 @@ Rules:
       tools: [{ type: 'web_search_20250305', name: 'web_search' }],
       messages: [{ role: 'user', content: prompt }],
     });
+  }
+
+  /**
+   * Send build_complete or build_failed email notification to the user.
+   * Fire-and-forget — never blocks the build flow or throws.
+   */
+  private async sendBuildNotification(type: 'build_complete' | 'build_failed'): Promise<void> {
+    if (!this.state) return;
+    try {
+      // Look up user email from email_events (same fallback used by weekly digest)
+      const emailRow = await this.appEnv.DB.prepare(
+        'SELECT recipient FROM email_events WHERE user_id = ? ORDER BY created_at DESC LIMIT 1'
+      ).bind(this.state.userId).first<{ recipient: string }>();
+
+      if (!emailRow?.recipient) {
+        // Try users table as secondary fallback
+        const userRow = await this.appEnv.DB.prepare(
+          'SELECT email FROM users WHERE id = ?'
+        ).bind(this.state.userId).first<{ email: string }>().catch(() => null);
+        if (!userRow?.email) return;
+        emailRow && (emailRow.recipient = userRow.email);
+        if (!emailRow) return;
+      }
+
+      // Find preview URL for the build_complete notification
+      let previewUrl: string | undefined;
+      if (type === 'build_complete') {
+        const preview = await this.appEnv.DB.prepare(
+          'SELECT preview_url FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
+        ).bind(this.state.taskId).first<{ preview_url: string }>().catch(() => null);
+        previewUrl = preview?.preview_url ?? undefined;
+      }
+
+      await sendNotification(this.appEnv, this.appEnv.DB as any, {
+        userId: this.state.userId,
+        type,
+        taskId: this.state.taskId,
+        taskTitle: this.state.title ?? this.state.taskId,
+        previewUrl,
+        errorMessage: type === 'build_failed' ? this.state.errorMessage ?? undefined : undefined,
+        recipientEmail: emailRow.recipient,
+      });
+    } catch (err) {
+      // Never block the build flow over email failures
+      console.warn('build_notification_error', {
+        taskId: this.state.taskId,
+        type,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   private async callGemini(prompt: string, maxTokens = 8192): Promise<{ text: string }> {

@@ -8,6 +8,7 @@
  *
  * Currently registered:
  *   - Storage (file upload/list/get/delete via R2)
+ *   - Collaboration (list/join/leave sessions)
  */
 
 import type { AppEnv } from '../env';
@@ -18,6 +19,9 @@ import {
   handleStorageGetFile,
   handleStorageDeleteFile,
 } from '../../../features/storage/backend/routes';
+import {
+  handleCollabRoute,
+} from '../../../features/collaboration/backend/routes';
 
 interface RequestContext {
   userId: string;
@@ -111,6 +115,28 @@ export async function handleStage2Route(
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Delete failed';
       console.error('stage2_storage_delete_error', { fileId: deleteFileMatch[1], error: msg });
+      return jsonResponse({ error: msg }, 500);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Collaboration — GET/POST /api/collab/:taskId/*
+  // -------------------------------------------------------------------------
+  const collabMatch = path.match(/^\/api\/collab\/([\w-]+)/);
+  if (collabMatch) {
+    const taskId = collabMatch[1];
+    try {
+      const result = await handleCollabRoute(request, taskId, env.DB as any, requestContext.userId);
+      if (result) {
+        void recordMetric(env.DB as any, 'collab_session_event', 1, {
+          task_id: taskId,
+          user_id: requestContext.userId,
+        });
+        return result;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Collaboration error';
+      console.error('stage2_collab_error', { taskId, error: msg });
       return jsonResponse({ error: msg }, 500);
     }
   }

@@ -1342,6 +1342,25 @@ export default {
           }
         })
       );
+      // Clean up stale collaboration sessions (idle > 30 minutes)
+      ctx.waitUntil(
+        env.DB.prepare(
+          `UPDATE collab_sessions SET status = 'disconnected'
+           WHERE status = 'active' AND last_seen_at < datetime('now', '-30 minutes')`
+        ).run().then((result: any) => {
+          const cleaned = result?.meta?.changes ?? 0;
+          if (cleaned > 0) {
+            console.log('cron_collab_cleanup', { cleaned });
+            void recordMetric(env.DB as any, 'collab_sessions_cleaned', cleaned);
+          }
+        }).catch((err: unknown) => {
+          // collab_sessions table may not exist yet — that's fine
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!msg.includes('no such table')) {
+            console.error('cron_collab_cleanup_error', { message: msg });
+          }
+        })
+      );
       const { default: healthCheck } = await import('./health-check-worker');
       return healthCheck.scheduled(event, env as any, ctx);
     }
