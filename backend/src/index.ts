@@ -1187,7 +1187,24 @@ export default {
         const access = await resolveTaskAccess(env, taskId, requestContext.userId);
         if (!access) return json(request, env, { error: 'Task not found' }, 404);
         try {
-          await triggerRunbookGeneration(env.DB as any, taskId);
+          // Send generate_runbook action to the TaskOrchestrator Durable Object
+          const orchestratorId = env.TASK_ORCHESTRATOR.idFromName(taskId);
+          const orchestrator = env.TASK_ORCHESTRATOR.get(orchestratorId);
+          ctx.waitUntil(
+            orchestrator.fetch(
+              new Request('https://internal/intake', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'x-task-id': taskId },
+                body: JSON.stringify({ type: 'generate_runbook' }),
+              })
+            ).catch((err: unknown) => {
+              console.error('runbook_generation_do_error', {
+                taskId,
+                error: err instanceof Error ? err.message : String(err),
+              });
+            })
+          );
+          void recordMetric(env.DB as any, 'runbook_generation_triggered', 1, { task_id: taskId });
           console.log('operate_runbook_generation_queued', { userId: requestContext.userId, taskId });
           return json(request, env, { queued: true });
         } catch (err) {
@@ -2032,7 +2049,7 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
   const sig = request.headers.get('stripe-signature');
   if (!sig) return new Response('Missing signature', { status: 400 });
 
-  let event: { type: string; data: { object: Record<string, unknown> } };
+  let event: { id: string; type: string; data: { object: Record<string, unknown> } };
   try {
     const Stripe = (await import('stripe')).default;
     const stripe = new Stripe(env.STRIPE_SECRET_KEY!, {
@@ -2044,29 +2061,97 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
     return new Response('Invalid signature', { status: 400 });
   }
 
+  // Idempotency: skip if we've already processed this event
+  try {
+    const existing = await env.DB.prepare(
+      'SELECT event_id FROM stripe_webhook_events WHERE event_id = ?'
+    ).bind(event.id).first();
+    if (existing) {
+      console.log('stripe_webhook_duplicate', { eventId: event.id, type: event.type });
+      return new Response('ok');
+    }
+    await env.DB.prepare(
+      'INSERT INTO stripe_webhook_events (event_id, event_type, processed_at) VALUES (?, ?, ?)'
+    ).bind(event.id, event.type, new Date().toISOString()).run();
+  } catch {
+    // Dedup table may not exist yet — continue processing (at-least-once is fine)
+  }
+
+  const now = new Date().toISOString();
+
+  // --- charge.refunded ---
   if (event.type === 'charge.refunded') {
     const pi = (event.data.object as { payment_intent?: string }).payment_intent;
     if (pi) {
       await env.DB.prepare(
         'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ?'
-      ).bind('refunded', new Date().toISOString(), pi).run();
+      ).bind('refunded', now, pi).run();
       void recordMetric(env.DB as any, 'payment_refunded', 1, { payment_intent: pi });
     }
   }
 
-
+  // --- payment_intent.succeeded ---
   if (event.type === 'payment_intent.succeeded') {
     const pi = (event.data.object as { id?: string }).id;
     const amount = (event.data.object as { amount?: number }).amount ?? 0;
     if (pi) {
       await env.DB.prepare(
         'UPDATE build_payments SET status = ?, updated_at = ? WHERE stripe_payment_intent_id = ? AND status = ?'
-      ).bind('succeeded', new Date().toISOString(), pi, 'pending').run();
+      ).bind('succeeded', now, pi, 'pending').run();
       void recordMetric(env.DB as any, 'payment_succeeded', amount, { payment_intent: pi });
     }
   }
 
-  // Hosting subscription cancellation — deactivate hosted app
+  // --- checkout.session.completed --- Addon purchases (custom-domain, real-database, payments)
+  if (event.type === 'checkout.session.completed') {
+    const session = event.data.object as {
+      id?: string;
+      metadata?: { userId?: string; taskId?: string; addonId?: string };
+      payment_status?: string;
+    };
+    const { userId, taskId, addonId } = session.metadata ?? {};
+    if (userId && taskId && addonId && session.payment_status === 'paid') {
+      try {
+        await env.DB.prepare(
+          `INSERT OR IGNORE INTO addon_purchases (id, task_id, user_id, addon_id, stripe_session_id, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`
+        ).bind(crypto.randomUUID(), taskId, userId, addonId, session.id ?? '', now, now).run();
+        console.log('addon_activated', { userId, taskId, addonId, sessionId: session.id });
+        void recordMetric(env.DB as any, 'addon_activated', 1, { addon_id: addonId, task_id: taskId });
+      } catch (err) {
+        // addon_purchases table may not exist yet
+        console.warn('addon_activation_failed', {
+          userId, taskId, addonId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  // --- customer.subscription.updated --- Plan changes (upgrades/downgrades)
+  if (event.type === 'customer.subscription.updated') {
+    const sub = event.data.object as {
+      id?: string;
+      status?: string;
+      cancel_at_period_end?: boolean;
+    };
+    if (sub.id) {
+      if (sub.status === 'active' || sub.status === 'trialing') {
+        await env.DB.prepare(
+          'UPDATE tasks SET hosting_active = 1 WHERE hosting_stripe_sub_id = ?'
+        ).bind(sub.id).run();
+      } else if (sub.status === 'past_due' || sub.status === 'unpaid') {
+        console.log('subscription_past_due', { subscriptionId: sub.id, status: sub.status });
+        void recordMetric(env.DB as any, 'subscription_past_due', 1, { subscription_id: sub.id });
+      }
+      if (sub.cancel_at_period_end) {
+        console.log('subscription_pending_cancel', { subscriptionId: sub.id });
+        void recordMetric(env.DB as any, 'subscription_pending_cancel', 1, { subscription_id: sub.id });
+      }
+    }
+  }
+
+  // --- customer.subscription.deleted --- Hosting cancellation
   if (event.type === 'customer.subscription.deleted') {
     const subId = (event.data.object as { id?: string }).id;
     if (subId) {
@@ -2076,6 +2161,54 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
       console.log('hosting_subscription_cancelled', { subscriptionId: subId, rowsAffected: result.meta?.changes ?? 0 });
       void recordMetric(env.DB as any, 'subscription_cancelled', 1, { subscription_id: subId });
     }
+  }
+
+  // --- invoice.payment_failed --- Payment failure notification
+  if (event.type === 'invoice.payment_failed') {
+    const invoice = event.data.object as {
+      id?: string;
+      customer?: string;
+      subscription?: string;
+      amount_due?: number;
+      attempt_count?: number;
+    };
+    console.log('invoice_payment_failed', {
+      invoiceId: invoice.id,
+      customer: invoice.customer,
+      subscription: invoice.subscription,
+      amountDue: invoice.amount_due,
+      attemptCount: invoice.attempt_count,
+    });
+    void recordMetric(env.DB as any, 'invoice_payment_failed', invoice.amount_due ?? 0, {
+      subscription_id: invoice.subscription ?? 'unknown',
+      attempt_count: invoice.attempt_count ?? 0,
+    });
+
+    // If this is for a hosting subscription, flag it for the user
+    if (invoice.subscription) {
+      await env.DB.prepare(
+        "UPDATE tasks SET hosting_active = 0 WHERE hosting_stripe_sub_id = ? AND hosting_active = 1"
+      ).bind(invoice.subscription).run().catch(() => {});
+    }
+  }
+
+  // --- charge.dispute.created --- Chargeback alert
+  if (event.type === 'charge.dispute.created') {
+    const dispute = event.data.object as {
+      id?: string;
+      amount?: number;
+      reason?: string;
+      payment_intent?: string;
+    };
+    console.error('charge_dispute_created', {
+      disputeId: dispute.id,
+      amount: dispute.amount,
+      reason: dispute.reason,
+      paymentIntent: dispute.payment_intent,
+    });
+    void recordMetric(env.DB as any, 'charge_dispute', dispute.amount ?? 0, {
+      reason: dispute.reason ?? 'unknown',
+    });
   }
 
   // Track all Stripe webhook events for observability
