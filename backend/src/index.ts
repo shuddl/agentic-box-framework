@@ -491,9 +491,9 @@ export default {
         return json(request, env, { downloadUrl: `/api/files/${exportKey}` });
       }
 
-      // POST /api/tasks/:id/domain — Iteration 7: Custom Domain Automation
-      // Registers a custom hostname via Cloudflare Custom Hostnames API and returns DNS instructions.
-      // Assumption: CF_ZONE_ID, CF_ACCOUNT_ID, CF_API_TOKEN are set in env.
+      // POST /api/tasks/:id/domain — Iteration 7: Custom Domain Automation (legacy endpoint)
+      // Registers a custom hostname via Cloudflare Custom Hostnames API.
+      // Prefer /api/tasks/:id/custom-domain (full CRUD with DNS verification).
       if (path.match(/^\/api\/tasks\/[\w-]+\/domain$/) && request.method === 'POST') {
         const taskId = path.split('/')[3];
         const { domain } = await readJsonBody<{ domain: string }>(request);
@@ -502,18 +502,14 @@ export default {
           return json(request, env, { error: 'Invalid domain format' }, 400);
         }
 
-        if (!env.CF_ZONE_ID || !env.CF_ACCOUNT_ID || !env.CF_API_TOKEN) {
-          // Graceful degradation when Cloudflare credentials are not yet configured
-          return json(request, env, { status: 'pending_dns', cnameTarget: 'preview.box.j--a.net' });
-        }
-
         const { CustomDomainProvisioner } = await import('./orchestrator/steps/CustomDomainProvisioner');
         const provisioner = new CustomDomainProvisioner(
           { CF_ACCOUNT_ID: env.CF_ACCOUNT_ID, CF_API_TOKEN: env.CF_API_TOKEN, CF_ZONE_ID: env.CF_ZONE_ID },
-          env.DB
+          env.DB as any
         );
-        const result = await provisioner.connect(taskId, domain);
-        return json(request, env, result);
+        const domainId = crypto.randomUUID();
+        const result = await provisioner.registerHostname(domainId, domain, taskId);
+        return json(request, env, { status: 'pending_dns', cnameTarget: 'preview.box.j--a.net', cfRegistered: result.registered });
       }
 
       if (path.match(/^\/api\/tasks\/[\w-]+\/errors$/) && request.method === 'GET') {
@@ -1282,6 +1278,27 @@ export default {
           console.log('cron_job_batch_complete', { processed, failed });
         }).catch((err: unknown) => {
           console.error('cron_job_batch_error', { message: err instanceof Error ? err.message : String(err) });
+        })
+      );
+      // Auto-verify pending custom domain DNS records on every cron tick
+      ctx.waitUntil(
+        verifyPendingDomains(env.DB as any).then((results) => {
+          const total = results.verified.length + results.failed.length + results.pending.length;
+          if (total > 0) {
+            console.log('cron_domain_verification', results);
+            for (const d of results.verified) {
+              void recordMetric(env.DB as any, 'domain_verified', 1, { domain: d });
+            }
+            for (const d of results.failed) {
+              void recordMetric(env.DB as any, 'domain_verification_failed', 1, { domain: d });
+            }
+          }
+        }).catch((err: unknown) => {
+          // Graceful: don't break cron if custom_domains table doesn't exist
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!msg.includes('no such table')) {
+            console.error('cron_domain_verification_error', { message: msg });
+          }
         })
       );
       const { default: healthCheck } = await import('./health-check-worker');

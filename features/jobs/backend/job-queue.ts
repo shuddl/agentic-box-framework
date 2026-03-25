@@ -10,6 +10,7 @@
 
 import type { AppEnv } from '../../../backend/src/env';
 import { sendNotification } from '../../email/backend/email-service';
+import { verifyPendingDomains } from '../../custom-domains/backend/dns-verifier';
 
 // D1Database is a global type in the Workers runtime — no package import needed.
 // We reference it directly to avoid a hard dependency on @cloudflare/workers-types
@@ -22,10 +23,11 @@ type D1Database = any;
 // ---------------------------------------------------------------------------
 
 export type JobType =
-  | 'build_cleanup'      // delete expired previews from R2
-  | 'cost_report'        // compute monthly cost summary per user
-  | 'stale_task_reaper'  // cancel tasks stuck in 'running' > 24h
-  | 'email_digest';      // send daily summary emails
+  | 'build_cleanup'         // delete expired previews from R2
+  | 'cost_report'           // compute monthly cost summary per user
+  | 'stale_task_reaper'     // cancel tasks stuck in 'running' > 24h
+  | 'email_digest'          // send daily summary emails
+  | 'domain_verification';  // verify pending custom domain DNS records
 
 export interface Job {
   id: string;
@@ -239,6 +241,10 @@ export async function executeJob(job: Job, db: D1Database, env: AppEnv): Promise
 
     case 'email_digest':
       await executeEmailDigest(db, env);
+      break;
+
+    case 'domain_verification':
+      await executeDomainVerification(db);
       break;
 
     default: {
@@ -493,6 +499,34 @@ async function executeEmailDigest(db: D1Database, env: AppEnv): Promise<void> {
   }
 
   console.log(`[job-queue] email_digest: sent ${sentCount} digest(s) to ${users.length} opted-in user(s)`);
+}
+
+// ---------------------------------------------------------------------------
+// domain_verification — check pending custom domain DNS records
+// ---------------------------------------------------------------------------
+
+async function executeDomainVerification(db: D1Database): Promise<void> {
+  try {
+    const results = await verifyPendingDomains(db);
+    const total = results.verified.length + results.failed.length + results.pending.length;
+
+    if (total === 0) {
+      console.log('[job-queue] domain_verification: no pending domains');
+      return;
+    }
+
+    console.log(
+      `[job-queue] domain_verification: verified=${results.verified.length} failed=${results.failed.length} pending=${results.pending.length}`,
+    );
+  } catch (err) {
+    // If custom_domains table doesn't exist yet, gracefully skip
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('no such table')) {
+      console.log('[job-queue] domain_verification: custom_domains table not found, skipping');
+      return;
+    }
+    throw err;
+  }
 }
 
 // ---------------------------------------------------------------------------

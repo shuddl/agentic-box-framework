@@ -29,6 +29,8 @@
  */
 
 import type { AppEnv } from '../env';
+import { CustomDomainProvisioner } from '../orchestrator/steps/CustomDomainProvisioner';
+import { recordMetric } from '../observability/structured-metrics';
 
 const PREVIEW_HOST = 'preview.box.j--a.net';
 
@@ -145,6 +147,23 @@ export async function handleSetCustomDomain(
   ]);
 
   console.log('custom_domain_set', { taskId, domain, previewId, userId: ctx.userId });
+  void recordMetric(env.DB as any, 'domain_registered', 1, { domain, task_id: taskId });
+
+  // Register with Cloudflare Custom Hostnames API for SSL provisioning (if configured)
+  const provisioner = new CustomDomainProvisioner(env as any, env.DB as any);
+  try {
+    const cfResult = await provisioner.registerHostname(id, domain, taskId);
+    if (cfResult.registered) {
+      console.log('custom_domain_cf_provisioned', { taskId, domain, sslStatus: cfResult.sslStatus });
+    }
+  } catch (cfErr) {
+    // Non-blocking: domain is registered in our DB, Cloudflare registration can be retried
+    console.warn('custom_domain_cf_registration_failed', {
+      taskId,
+      domain,
+      error: cfErr instanceof Error ? cfErr.message : String(cfErr),
+    });
+  }
 
   return jsonOk({
     domain,
@@ -203,7 +222,16 @@ export async function handleDeleteCustomDomain(
 
   await env.DB.prepare('DELETE FROM custom_domains WHERE task_id = ?').bind(taskId).run();
 
+  // Remove from Cloudflare Custom Hostnames (best-effort, non-blocking)
+  const provisioner = new CustomDomainProvisioner(env as any, env.DB as any);
+  try {
+    await provisioner.removeHostname(existing.domain, taskId);
+  } catch {
+    // Swallowed — DB record is already gone, CF cleanup is best-effort
+  }
+
   console.log('custom_domain_removed', { taskId, domain: existing.domain, userId: ctx.userId });
+  void recordMetric(env.DB as any, 'domain_removed', 1, { domain: existing.domain, task_id: taskId });
 
   return jsonOk({ ok: true, message: `Domain ${existing.domain} removed` });
 }
