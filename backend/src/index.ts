@@ -122,9 +122,6 @@ interface AuthResult {
 
 const GOAL_TYPES: GoalType[] = ['build', 'grow', 'operate', 'custom', 'pitch_deck', 'plan_only'];
 const CHECKPOINT_MODES: CheckpointMode[] = ['phase', 'milestone'];
-// SECRET_PROVIDERS, SecretProvider now imported from ./routes/secrets
-// ANALYTICS_FUNNEL_STEPS now in ./routes/analytics
-// TASK_ROLE_RANK now imported from ./utils/access
 const ACCESS_CERTS_PATH = '/cdn-cgi/access/certs';
 const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 
@@ -2214,7 +2211,7 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
     if (invoice.subscription) {
       await env.DB.prepare(
         "UPDATE tasks SET hosting_active = 0 WHERE hosting_stripe_sub_id = ? AND hosting_active = 1"
-      ).bind(invoice.subscription).run().catch(() => {});
+      ).bind(invoice.subscription).run().catch((err) => console.error('invoice_update_failed', err));
     }
   }
 
@@ -4469,9 +4466,7 @@ async function handleSyntheticFailure(
       body: JSON.stringify({
         text: `[agentbox synthetic alert] env=${env.ENVIRONMENT || 'production'} mode=${mode} id=${eventId} detail=${detail}`,
       }),
-    }).catch(() => {
-      // Slack integration is best-effort in synthetic mode.
-    });
+    }).catch((err) => console.error('slack_alert_failed', err));
     await env.DB.prepare(
       'UPDATE alert_validation_events SET channel = ?, payload_json = ? WHERE id = ?'
     )
