@@ -3806,7 +3806,7 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     if (actionType === 'phase_revise' && body.feedback) {
       const feedback = String(body.feedback).slice(0, 2000);
       intake.pendingPhaseAction = null;
-      this.handleIterativeUpdate(feedback).catch((err) => console.error('iterative_update_failed', err));
+      this.ctx.waitUntil(this.handleIterativeUpdate(feedback).catch((err) => console.error('iterative_update_failed', err)));
       if (this.intakeResolver) this.intakeResolver({ type: 'phase_revise' });
       return new Response(JSON.stringify({ ok: true }));
     }
