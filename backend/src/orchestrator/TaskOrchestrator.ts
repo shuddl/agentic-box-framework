@@ -3806,7 +3806,7 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     if (actionType === 'phase_revise' && body.feedback) {
       const feedback = String(body.feedback).slice(0, 2000);
       intake.pendingPhaseAction = null;
-      this.handleIterativeUpdate(feedback).catch(() => {});
+      this.handleIterativeUpdate(feedback).catch((err) => console.error('iterative_update_failed', err));
       if (this.intakeResolver) this.intakeResolver({ type: 'phase_revise' });
       return new Response(JSON.stringify({ ok: true }));
     }
@@ -6349,7 +6349,7 @@ Make it SPECIFIC to this application.`,
           fix_applied INTEGER NOT NULL DEFAULT 0,
           analysis TEXT DEFAULT '',
           created_at TEXT NOT NULL DEFAULT (datetime('now'))
-        )`).run().catch(() => {});
+        )`).run().catch((err) => console.error('db_write_failed', err));
 
         const preview = await this.appEnv.DB.prepare(
           'SELECT id, r2_prefix FROM previews WHERE task_id = ? ORDER BY created_at DESC LIMIT 1'
