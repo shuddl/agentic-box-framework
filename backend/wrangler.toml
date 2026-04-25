@@ -57,9 +57,9 @@ CLERK_JWKS_URL = "https://clerk.box.j--a.net/.well-known/jwks.json"
 RELEASE_OWNER = "spencer@prettygood.work"
 ROLLBACK_OWNER = "spencer@prettygood.work"
 ADMIN_USER_ID = ""
-ADMIN_USER_IDS = "user_3ACPIlpPYtyAcbMi6aQvIvWOY9p"   # spencer@spencersteliga.com
-ENABLE_INTERNAL_BILLING_BYPASS = "true"
-INTERNAL_BYPASS_USER_IDS = "user_3ACPIlpPYtyAcbMi6aQvIvWOY9p"   # same as admin — owner testing
+ADMIN_USER_IDS = ""
+ENABLE_INTERNAL_BILLING_BYPASS = "false"
+INTERNAL_BYPASS_USER_IDS = ""
 APP_URL = "https://box.j--a.net"
 CF_ZONE_ID = "66e943def777998a8cff755b93546e1d"
 CF_ACCOUNT_ID = "1d40ee303e35970bbd47a10f8ad7d466"
@@ -74,6 +74,8 @@ STRIPE_PRICE_AGENT_LITE = ""
 STRIPE_PRICE_AGENT_STANDARD = ""
 STRIPE_PRICE_AGENT_POWER = ""
 
+# Add ADMIN_USER_IDS via: wrangler secret put ADMIN_USER_IDS (comma-separated Clerk user IDs)
+# Add INTERNAL_BYPASS_USER_IDS via: wrangler secret put INTERNAL_BYPASS_USER_IDS
 # Add ANTHROPIC_API_KEY via: wrangler secret put ANTHROPIC_API_KEY
 # Add SECRETS_ENCRYPTION_KEY via: wrangler secret put SECRETS_ENCRYPTION_KEY
 # Add OPS_TRIGGER_TOKEN via: wrangler secret put OPS_TRIGGER_TOKEN
@@ -130,6 +132,7 @@ CLERK_AUDIENCE = "agentbox-engine"
 CLERK_JWKS_URL = "https://clerk.box.j--a.net/.well-known/jwks.json"
 RELEASE_OWNER = "spencer@prettygood.work"
 ROLLBACK_OWNER = "spencer@prettygood.work"
-ADMIN_USER_ID = ""   # Set to your Clerk user ID: user_xxxxx
-ENABLE_INTERNAL_BILLING_BYPASS = "true"
-INTERNAL_BYPASS_USER_IDS = "user_3ACPIlpPYtyAcbMi6aQvIvWOY9p"
+ADMIN_USER_ID = ""
+ADMIN_USER_IDS = ""
+ENABLE_INTERNAL_BILLING_BYPASS = "false"
+INTERNAL_BYPASS_USER_IDS = ""
