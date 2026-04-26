@@ -37,7 +37,8 @@ export interface AppEnv {
   ADMIN_USER_IDS?: string;
   // Legacy single-user fallback (deprecated, use ADMIN_USER_IDS)
   ADMIN_USER_ID?: string;
-  // Internal billing bypass — allows admin/listed users to test paid features without paying
+  // Internal billing bypass — declared in feature-flag registry but not consumed by any backend logic.
+  // Kept for type parity with wrangler.toml. Value in production must remain "false".
   ENABLE_INTERNAL_BILLING_BYPASS?: string;
   INTERNAL_BYPASS_USER_IDS?: string;
   // M9.1 — AppRuntime Durable Object for per-app background job execution

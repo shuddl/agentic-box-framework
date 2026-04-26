@@ -4847,6 +4847,10 @@ async function requireAuth(request: Request, env: Env, path: string): Promise<Au
 
   const devBypass = env.DEV_BYPASS_AUTH === 'true';
   if (devBypass) {
+    if (env.ENVIRONMENT === 'production') {
+      console.error('CRITICAL: DEV_BYPASS_AUTH=true rejected in production environment');
+      return { ok: false, status: 500, error: 'Auth bypass not allowed in production' };
+    }
     return { ok: true, userId: request.headers.get('x-user-id') || 'dev-user' };
   }
 
