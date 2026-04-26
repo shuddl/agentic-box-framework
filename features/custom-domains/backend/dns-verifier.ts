@@ -57,7 +57,7 @@ export async function verifyDomain(domain: string): Promise<VerificationResult> 
         domain,
         verified: false,
         cnameTarget: null,
-        error: `DNS lookup failed: ${response.status}`,
+        error: `DNS lookup failed (HTTP ${response.status}). This is usually temporary — try again in a few minutes.`,
       };
     }
 
@@ -69,7 +69,7 @@ export async function verifyDomain(domain: string): Promise<VerificationResult> 
         domain,
         verified: false,
         cnameTarget: null,
-        error: 'No CNAME record found',
+        error: `No CNAME record found for ${domain}. Add a CNAME record pointing to ${CNAME_TARGET} in your DNS provider, then check again. DNS changes can take up to 48 hours to propagate.`,
       };
     }
 
@@ -81,7 +81,7 @@ export async function verifyDomain(domain: string): Promise<VerificationResult> 
       domain,
       verified,
       cnameTarget,
-      error: verified ? null : `CNAME points to ${cnameTarget}, expected ${CNAME_TARGET}`,
+      error: verified ? null : `CNAME points to ${cnameTarget} instead of ${CNAME_TARGET}. Update your CNAME record to point to ${CNAME_TARGET}.`,
     };
   } catch (err) {
     return {

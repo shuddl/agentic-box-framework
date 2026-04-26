@@ -2254,6 +2254,9 @@ async function handleTaskReplan(
   if (!prdDelta || prdDelta.length < 5) {
     return json(request, env, { error: 'PRD delta must be at least 5 characters' }, 400);
   }
+  if (prdDelta.length > 50000) {
+    return json(request, env, { error: `PRD delta must be 50000 characters or fewer (you sent ${prdDelta.length}).` }, 400);
+  }
   if (body.applyAtCheckpoint !== true) {
     return json(request, env, { error: 'applyAtCheckpoint must be true' }, 400);
   }

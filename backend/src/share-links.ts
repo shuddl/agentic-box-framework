@@ -16,12 +16,21 @@ export function isExpired(expiresAt: string | null): boolean {
   return new Date(expiresAt) < new Date();
 }
 
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < a.length; i++) {
+    mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return mismatch === 0;
+}
+
 export function detectForwarded(
   viewerHash: string,
   originalViewerHash: string,
   timeSinceFirstAccessMs: number
 ): boolean {
-  if (viewerHash === originalViewerHash) return false;
+  if (constantTimeEqual(viewerHash, originalViewerHash)) return false;
   return timeSinceFirstAccessMs < 5 * 60 * 1000;
 }
 

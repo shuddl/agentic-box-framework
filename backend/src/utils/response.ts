@@ -94,10 +94,21 @@ export function resolveAnalyticsWindow(
  * Safely parse the request body as JSON, throwing a descriptive error on
  * malformed input.
  */
+const MAX_BODY_BYTES = 512 * 1024; // 512 KB
+
 export async function readJsonBody<T>(request: Request): Promise<T> {
+  const contentLength = request.headers.get('content-length');
+  if (contentLength && parseInt(contentLength, 10) > MAX_BODY_BYTES) {
+    throw new Error(`Request body too large (max ${MAX_BODY_BYTES} bytes)`);
+  }
   try {
-    return (await request.json()) as T;
-  } catch {
+    const text = await request.text();
+    if (text.length > MAX_BODY_BYTES) {
+      throw new Error(`Request body too large (max ${MAX_BODY_BYTES} bytes)`);
+    }
+    return JSON.parse(text) as T;
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('too large')) throw err;
     throw new Error('Invalid JSON request body');
   }
 }
