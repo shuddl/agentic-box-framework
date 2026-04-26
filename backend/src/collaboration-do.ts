@@ -24,10 +24,17 @@ export class CollaborationDO implements DurableObject {
         return new Response('Expected WebSocket', { status: 426 });
       }
 
+      // The authenticated userId is injected by the backend router as a trusted
+      // header after verifying the user's JWT.  Never trust a client-supplied
+      // query parameter for identity.
+      const userId = request.headers.get('x-authenticated-user-id');
+      if (!userId) {
+        return new Response('Missing authenticated user identity', { status: 401 });
+      }
+
       const pair = new WebSocketPair();
       const [client, server] = [pair[0], pair[1]];
 
-      const userId = url.searchParams.get('userId') ?? 'anonymous';
       this.state.acceptWebSocket(server);
       this.sessions.set(server, {
         userId,
@@ -46,6 +53,11 @@ export class CollaborationDO implements DurableObject {
     }
 
     if (url.pathname === '/users' && request.method === 'GET') {
+      // Require the trusted auth header — only the backend router should
+      // call into this DO, and it always sets this header.
+      if (!request.headers.get('x-authenticated-user-id')) {
+        return new Response('Missing authenticated user identity', { status: 401 });
+      }
       const users = Array.from(this.sessions.values());
       return new Response(JSON.stringify({ users }), {
         status: 200,

@@ -339,11 +339,19 @@ export default {
         if (!env.COLLABORATION) return json(request, env, { error: 'Collaboration not available' }, 503);
         const doId = env.COLLABORATION.idFromName(taskId);
         const stub = env.COLLABORATION.get(doId);
-        
+
         const url = new URL(request.url);
         url.pathname = url.pathname.replace(`/api/tasks/${taskId}/collaboration`, '');
-        
-        return stub.fetch(new Request(url.toString(), request));
+        // Strip any client-supplied userId query param — the DO must use the
+        // authenticated identity injected via the trusted header below.
+        url.searchParams.delete('userId');
+
+        // Forward with the authenticated userId in a trusted header so the DO
+        // does not rely on an unauthenticated query parameter.
+        const forwardHeaders = new Headers(request.headers);
+        forwardHeaders.set('x-authenticated-user-id', requestContext.userId);
+
+        return stub.fetch(new Request(url.toString(), { headers: forwardHeaders, method: request.method, body: request.body }));
       }
       if (path.match(/^\/api\/tasks\/[\w-]+\/diag$/) && request.method === 'GET') {
         const taskId = path.split('/')[3];
