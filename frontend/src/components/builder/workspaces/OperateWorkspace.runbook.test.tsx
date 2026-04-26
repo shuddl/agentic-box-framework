@@ -8,7 +8,7 @@ vi.mock('@/lib/api', () => ({
   getHealthChecks: vi.fn().mockResolvedValue({ checks: [], uptimePct: 100 }),
   triggerRedeploy: vi.fn(),
   getTaskErrors: vi.fn().mockResolvedValue({ errors: [] }),
-  getAutoFixHistory: vi.fn().mockResolvedValue({ entries: [] }),
+  getAutoFixHistory: vi.fn().mockResolvedValue({ fixes: [] }),
   getRunbook: vi.fn().mockResolvedValue({ runbookMd: '# My Runbook\nStep 1: Deploy.' }),
 }));
 
@@ -56,7 +56,7 @@ describe('OperateWorkspace runbook tab', () => {
     await userEvent.click(runbookTab);
 
     await waitFor(() => {
-      expect(screen.getByText(/No runbook generated yet/i)).toBeInTheDocument();
+      expect(screen.getByText(/No runbook generated yet/)).toBeInTheDocument();
     });
   });
 });

@@ -90,7 +90,7 @@ const CATEGORY_STYLES: Record<MarketplaceCategory, { label: string; classes: str
   build: { label: 'Build', classes: 'bg-blue-100 text-blue-800 border-blue-200' },
   grow: { label: 'Grow', classes: 'bg-green-100 text-green-800 border-green-200' },
   operate: { label: 'Operate', classes: 'bg-orange-100 text-orange-800 border-orange-200' },
-  utility: { label: 'Utility', classes: 'bg-gray-100 text-gray-700 border-gray-200' },
+  utility: { label: 'Utility', classes: 'bg-[var(--bg-secondary)] text-[var(--text-secondary)] border-[var(--border)]' },
 };
 
 function formatInstallCount(count: number): string {

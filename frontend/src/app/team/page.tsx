@@ -46,7 +46,7 @@ export default function TeamPage() {
             </p>
             <div className="mt-5">
               {agent.status === 'available' ? (
-                <button className="w-full border-2 border-[var(--accent)] bg-[var(--accent)] py-2 px-4 font-mono text-xs font-semibold uppercase tracking-[0.15em] text-black transition-opacity hover:opacity-90 active:scale-95">
+                <button className="w-full border-2 border-[var(--accent)] bg-[var(--accent)] py-2 px-4 font-mono text-xs font-semibold uppercase tracking-[0.15em] text-[var(--bg-primary)] transition-opacity hover:opacity-90 active:scale-95">
                   Hire Sam
                 </button>
               ) : (

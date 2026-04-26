@@ -30,6 +30,7 @@ export default function OperateWorkspace({
   const [redeploying, setRedeploying] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [runbookMd, setRunbookMd] = useState<string | null>(null);
+  const [runbookLoading, setRunbookLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'status' | 'errors' | 'fixes' | 'runbook' | 'checklist' | 'playbooks'>('status');
   const [checkedItems, setCheckedItems] = useState<Set<string>>(() => {
     try {
@@ -50,7 +51,11 @@ export default function OperateWorkspace({
 
   useEffect(() => {
     if (!taskId) return;
-    getRunbook(taskId).then(({ runbookMd: md }) => setRunbookMd(md)).catch(() => {});
+    setRunbookLoading(true);
+    getRunbook(taskId)
+      .then(({ runbookMd: md }) => setRunbookMd(md))
+      .catch(() => {})
+      .finally(() => setRunbookLoading(false));
   }, [taskId]);
 
   useEffect(() => {
@@ -330,7 +335,11 @@ export default function OperateWorkspace({
                 </button>
               )}
             </div>
-            {runbookMd ? (
+            {runbookLoading ? (
+              <p className="font-mono text-[10px] text-[var(--text-tertiary)]">
+                Fetching runbook...
+              </p>
+            ) : runbookMd ? (
               <div className="prose prose-invert prose-sm max-w-none font-mono text-[11px]
                 [&_h1]:text-[var(--text-primary)] [&_h1]:text-sm [&_h1]:font-mono [&_h1]:uppercase [&_h1]:tracking-[0.15em] [&_h1]:mb-2
                 [&_h2]:text-[var(--text-primary)] [&_h2]:text-xs [&_h2]:font-mono [&_h2]:uppercase [&_h2]:tracking-[0.1em] [&_h2]:mb-1.5
@@ -343,7 +352,7 @@ export default function OperateWorkspace({
               </div>
             ) : (
               <p className="font-mono text-[10px] text-[var(--text-tertiary)]">
-                {runbookUrl ? 'Fetching runbook...' : 'No runbook generated yet'}
+                No runbook generated yet — click &ldquo;Regenerate Runbook&rdquo; to create one.
               </p>
             )}
           </div>
