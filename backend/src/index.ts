@@ -2443,8 +2443,8 @@ ${originalHtml}
 </script>
 </body>
 </html>`;
-        pdfBytes = new TextEncoder().encode(printHtml).buffer;
-        console.log('pdf_export_html_fallback', { taskId, size: pdfBytes.byteLength });
+        pdfBytes = new TextEncoder().encode(printHtml).buffer as ArrayBuffer;
+        console.log('pdf_export_html_fallback', { taskId, size: pdfBytes!.byteLength });
       }
     } catch (err) {
       console.warn('pdf_export_html_fallback_failed', {

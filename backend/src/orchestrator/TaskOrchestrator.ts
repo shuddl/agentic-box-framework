@@ -169,6 +169,7 @@ interface TaskState {
   intakeState?: IntakeState;
   buildVersion: number;
   activePreviewId: string | null;
+  title?: string;
   lastVerificationIssues?: string[];
   phaseTokensUsed: Record<string, number>;
 }
@@ -550,9 +551,9 @@ export class TaskOrchestrator extends DurableObject {
       phaseTokensUsed: {},
     };
     // Restore pendingIntakeAction from persisted intakeState (survives hibernation)
-    if (this.state!.intakeState && (this.state!.intakeState as Record<string, unknown>).pendingAction) {
-      this.pendingIntakeAction = (this.state!.intakeState as Record<string, unknown>).pendingAction as Record<string, unknown>;
-      delete (this.state!.intakeState as Record<string, unknown>).pendingAction;
+    if (this.state!.intakeState && (this.state!.intakeState as unknown as Record<string, unknown>).pendingAction) {
+      this.pendingIntakeAction = (this.state!.intakeState as unknown as Record<string, unknown>).pendingAction as Record<string, unknown>;
+      delete (this.state!.intakeState as unknown as Record<string, unknown>).pendingAction;
       console.log('rehydrated_pending_intake_action', { taskId, actionType: this.pendingIntakeAction?.type });
     }
     console.log('rehydrated_from_d1', { taskId, status: this.state!.status, checkpointState: this.state!.checkpointState });
@@ -3828,7 +3829,7 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
         console.log('message_queued_pending', { taskId: this.state!.taskId });
         this.pendingIntakeAction = { type: 'message', text };
         if (intake) {
-          (intake as Record<string, unknown>).pendingAction = this.pendingIntakeAction;
+          (intake as unknown as Record<string, unknown>).pendingAction = this.pendingIntakeAction;
         }
         await this.persist();
         // Kick off execute() since we're not waiting (no resolver means no active execute loop)

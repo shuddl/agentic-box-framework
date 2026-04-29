@@ -62,6 +62,9 @@ export async function getAdminStats(db: D1Database): Promise<AdminStats> {
     totalBuildsRow,
     activeSubsRow,
     revenueRow,
+    totalAppsRow,
+    publishedAppsRow,
+    activeLastWeekRow,
   ] = (await Promise.all([
     // Distinct users who have ever created a task
     db.prepare('SELECT COUNT(DISTINCT user_id) AS n FROM tasks').first(),
@@ -78,6 +81,12 @@ export async function getAdminStats(db: D1Database): Promise<AdminStats> {
       .catch(() => ({ n: 0 })),
     // Revenue proxy: sum of cost_cents across all tasks
     db.prepare('SELECT COALESCE(SUM(cost_cents), 0) AS n FROM tasks').first(),
+    // Total apps (tasks with a preview)
+    db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE active_preview_id IS NOT NULL").first().catch(() => ({ n: 0 })),
+    // Published apps (completed tasks with preview)
+    db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE status = 'complete' AND active_preview_id IS NOT NULL").first().catch(() => ({ n: 0 })),
+    // Active users in last 7 days
+    db.prepare("SELECT COUNT(DISTINCT user_id) AS n FROM tasks WHERE created_at >= datetime('now', '-7 days')").first().catch(() => ({ n: 0 })),
   ])) as Array<{ n: number } | null>;
 
   return {
@@ -87,6 +96,9 @@ export async function getAdminStats(db: D1Database): Promise<AdminStats> {
     totalBuilds: (totalBuildsRow?.n ?? 0) as number,
     activeSubscriptions: (activeSubsRow?.n ?? 0) as number,
     totalRevenueCents: (revenueRow?.n ?? 0) as number,
+    totalApps: (totalAppsRow?.n ?? 0) as number,
+    publishedApps: (publishedAppsRow?.n ?? 0) as number,
+    activeLastWeek: (activeLastWeekRow?.n ?? 0) as number,
   };
 }
 
