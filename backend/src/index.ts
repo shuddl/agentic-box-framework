@@ -857,13 +857,10 @@ export default {
 
       // -----------------------------------------------------------------------
       // M2.2 / M7 — Job queue admin routes (Wave 2B, admin-gated in M7)
-      // All /api/admin/* routes require ADMIN_USER_IDS membership.
-      // Falls back to legacy ADMIN_USER_ID single-user check if ADMIN_USER_IDS unset.
+      // All /api/admin/* routes require ADMIN_USER_IDS (or legacy ADMIN_USER_ID) membership.
       // -----------------------------------------------------------------------
       if (path === '/api/admin/jobs' && request.method === 'GET') {
-        const adminOk = env.ADMIN_USER_IDS
-          ? isAdmin(env, requestContext.userId)
-          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        const adminOk = isAdmin(env, requestContext.userId);
         if (!adminOk) {
           console.log('admin_jobs_forbidden', { userId: requestContext.userId });
           return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
@@ -874,9 +871,7 @@ export default {
         return json(request, env, { jobs });
       }
       if (path === '/api/admin/jobs/stats' && request.method === 'GET') {
-        const adminOk = env.ADMIN_USER_IDS
-          ? isAdmin(env, requestContext.userId)
-          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        const adminOk = isAdmin(env, requestContext.userId);
         if (!adminOk) {
           console.log('admin_jobs_stats_forbidden', { userId: requestContext.userId });
           return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
@@ -888,14 +883,12 @@ export default {
 
       // -----------------------------------------------------------------------
       // M7 — Admin dashboard data routes
-      // All require ADMIN_USER_IDS membership (or legacy ADMIN_USER_ID).
+      // All require admin membership via isAdmin().
       // -----------------------------------------------------------------------
 
       // GET /api/admin/stats — platform aggregate metrics
       if (path === '/api/admin/stats' && request.method === 'GET') {
-        const adminOk = env.ADMIN_USER_IDS
-          ? isAdmin(env, requestContext.userId)
-          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        const adminOk = isAdmin(env, requestContext.userId);
         if (!adminOk) {
           console.log('admin_stats_forbidden', { userId: requestContext.userId });
           return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
@@ -907,9 +900,7 @@ export default {
 
       // GET /api/admin/users?limit=20&offset=0 — paginated user list
       if (path === '/api/admin/users' && request.method === 'GET') {
-        const adminOk = env.ADMIN_USER_IDS
-          ? isAdmin(env, requestContext.userId)
-          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        const adminOk = isAdmin(env, requestContext.userId);
         if (!adminOk) {
           console.log('admin_users_forbidden', { userId: requestContext.userId });
           return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
@@ -923,9 +914,7 @@ export default {
 
       // GET /api/admin/tasks?limit=20&offset=0&status=<optional> — paginated task list
       if (path === '/api/admin/tasks' && request.method === 'GET') {
-        const adminOk = env.ADMIN_USER_IDS
-          ? isAdmin(env, requestContext.userId)
-          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        const adminOk = isAdmin(env, requestContext.userId);
         if (!adminOk) {
           console.log('admin_tasks_forbidden', { userId: requestContext.userId });
           return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
@@ -945,9 +934,7 @@ export default {
 
       // GET /api/admin/metrics — aggregated event counts
       if (path === '/api/admin/metrics' && request.method === 'GET') {
-        const adminOk = env.ADMIN_USER_IDS
-          ? isAdmin(env, requestContext.userId)
-          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        const adminOk = isAdmin(env, requestContext.userId);
         if (!adminOk) {
           console.log('admin_metrics_forbidden', { userId: requestContext.userId });
           return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
@@ -967,9 +954,7 @@ export default {
 
       // GET /api/admin/metrics/timeseries?event=<name>&days=30 — daily buckets
       if (path === '/api/admin/metrics/timeseries' && request.method === 'GET') {
-        const adminOk = env.ADMIN_USER_IDS
-          ? isAdmin(env, requestContext.userId)
-          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        const adminOk = isAdmin(env, requestContext.userId);
         if (!adminOk) {
           console.log('admin_metrics_timeseries_forbidden', { userId: requestContext.userId });
           return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
@@ -994,9 +979,7 @@ export default {
       // POST /api/admin/verify-domains — triggers verification for all pending domains
       // -----------------------------------------------------------------------
       if (path === '/api/admin/verify-domains' && request.method === 'POST') {
-        const adminOk = env.ADMIN_USER_IDS
-          ? isAdmin(env, requestContext.userId)
-          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        const adminOk = isAdmin(env, requestContext.userId);
         if (!adminOk) {
           console.log('admin_verify_domains_forbidden', { userId: requestContext.userId });
           return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
@@ -1012,9 +995,7 @@ export default {
       // SmokeTestReport JSON payload. Admin-only.
       // -----------------------------------------------------------------------
       if (path === '/api/admin/smoke-test' && request.method === 'POST') {
-        const adminOk = env.ADMIN_USER_IDS
-          ? isAdmin(env, requestContext.userId)
-          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        const adminOk = isAdmin(env, requestContext.userId);
         if (!adminOk) {
           console.log('admin_smoke_test_forbidden', { userId: requestContext.userId });
           return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);
@@ -1266,9 +1247,7 @@ export default {
       // M7: Now enforces ADMIN_USER_IDS check for all remaining /api/admin/* paths.
       // -----------------------------------------------------------------------
       if (path.startsWith('/api/admin')) {
-        const adminOk = env.ADMIN_USER_IDS
-          ? isAdmin(env, requestContext.userId)
-          : !env.ADMIN_USER_ID || requestContext.userId === env.ADMIN_USER_ID;
+        const adminOk = isAdmin(env, requestContext.userId);
         if (!adminOk) {
           console.log('admin_request_forbidden', { userId: requestContext.userId, path });
           return json(request, env, { error: 'Forbidden', code: 'admin_required' }, 403);

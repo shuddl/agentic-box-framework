@@ -36,14 +36,15 @@ type D1Database = any;
  * Returns true if the given userId is in the comma-separated ADMIN_USER_IDS env var.
  * Safe default: returns false when the env var is absent or empty.
  */
-export function isAdmin(env: { ADMIN_USER_IDS?: string }, userId: string): boolean {
+export function isAdmin(env: { ADMIN_USER_IDS?: string; ADMIN_USER_ID?: string }, userId: string): boolean {
   const raw = env.ADMIN_USER_IDS ?? '';
-  if (!raw.trim()) return false;
-  const adminIds = raw
-    .split(',')
-    .map((s: string) => s.trim())
-    .filter(Boolean);
-  return adminIds.includes(userId);
+  if (raw.trim()) {
+    return raw.split(',').map((s: string) => s.trim()).filter(Boolean).includes(userId);
+  }
+  if (env.ADMIN_USER_ID) {
+    return userId === env.ADMIN_USER_ID;
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------
