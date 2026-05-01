@@ -1215,8 +1215,8 @@ export default {
           console.log('operate_runbook_generation_queued', { userId: requestContext.userId, taskId });
           return json(request, env, { queued: true });
         } catch (err) {
-          const message = err instanceof Error ? err.message : 'Failed to queue runbook generation';
-          return json(request, env, { error: message }, 500);
+          console.error('runbook_generation_queue_error', { error: err instanceof Error ? err.message : String(err) });
+          return json(request, env, { error: 'Failed to queue runbook generation' }, 500);
         }
       }
 
