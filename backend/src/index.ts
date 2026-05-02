@@ -4910,6 +4910,9 @@ async function verifyCloudflareAccessJwt(request: Request, env: Env): Promise<Au
   if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUDIENCE) {
     return { ok: false, status: 500, error: 'Missing Access verification configuration' };
   }
+  if (env.ACCESS_AUDIENCE === 'replace-with-access-aud') {
+    return { ok: false, status: 500, error: 'ACCESS_AUDIENCE is still a placeholder — set it to the real Cloudflare Access application audience tag' };
+  }
 
   try {
     const certsUrl = `https://${env.ACCESS_TEAM_DOMAIN}${ACCESS_CERTS_PATH}`;
