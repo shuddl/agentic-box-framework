@@ -2,6 +2,7 @@ import { TaskOrchestrator } from './orchestrator/TaskOrchestrator';
 import { CollaborationDO } from './collaboration-do';
 import type { AppEnv, GoalType } from './env';
 import { parseAllowedOrigins, resolveAllowedOrigin } from './env';
+import { buildCorsHeaders } from './middleware/cors-config';
 import {
   CORS_METHODS,
   CORS_HEADERS,
@@ -1296,12 +1297,12 @@ export default {
 
       const headers = new Headers({ 'Content-Type': 'application/json' });
       const origin = request.headers.get('Origin');
-      const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
-      const resolvedOrigin = resolveAllowedOrigin(origin, allowedOrigins) || '*';
-      headers.set('Access-Control-Allow-Origin', resolvedOrigin);
+      const corsHeaders = buildCorsHeaders(origin, env);
+      for (const [key, value] of Object.entries(corsHeaders)) {
+        headers.set(key, value);
+      }
       headers.set('Vary', 'Origin');
-      headers.set('Access-Control-Allow-Methods', CORS_METHODS);
-      headers.set('Access-Control-Allow-Headers', CORS_HEADERS);
+      headers.set('X-Content-Type-Options', 'nosniff');
 
       return new Response(
         JSON.stringify({ error: 'Internal server error', message: 'Fatal request failure' }),

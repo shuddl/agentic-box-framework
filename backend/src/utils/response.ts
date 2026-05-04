@@ -7,10 +7,10 @@
  */
 
 import type { AppEnv } from '../env';
-import { parseAllowedOrigins, resolveAllowedOrigin } from '../env';
+import { buildCorsHeaders } from '../middleware/cors-config';
 
 // ---------------------------------------------------------------------------
-// CORS constants
+// CORS constants (re-exported for backward compat with index.ts error handler)
 // ---------------------------------------------------------------------------
 
 export const CORS_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
@@ -18,23 +18,36 @@ export const CORS_HEADERS =
   'Content-Type, Authorization, x-user-id, cf-access-authenticated-user-email, cf-access-jwt-assertion';
 
 // ---------------------------------------------------------------------------
+// Security headers applied to every response
+// ---------------------------------------------------------------------------
+
+const SECURITY_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Strict-Transport-Security': 'max-age=63072000; includeSubDomains',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+};
+
+// ---------------------------------------------------------------------------
 // CORS wrapper
 // ---------------------------------------------------------------------------
 
 /**
- * Clone a Response with the appropriate CORS headers attached.
+ * Clone a Response with the appropriate CORS + security headers attached.
  */
 export function withCors(request: Request, env: AppEnv, response: Response): Response {
   const headers = new Headers(response.headers);
   const origin = request.headers.get('Origin');
-  const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
-  const resolvedOrigin = resolveAllowedOrigin(origin, allowedOrigins);
+  const corsHeaders = buildCorsHeaders(origin, env);
 
-  headers.set('Access-Control-Allow-Origin', resolvedOrigin || '*');
-
+  for (const [key, value] of Object.entries(corsHeaders)) {
+    headers.set(key, value);
+  }
   headers.set('Vary', 'Origin');
-  headers.set('Access-Control-Allow-Methods', CORS_METHODS);
-  headers.set('Access-Control-Allow-Headers', CORS_HEADERS);
+  for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
+    headers.set(key, value);
+  }
 
   return new Response(response.body, { status: response.status, headers });
 }
