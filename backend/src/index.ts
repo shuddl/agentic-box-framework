@@ -2214,7 +2214,12 @@ async function handleStripeWebhook(request: Request, env: Env): Promise<Response
     if (invoice.subscription) {
       await env.DB.prepare(
         "UPDATE tasks SET hosting_active = 0 WHERE hosting_stripe_sub_id = ? AND hosting_active = 1"
-      ).bind(invoice.subscription).run().catch(() => {});
+      ).bind(invoice.subscription).run().catch((err: unknown) => {
+        console.error('hosting_deactivation_failed', {
+          subscription: invoice.subscription,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
     }
   }
 
