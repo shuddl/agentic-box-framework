@@ -7,15 +7,6 @@ interface ProjectRecoveryProps {
   error?: string | null;
 }
 
-/**
- * Shown when a project cannot be fully loaded or has incomplete/failed state.
- *
- * Assumptions:
- *   - A project can be in states: completed, failed, partial (in-progress that was interrupted)
- *   - Failed projects should show the error and offer rebuild
- *   - Partial projects should show last checkpoint state
- *   - Missing projects should show a clear message
- */
 export default function ProjectRecovery({ project, error }: ProjectRecoveryProps) {
   if (!project) {
     return (
@@ -29,6 +20,12 @@ export default function ProjectRecovery({ project, error }: ProjectRecoveryProps
         <p className="font-mono text-[10px] text-[var(--text-muted)] text-center max-w-xs">
           This project may have been deleted or is still loading.
         </p>
+        <a
+          href="/"
+          className="mt-2 font-mono text-[10px] text-[var(--accent)] hover:underline"
+        >
+          Back to projects
+        </a>
       </div>
     );
   }
@@ -51,15 +48,37 @@ export default function ProjectRecovery({ project, error }: ProjectRecoveryProps
       </p>
 
       {error && (
-        <p className="font-mono text-[10px] text-[var(--error)] text-center max-w-sm">
+        <p className="font-mono text-[10px] text-[var(--error)] text-center max-w-sm break-words">
           {error}
         </p>
       )}
 
-      <div className="flex flex-col items-center gap-2 mt-2">
+      <div className="flex flex-col items-center gap-1 mt-2">
         <span className="font-mono text-[10px] text-[var(--text-muted)]">
           Status: {project.status} | Step: {project.currentStep || '?'}/{project.totalSteps || '?'}
         </span>
+        <span className="font-mono text-[10px] text-[var(--text-muted)]">
+          Last updated: {new Date(project.updatedAt).toLocaleString()}
+        </span>
+      </div>
+
+      <div className="flex flex-col items-center gap-2 mt-4 max-w-xs text-center">
+        {isFailed && (
+          <p className="font-mono text-[10px] text-[var(--text-secondary)]">
+            Create a new project with the same goal to retry, or refine your instructions to avoid this error.
+          </p>
+        )}
+        {isPartial && (
+          <p className="font-mono text-[10px] text-[var(--text-secondary)]">
+            This build was interrupted. It may resume automatically, or you can start fresh with a new project.
+          </p>
+        )}
+        <a
+          href="/"
+          className="mt-2 font-mono text-[10px] text-[var(--accent)] hover:underline"
+        >
+          Back to projects
+        </a>
       </div>
     </div>
   );
