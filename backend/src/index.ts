@@ -4847,6 +4847,11 @@ async function requireAuth(request: Request, env: Env, path: string): Promise<Au
 
   const devBypass = env.DEV_BYPASS_AUTH === 'true';
   if (devBypass) {
+    const isLocal = request.url.startsWith('http://localhost') || request.url.startsWith('http://127.0.0.1');
+    if (!isLocal) {
+      console.error('auth_dev_bypass_blocked', { url: request.url, reason: 'DEV_BYPASS_AUTH must not be enabled outside localhost' });
+      return { ok: false, status: 500, error: 'Auth misconfiguration — dev bypass not allowed in this environment' };
+    }
     return { ok: true, userId: request.headers.get('x-user-id') || 'dev-user' };
   }
 
@@ -4863,6 +4868,7 @@ async function requireAuth(request: Request, env: Env, path: string): Promise<Au
       return verifyClerkJwt(request, env);
     }
 
+    console.warn('auth_fallback_ops_header', { path, reason: 'Neither CF Access nor Clerk enabled for ops path — trusting x-user-id header' });
     const fallbackOpsUserId = request.headers.get('x-user-id');
     if (!fallbackOpsUserId) {
       return { ok: false, status: 401, error: 'Missing user identity' };
@@ -4884,6 +4890,7 @@ async function requireAuth(request: Request, env: Env, path: string): Promise<Au
     return { ok: false, status: 401, error: 'Missing Authorization bearer token' };
   }
 
+  console.warn('auth_fallback_header', { path, reason: 'Neither CF Access nor Clerk enabled — trusting x-user-id header' });
   const fallbackUserId = request.headers.get('x-user-id');
   if (!fallbackUserId) {
     return { ok: false, status: 401, error: 'Missing user identity' };
