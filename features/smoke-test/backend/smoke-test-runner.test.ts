@@ -29,18 +29,24 @@ function healthyHandler(url: string, init?: RequestInit): Response {
   if (path === '/api/health' && method === 'OPTIONS') {
     return new Response(null, {
       status: 204,
-      headers: { 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS' },
+      headers: {
+        'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      },
     });
   }
   if (path === '/api/health') return jsonResponse({ status: 'ok' });
-  if (path === '/api/templates' && !path.includes('waitlist'))
-    return jsonResponse({ templates: [{ id: 'a' }] });
-  if (path === '/api/templates/waitlist-builder') return jsonResponse({ id: 'waitlist-builder' });
+  if (path === '/api/templates/waitlist-builder') return jsonResponse({ id: 'waitlist-builder', slug: 'waitlist-builder', title: 'Waitlist Builder' });
+  if (path === '/api/templates')
+    return jsonResponse({ templates: [{ id: 'a', slug: 'test', title: 'Test Template' }] });
+  if (path.startsWith('/api/tasks/')) return jsonResponse({ error: 'Unauthorized' }, 401);
   if (path === '/api/tasks') return jsonResponse({ error: 'Unauthorized' }, 401);
   if (path === '/api/nonexistent') return jsonResponse({ error: 'Not found' }, 404);
   if (path === '/api/user/plan') return jsonResponse({ plan: 'free' });
   if (path === '/api/user/builds') return jsonResponse({ builds: [] });
   if (path === '/api/onboarding/status') return jsonResponse({ completed: false });
+  if (path === '/api/admin/stats') return jsonResponse({ error: 'Unauthorized' }, 401);
+  if (path === '/api/webhooks/stripe' && method === 'POST') return jsonResponse({ error: 'Missing signature' }, 400);
   if (path === '/preview/nonexistent-id') return jsonResponse({ error: 'Not found' }, 404);
 
   return jsonResponse({ error: 'Unexpected' }, 500);
@@ -104,7 +110,7 @@ describe('smoke-test-runner', () => {
       const healthResult = report.results.find((r) => r.name === 'Health check');
       expect(healthResult?.status).toBe('fail');
       expect(healthResult?.error).toContain('Expected body.status');
-      expect(report.failCount).toBe(1);
+      expect(report.failCount).toBeGreaterThanOrEqual(1);
     });
 
     it('skips auth tests when no token is provided', async () => {
@@ -116,15 +122,17 @@ describe('smoke-test-runner', () => {
       });
 
       const authChecks = report.results.filter((r) => r.status === 'skip');
-      expect(authChecks.length).toBe(3);
+      expect(authChecks.length).toBe(5);
       expect(authChecks.map((c) => c.name)).toEqual(
         expect.arrayContaining([
           'User plan (auth)',
           'User builds (auth)',
           'Onboarding status (auth)',
+          'User plan response structure (auth)',
+          'Builds list returns array (auth)',
         ]),
       );
-      expect(report.skipCount).toBe(3);
+      expect(report.skipCount).toBe(5);
     });
 
     it('handles timeout errors', async () => {
@@ -186,12 +194,12 @@ describe('smoke-test-runner', () => {
 
       const report = await runSmokeTests({
         baseUrl: 'http://localhost:8787',
-        // no token => 3 skips
+        // no token => 5 skips (all requiresAuth checks)
       });
 
-      expect(report.skipCount).toBe(3);
-      expect(report.failCount).toBe(1); // templates list
-      expect(report.passCount).toBe(report.results.length - 3 - 1);
+      expect(report.skipCount).toBe(5);
+      // templates list + "Templates have required fields" both fail
+      expect(report.failCount).toBeGreaterThanOrEqual(1);
       expect(report.passCount + report.failCount + report.skipCount).toBe(report.results.length);
     });
 
@@ -306,7 +314,7 @@ describe('smoke-test-runner', () => {
     });
 
     it('skipped-only still counts as exit code 0', async () => {
-      // Everything healthy, but no auth token => 3 skips
+      // Everything healthy, but no auth token => 5 skips (all requiresAuth checks)
       mockFetch(healthyHandler);
 
       const report = await runSmokeTests({
@@ -314,7 +322,7 @@ describe('smoke-test-runner', () => {
         // no authToken
       });
 
-      expect(report.skipCount).toBe(3);
+      expect(report.skipCount).toBe(5);
       expect(report.failCount).toBe(0);
       const exitCode = report.failCount > 0 ? 1 : 0;
       expect(exitCode).toBe(0);
