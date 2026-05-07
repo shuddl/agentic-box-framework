@@ -4845,9 +4845,12 @@ async function requireAuth(request: Request, env: Env, path: string): Promise<Au
     return { ok: true, userId: 'public' };
   }
 
-  const devBypass = env.DEV_BYPASS_AUTH === 'true';
-  if (devBypass) {
-    return { ok: true, userId: request.headers.get('x-user-id') || 'dev-user' };
+  if (env.DEV_BYPASS_AUTH === 'true') {
+    if (env.ENVIRONMENT === 'production') {
+      console.error('SECURITY: DEV_BYPASS_AUTH=true in production — ignoring');
+    } else {
+      return { ok: true, userId: request.headers.get('x-user-id') || 'dev-user' };
+    }
   }
 
   const requireAccess = env.REQUIRE_CLOUDFLARE_ACCESS !== 'false';
@@ -4884,11 +4887,7 @@ async function requireAuth(request: Request, env: Env, path: string): Promise<Au
     return { ok: false, status: 401, error: 'Missing Authorization bearer token' };
   }
 
-  const fallbackUserId = request.headers.get('x-user-id');
-  if (!fallbackUserId) {
-    return { ok: false, status: 401, error: 'Missing user identity' };
-  }
-  return { ok: true, userId: fallbackUserId };
+  return { ok: false, status: 401, error: 'No authentication provider configured. Enable Cloudflare Access or Clerk.' };
 }
 
 function readBearerToken(request: Request): string | null {
