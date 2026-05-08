@@ -11,6 +11,8 @@ import {
   parseJson,
   API_BASE_FROM_REQUEST,
 } from './utils/response';
+import { API_RATE_LIMITS, type RateLimitResult } from './middleware/rate-limiter';
+import { validateInput, VALIDATION_PRESETS, type ValidationError } from './middleware/input-validator';
 import {
   resolveTaskAccess,
   hasTaskRole,
@@ -128,6 +130,23 @@ const CHECKPOINT_MODES: CheckpointMode[] = ['phase', 'milestone'];
 const ACCESS_CERTS_PATH = '/cdn-cgi/access/certs';
 const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 
+function selectRateLimiter(path: string, method: string) {
+  if (path === '/api/tasks' && method === 'POST') return API_RATE_LIMITS.generation;
+  if (path.endsWith('/intake') || path.endsWith('/approve-plan') || path.endsWith('/replan')) return API_RATE_LIMITS.generation;
+  if (path.startsWith('/api/billing') || path.startsWith('/api/secrets')) return API_RATE_LIMITS.auth;
+  if (path === '/api/upload' && method === 'POST') return API_RATE_LIMITS.generation;
+  if (path === '/api/files/upload' && method === 'POST') return API_RATE_LIMITS.generation;
+  if (path.includes('/image/generate') || path.includes('/video/generate')) return API_RATE_LIMITS.generation;
+  if (path.includes('/export-pdf') || path.includes('/export-pptx')) return API_RATE_LIMITS.generation;
+  if (method === 'GET') return API_RATE_LIMITS.standard;
+  return API_RATE_LIMITS.standard;
+}
+
+function rateLimitKey(userId: string, path: string, ip: string | null): string {
+  if (userId && userId !== 'unknown') return `user:${userId}`;
+  return `ip:${ip ?? 'unknown'}`;
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const startTime = Date.now();
@@ -154,6 +173,14 @@ export default {
 
     // Share link events — must be before auth (anonymous viewers post events via share token)
     if (path.match(/^\/api\/share-links\/[\w]+\/events$/) && request.method === 'POST') {
+      const anonIp = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+      const anonRl = API_RATE_LIMITS.standard.check(`ip:${anonIp}`);
+      if (!anonRl.allowed) {
+        return new Response(JSON.stringify({ error: 'Too many requests' }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', 'Retry-After': String(Math.ceil((anonRl.retryAfterMs ?? 1000) / 1000)) },
+        });
+      }
       return handleShareLinkEvents(request, path.split('/')[3], env);
     }
     
@@ -189,6 +216,26 @@ export default {
 
       if (path === '/api/health') {
         return json(request, env, { status: 'ok', timestamp: new Date().toISOString(), version: '1.1.0' });
+      }
+
+      // ── Rate limiting ──────────────────────────────────────────────────────
+      const limiter = selectRateLimiter(path, request.method);
+      const clientIp = request.headers.get('CF-Connecting-IP');
+      const rlKey = rateLimitKey(requestContext.userId, path, clientIp);
+      const rlResult = limiter.check(rlKey);
+      if (!rlResult.allowed) {
+        const retryAfter = Math.ceil((rlResult.retryAfterMs ?? 1000) / 1000);
+        return withCors(request, env, new Response(
+          JSON.stringify({ error: 'Too many requests', retryAfterSeconds: retryAfter }),
+          {
+            status: 429,
+            headers: {
+              'Content-Type': 'application/json',
+              'Retry-After': String(retryAfter),
+              'X-RateLimit-Remaining': '0',
+            },
+          },
+        ));
       }
 
         // ── Plan helpers ──────────────────────────────────────────────────────
