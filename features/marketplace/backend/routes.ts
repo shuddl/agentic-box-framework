@@ -2,8 +2,7 @@
  * Marketplace route handlers — M6.1
  *
  * These functions are pure data handlers that receive a D1Database instance and
- * typed parameters. They are NOT registered as HTTP routes here; registration
- * happens in backend/src/index.ts during Wave 4B.
+ * typed parameters. They are registered as HTTP routes in backend/src/index.ts.
  *
  * Assumptions:
  *   - install_count is a denormalized int incremented on each new install.

@@ -7,8 +7,8 @@
  *   - Notification preferences default to enabled when no DB row exists for the user.
  *   - HTML templates are minimal inline-CSS designs matching the dark-theme palette
  *     (#0a0a0a bg, #22c55e accent).
- *   - Preference links in footers are placeholder hrefs; the real routes are wired
- *     once the /api/email/* endpoints are registered in index.ts.
+ *   - Preference links in footers point to the /api/email/* endpoints registered
+ *     in backend/src/index.ts.
  */
 
 import type { AppEnv } from '../../../backend/src/env';

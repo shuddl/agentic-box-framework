@@ -84,7 +84,7 @@ export default function JobsPanel() {
   const fetchData = useCallback(async () => {
     const headers = { ...getAuthHeader(), 'Content-Type': 'application/json' };
 
-    // Fetch stats — degrade to zeros if endpoint not yet registered
+    // Fetch stats — degrade to zeros on failure
     try {
       const res = await fetch('/api/admin/jobs/stats', { headers });
       if (res.ok) {
@@ -95,7 +95,7 @@ export default function JobsPanel() {
       // Keep mock zeros on fetch failure
     }
 
-    // Fetch recent jobs — degrade to empty list if endpoint not yet registered
+    // Fetch recent jobs — degrade to empty list on failure
     try {
       const res = await fetch('/api/admin/jobs', { headers });
       if (res.ok) {

@@ -2,8 +2,7 @@
  * Collaboration REST API route handlers.
  *
  * These functions are pure data handlers that receive a D1Database instance and
- * typed parameters. They are NOT registered as HTTP routes here; registration
- * happens in backend/src/index.ts (separate wiring task).
+ * typed parameters. They are registered as HTTP routes in backend/src/index.ts.
  *
  * Assumptions:
  *   - The `collab_sessions` table exists in D1 with columns:

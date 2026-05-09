@@ -2,8 +2,7 @@
  * Growth Lab route handler functions.
  *
  * These are standalone async handler functions that operate directly against D1.
- * They are NOT yet registered in backend/src/index.ts — registration happens in
- * Wave 3B. The API paths expected by the frontend are:
+ * Routes are registered in backend/src/index.ts. The API paths are:
  *
  *   GET  /api/growth/:taskId/experiments
  *   PATCH /api/growth/:taskId/experiments/:experimentId
@@ -13,11 +12,11 @@
  *   - D1Database is typed via @cloudflare/workers-types and is the sole persistence layer.
  *   - `status` is constrained to 'backlog' | 'running' | 'complete' on write; callers
  *     that pass an invalid value receive a 400 error (not enforced here — enforced in
- *     the HTTP handler layer that calls these functions in Wave 3B).
+ *     the HTTP handler layer that calls these functions).
  *   - ad_kit_json is stored as a JSON string in D1; we parse it before returning so
  *     consumers receive a plain object or null.
  *   - Row-level ownership is checked by the caller passing a taskId that is already
- *     scoped to the authenticated user's task (enforced by the Wave 3B HTTP handler).
+ *     scoped to the authenticated user's task (enforced by the HTTP handler in index.ts).
  */
 
 import type { GrowthExperiment } from '../shared/types';

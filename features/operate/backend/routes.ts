@@ -1,8 +1,7 @@
 /**
  * Operate feature — backend route handler functions.
  *
- * These are pure handler functions; they are NOT registered in index.ts yet.
- * Wave 3B is responsible for wiring them into the Hono/Cloudflare Workers router.
+ * These are pure handler functions registered in backend/src/index.ts.
  *
  * Assumptions:
  * - D1 binding is available as `db` (type D1Database from @cloudflare/workers-types).

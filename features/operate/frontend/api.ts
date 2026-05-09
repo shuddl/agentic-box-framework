@@ -8,9 +8,8 @@
  * Assumptions:
  * - Auth token is retrieved via Clerk's getToken() callback (passed by caller).
  * - 404 responses mean the runbook has not yet been generated — callers receive null.
- * - Routes are not yet registered in backend/src/index.ts (Wave 3B handles that).
- *   Network errors and 404s are handled gracefully so the UI shows an empty state
- *   rather than an unhandled exception.
+ * - Routes are registered in backend/src/index.ts. Network errors and 404s are
+ *   handled gracefully so the UI shows an empty state rather than an unhandled exception.
  * - USER_ID header is included for development environments that don't use Clerk auth.
  */
 
@@ -86,7 +85,7 @@ async function operateRequest<T>(
  *
  * Returns the runbook for the given task, or null if:
  * - The route returns 404 (runbook not yet generated), OR
- * - A network error occurs (routes not yet registered — Wave 3B).
+ * - A network error occurs.
  *
  * The caller should show an empty state when null is returned.
  */
@@ -103,7 +102,7 @@ export async function getRunbook(
   } catch (err) {
     // 404 → not yet generated; any network failure → graceful empty state
     if (err instanceof OperateApiError && err.status === 404) return null;
-    // Swallow network errors so UI stays functional before Wave 3B wires routes
+    // Swallow network errors so UI stays functional
     console.warn('[operate:getRunbook] fetch failed — showing empty state', err);
     return null;
   }

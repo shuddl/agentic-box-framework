@@ -2,9 +2,7 @@
  * Growth Lab API module — typed fetch wrappers for the growth experiment routes.
  *
  * Assumptions:
- *   - The backend routes are registered at /api/growth/:taskId/* (Wave 3B).
- *   - Until Wave 3B registers those routes, all calls will 404. The GrowthWorkspace
- *     component treats 404 as an empty state, not a hard error.
+ *   - The backend routes are registered at /api/growth/:taskId/* in backend/src/index.ts.
  *   - Auth token is obtained via Clerk's getToken() callback passed by the caller.
  *     We do NOT pull from the global authTokenProvider in frontend/src/lib/api.ts to
  *     keep this module self-contained and usable from any React context.
