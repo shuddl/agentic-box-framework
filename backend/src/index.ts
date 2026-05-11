@@ -4845,7 +4845,7 @@ async function requireAuth(request: Request, env: Env, path: string): Promise<Au
     return { ok: true, userId: 'public' };
   }
 
-  const devBypass = env.DEV_BYPASS_AUTH === 'true';
+  const devBypass = env.DEV_BYPASS_AUTH === 'true' && env.ENVIRONMENT !== 'production';
   if (devBypass) {
     return { ok: true, userId: request.headers.get('x-user-id') || 'dev-user' };
   }

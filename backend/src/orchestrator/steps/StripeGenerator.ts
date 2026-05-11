@@ -82,11 +82,11 @@ export class StripeGenerator {
 </html>`;
   }
 
-  generateWorkerEndpoint(config: WorkerConfig): string {
+  generateWorkerEndpoint(_config: WorkerConfig): string {
     return `// Generated PaymentIntent Worker endpoint
 // POST /api/payments/create-intent
 export async function handleCreatePaymentIntent(request, env) {
-  const stripe = require('stripe')(${JSON.stringify(config.secretKey)});
+  const stripe = require('stripe')(env.STRIPE_SECRET_KEY);
   const paymentIntent = await stripe.paymentIntents.create({
     amount: env.PAYMENT_AMOUNT, // Set in Worker env vars
     currency: env.PAYMENT_CURRENCY || 'usd',

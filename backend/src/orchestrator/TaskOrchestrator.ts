@@ -3675,7 +3675,8 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
 
     if (actionType === 'approve') {
       // ── Payment verification guard (skipped when payment not required) ──────────
-      const requirePayment = this.appEnv.REQUIRE_PAYMENT !== 'false' && this.appEnv.DEV_BYPASS_AUTH !== 'true';
+      const devBypassAllowed = this.appEnv.DEV_BYPASS_AUTH === 'true' && this.appEnv.ENVIRONMENT !== 'production';
+      const requirePayment = this.appEnv.REQUIRE_PAYMENT !== 'false' && !devBypassAllowed;
       if (requirePayment) {
         const paymentIntentId = body.paymentIntentId as string | undefined;
         if (!paymentIntentId) {
