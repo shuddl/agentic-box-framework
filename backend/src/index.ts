@@ -9,6 +9,7 @@ import {
   json,
   readJsonBody,
   parseJson,
+  safeParseJson,
   API_BASE_FROM_REQUEST,
 } from './utils/response';
 import {
@@ -1984,7 +1985,9 @@ async function handleTaskIntake(
     .first();
   if (!existing) return json(request, env, { error: 'Task not found' }, 404);
 
-  const body = (await request.json()) as Record<string, unknown>;
+  const parsed = await safeParseJson<Record<string, unknown>>(request, env);
+  if (!parsed.ok) return parsed.error;
+  const body = parsed.data;
   const orchestrator = env.TASK_ORCHESTRATOR.get(env.TASK_ORCHESTRATOR.idFromName(taskId));
   const resp = await orchestrator.fetch(
     new Request('https://internal/intake', {
@@ -2010,7 +2013,9 @@ async function handleApprovePlan(
     .first();
   if (!existing) return json(request, env, { error: 'Task not found' }, 404);
 
-  const body = (await request.json()) as { approved?: boolean };
+  const parsed = await safeParseJson<{ approved?: boolean }>(request, env);
+  if (!parsed.ok) return parsed.error;
+  const body = parsed.data;
   if (!body.approved) {
     return json(request, env, { error: 'approved must be true' }, 400);
   }
@@ -2041,7 +2046,9 @@ async function handleCreatePaymentIntent(
   env: Env,
   requestContext: RequestContext
 ): Promise<Response> {
-  const body = (await request.json()) as { amountCents: number };
+  const parsed = await safeParseJson<{ amountCents: number }>(request, env);
+  if (!parsed.ok) return parsed.error;
+  const body = parsed.data;
   const amountCents = body.amountCents;
   if (!amountCents || amountCents < 50) {
     return json(request, env, { error: 'Invalid amount' }, 400);
@@ -2526,7 +2533,9 @@ async function handleDeckAction(
   const access = await resolveTaskAccess(env, taskId, requestContext.userId);
   if (!access) return json(request, env, { error: 'Task not found' }, 404);
 
-  const body = await request.json() as { slideIndex?: number; action?: string };
+  const parsed = await safeParseJson<{ slideIndex?: number; action?: string }>(request, env);
+  if (!parsed.ok) return parsed.error;
+  const body = parsed.data;
   const { slideIndex, action } = body;
   if (typeof slideIndex !== 'number' || !action) {
     return json(request, env, { error: 'slideIndex (number) and action (string) are required' }, 400);
@@ -2869,7 +2878,9 @@ async function handleMeetingDebrief(
   const access = await resolveTaskAccess(env, taskId, requestContext.userId);
   if (!access) return json(request, env, { error: 'Task not found' }, 404);
 
-  const body = (await request.json()) as { meetingNotes: string; investorType: string };
+  const parsed = await safeParseJson<{ meetingNotes: string; investorType: string }>(request, env);
+  if (!parsed.ok) return parsed.error;
+  const body = parsed.data;
   if (!body.meetingNotes?.trim()) return json(request, env, { error: 'Meeting notes required' }, 400);
 
   const DEBRIEF_PROMPT = `You are a pitch coach analyzing a post-meeting debrief.
@@ -6232,7 +6243,9 @@ async function handlePreviewAutomationAgent(
     return json(request, env, { error: 'ANTHROPIC_API_KEY not configured' }, 500);
   }
 
-  const body = await request.json() as { description?: string };
+  const parsed = await safeParseJson<{ description?: string }>(request, env);
+  if (!parsed.ok) return parsed.error;
+  const body = parsed.data;
   if (!body.description?.trim()) {
     return json(request, env, { error: 'description is required' }, 400);
   }
@@ -6264,7 +6277,9 @@ async function handleCreateAutomationAgent(
     return json(request, env, { error: 'ANTHROPIC_API_KEY not configured' }, 500);
   }
 
-  const body = await request.json() as { description?: string };
+  const parsed = await safeParseJson<{ description?: string }>(request, env);
+  if (!parsed.ok) return parsed.error;
+  const body = parsed.data;
   if (!body.description?.trim()) {
     return json(request, env, { error: 'description is required' }, 400);
   }
@@ -6304,7 +6319,9 @@ async function handleToggleAutomationAgent(
   if (!access) return json(request, env, { error: 'Task not found' }, 404);
   if (!hasTaskRole(access, 'editor')) return json(request, env, { error: 'Insufficient permissions' }, 403);
 
-  const body = await request.json() as { enabled?: boolean };
+  const parsed = await safeParseJson<{ enabled?: boolean }>(request, env);
+  if (!parsed.ok) return parsed.error;
+  const body = parsed.data;
   const runtime = await loadRuntimeJson(env, taskId);
   if (!Array.isArray(runtime.jobs)) return json(request, env, { error: 'Agent not found' }, 404);
 

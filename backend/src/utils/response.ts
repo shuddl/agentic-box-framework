@@ -103,6 +103,40 @@ export async function readJsonBody<T>(request: Request): Promise<T> {
 }
 
 // ---------------------------------------------------------------------------
+// Safe JSON body parser (returns Result-style union)
+// ---------------------------------------------------------------------------
+
+/**
+ * Result type for {@link safeParseJson}.
+ *
+ * On success the parsed body is available via `data`; on failure a
+ * ready-to-return 400 Response is available via `error`.
+ */
+export type SafeJsonResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: Response };
+
+/**
+ * Parse the request body as JSON, returning a discriminated union instead of
+ * throwing.  On malformed input the `error` branch contains a 400 Bad Request
+ * response with CORS headers so callers can `return result.error` directly.
+ */
+export async function safeParseJson<T>(
+  request: Request,
+  env: AppEnv
+): Promise<SafeJsonResult<T>> {
+  try {
+    const data = (await request.json()) as T;
+    return { ok: true, data };
+  } catch {
+    return {
+      ok: false,
+      error: json(request, env, { error: 'Invalid JSON in request body' }, 400),
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
 // JSON parse helper
 // ---------------------------------------------------------------------------
 
