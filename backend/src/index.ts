@@ -97,6 +97,8 @@ import { logMetric, logSandboxEvent, logSecretAuditEvent } from './observability
 // Smoke test runner — used by POST /api/admin/smoke-test
 import { runSmokeTests } from '../../features/smoke-test/backend/smoke-test-runner';
 // Observability — structured metrics are imported alongside recordMetric above
+// Security middleware — per-isolate rate limiting
+import { API_RATE_LIMITS } from './middleware/rate-limiter';
 
 export type Env = AppEnv;
 
@@ -147,6 +149,51 @@ export default {
       return withCors(request, env, new Response(null, { status: 204 }));
     }
 
+    // ── Rate limiting ────────────────────────────────────────────────────
+    // Select the appropriate rate-limit tier based on the request path.
+    // For pre-auth routes we key on IP + User-Agent; after authentication
+    // succeeds the key is refined to the verified user ID (see below).
+    const rateLimitTier =
+      path.startsWith('/api/image/generate') ||
+      path.startsWith('/api/video/generate') ||
+      path.match(/\/generate-video$/) ||
+      path.match(/\/runbook\/generate$/) ||
+      (path === '/api/tasks' && request.method === 'POST')
+        ? 'generation'
+        : path === '/api/webhooks/stripe' || path.match(/^\/api\/share-links\//)
+          ? 'auth'
+          : 'standard';
+
+    // Build a pre-auth rate-limit key from the client IP and User-Agent.
+    const clientIp =
+      request.headers.get('CF-Connecting-IP') ||
+      request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
+      'unknown-ip';
+    const clientUa = request.headers.get('User-Agent') || 'unknown-ua';
+    const preAuthKey = `${clientIp}:${clientUa}`;
+    const rateLimiter = API_RATE_LIMITS[rateLimitTier];
+    const rlResult = rateLimiter.check(preAuthKey);
+
+    if (!rlResult.allowed) {
+      console.warn('rate_limit_exceeded', { key: preAuthKey, tier: rateLimitTier, retryAfterMs: rlResult.retryAfterMs });
+      const retryAfterSec = Math.ceil((rlResult.retryAfterMs ?? 1000) / 1000);
+      return withCors(
+        request,
+        env,
+        new Response(
+          JSON.stringify({ error: 'Too many requests', retryAfterSec }),
+          {
+            status: 429,
+            headers: {
+              'Content-Type': 'application/json',
+              'Retry-After': String(retryAfterSec),
+              'X-RateLimit-Remaining': '0',
+            },
+          },
+        ),
+      );
+    }
+
     // Stripe webhook — must be before auth middleware (webhooks don't carry user auth)
     if (path === '/api/webhooks/stripe' && request.method === 'POST') {
       return handleStripeWebhook(request, env);
@@ -186,6 +233,30 @@ export default {
         return json(request, env, { error: auth.error || 'Unauthorized' }, auth.status || 401);
       }
       requestContext = { userId: auth.userId! };
+
+      // ── Authenticated rate limiting ──────────────────────────────────
+      // Now that we have a verified user ID, run a second per-user check
+      // so that rate limits track the actual user, not just the IP.
+      const userRl = rateLimiter.check(`user:${requestContext.userId}`);
+      if (!userRl.allowed) {
+        console.warn('rate_limit_exceeded_user', { userId: requestContext.userId, tier: rateLimitTier, retryAfterMs: userRl.retryAfterMs });
+        const retryAfterSec = Math.ceil((userRl.retryAfterMs ?? 1000) / 1000);
+        return withCors(
+          request,
+          env,
+          new Response(
+            JSON.stringify({ error: 'Too many requests', retryAfterSec }),
+            {
+              status: 429,
+              headers: {
+                'Content-Type': 'application/json',
+                'Retry-After': String(retryAfterSec),
+                'X-RateLimit-Remaining': '0',
+              },
+            },
+          ),
+        );
+      }
 
       if (path === '/api/health') {
         return json(request, env, { status: 'ok', timestamp: new Date().toISOString(), version: '1.1.0' });
