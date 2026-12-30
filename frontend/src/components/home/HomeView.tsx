@@ -424,7 +424,21 @@ export default function HomeView() {
           </section>
         ) : null}
 
-        <StandingWall standing={standing} error={standingError} loading={standingLoading} />
+        <StandingWall
+          standing={standing}
+          error={standingError}
+          loading={standingLoading}
+          onGateRan={() => {
+            getFactoryStanding()
+              .then((nextStanding) => {
+                setStanding(nextStanding);
+                setStandingError(null);
+              })
+              .catch((standingErr: unknown) => {
+                setStandingError(standingErr instanceof Error ? standingErr.message : 'Standing request failed');
+              });
+          }}
+        />
 
         {/* === Recent Projects Grid === */}
         <section className="relative z-10 mt-16 w-full max-w-3xl pb-12 sm:mt-20">

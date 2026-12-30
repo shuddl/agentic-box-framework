@@ -6,7 +6,10 @@
  * - Gate, demand, and revenue are reported as missing until those checks write a record.
  * - Release slots use America/Los_Angeles. Slot A ends at 12:00, slot B ends at 18:00.
  * - A completed task with a preview counts as a completed build, not as a gated release.
+ * - A passed gate still does not increment the release count. Release is a separate record.
  */
+
+import { latestGateRuns, type GateCheck } from './gate';
 
 export type FactoryStage =
   | 'scout'
@@ -34,7 +37,8 @@ export interface FactoryProductRow {
   revenueCents: number | null;
   revenueNote: string;
   demandNote: string;
-  gate: 'missing' | 'waiting' | 'fail';
+  gate: 'missing' | 'waiting' | 'fail' | 'pass';
+  gateChecks: GateCheck[];
   nextAction: string;
   owner: 'factory' | 'human';
   previewUrl: string | null;
@@ -105,7 +109,7 @@ function stageFor(status: string, previewUrl: string | null): FactoryStage {
   return 'build';
 }
 
-function rowFor(task: TaskStandingRow): FactoryProductRow {
+function rowFor(task: TaskStandingRow, gateRun?: { passed: boolean; checks: GateCheck[]; failCount: number }): FactoryProductRow {
   const status = task.status || 'pending';
   const previewUrl = task.preview_url || null;
   const stage = stageFor(status, previewUrl);
@@ -124,6 +128,7 @@ function rowFor(task: TaskStandingRow): FactoryProductRow {
   let healthNote = 'No health check has been recorded for this product.';
   let gate: FactoryProductRow['gate'] = 'missing';
   let band: FactoryProductRow['band'] = 'releasing';
+  const gateChecks = gateRun?.checks ?? [];
 
   if (failed) {
     standing = task.error_message
@@ -135,6 +140,23 @@ function rowFor(task: TaskStandingRow): FactoryProductRow {
     healthNote = 'The build did not finish.';
     gate = 'fail';
     band = 'human';
+  } else if (live && gateRun?.passed) {
+    standing = 'Quality gate passed. Release is not recorded yet, so this is not counted as a gated release.';
+    nextAction = 'Write the release record before counting this product.';
+    health = 'unchecked';
+    healthNote = 'Preview URL is stored. The public URL has not been checked by the factory.';
+    gate = 'pass';
+    band = 'live';
+  } else if (live && gateRun && !gateRun.passed) {
+    standing = 'Quality gate failed. The failed checks are listed on this row.';
+    nextAction = gateRun.failCount >= 2
+      ? 'Second gate fail. Decide whether to repair or kill this product.'
+      : 'Repair the failed checks and run the gate again.';
+    owner = gateRun.failCount >= 2 ? 'human' : 'factory';
+    health = 'degraded';
+    healthNote = 'The latest gate run failed.';
+    gate = 'fail';
+    band = gateRun.failCount >= 2 ? 'human' : 'live';
   } else if (live) {
     standing = 'Build completed and a preview URL exists. Gate, demand, and revenue are not recorded yet.';
     nextAction = 'Run the quality gate before counting this as a release.';
@@ -159,6 +181,13 @@ function rowFor(task: TaskStandingRow): FactoryProductRow {
     band = 'releasing';
   }
 
+  if (gateRun) {
+    gate = gateRun.passed ? 'pass' : 'fail';
+    if (!gateRun.passed && !live) {
+      standing = `${standing} Latest gate failed. The failed checks are listed on this row.`;
+    }
+  }
+
   return {
     id: task.id,
     title,
@@ -173,6 +202,7 @@ function rowFor(task: TaskStandingRow): FactoryProductRow {
     revenueNote: 'Revenue is not recorded for this product yet.',
     demandNote: 'Demand signal is not recorded for this product yet.',
     gate,
+    gateChecks,
     nextAction,
     owner,
     previewUrl,
@@ -201,7 +231,8 @@ export async function buildFactoryStanding(
     .bind(userId)
     .all<TaskStandingRow>();
 
-  const products = (result.results || []).map(rowFor);
+  const gateRuns = await latestGateRuns(db, userId);
+  const products = (result.results || []).map((task) => rowFor(task, gateRuns.get(task.id)));
   const { day, hour } = pacificParts(now);
   const completedToday = (result.results || []).filter((task) => {
     if (task.status !== 'completed' || !task.completed_at) return false;
@@ -211,7 +242,7 @@ export async function buildFactoryStanding(
   const afternoon = completedToday.length - morning;
 
   const slotStanding = (count: number, deadlineHour: number, label: string) => {
-    if (count > 0) return `${count} completed build${count === 1 ? '' : 's'} in the ${label} window. Gated release count is separate and still zero until the gate writes a record.`;
+    if (count > 0) return `${count} completed build${count === 1 ? '' : 's'} in the ${label} window. Gated release count stays separate until a release record is written.`;
     if (hour >= deadlineHour) return `${label} slot has no completed build. The miss stays visible until a reason is recorded.`;
     return `${label} slot is open. No completed build yet.`;
   };
