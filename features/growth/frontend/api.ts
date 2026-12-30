@@ -2,12 +2,9 @@
  * Growth Lab API module — typed fetch wrappers for the growth experiment routes.
  *
  * Assumptions:
- *   - The backend routes are registered at /api/growth/:taskId/* (Wave 3B).
- *   - Until Wave 3B registers those routes, all calls will 404. The GrowthWorkspace
- *     component treats 404 as an empty state, not a hard error.
- *   - Auth token is obtained via Clerk's getToken() callback passed by the caller.
- *     We do NOT pull from the global authTokenProvider in frontend/src/lib/api.ts to
- *     keep this module self-contained and usable from any React context.
+ *   - The backend routes are registered at /api/growth/:taskId/*.
+ *   - 404s are treated as an empty state by GrowthWorkspace, not a hard error.
+ *   - Requests identify the caller with the x-user-id header.
  *   - NEXT_PUBLIC_API_URL is the canonical env var for the API base; falls back to
  *     the production URL if unset (matching api-base.ts logic).
  */
@@ -29,26 +26,15 @@ export class GrowthApiError extends Error {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Internal fetch helper
-// ---------------------------------------------------------------------------
-
-type GetToken = () => Promise<string | null>;
-
 async function growthRequest<T>(
   path: string,
-  getToken: GetToken,
   options: RequestInit = {},
 ): Promise<T> {
-  const token = await getToken().catch(() => null);
   const headers = new Headers(options.headers);
 
   headers.set('x-user-id', USER_ID);
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
-  }
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
   }
 
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
@@ -64,10 +50,6 @@ async function growthRequest<T>(
   return (await res.json()) as T;
 }
 
-// ---------------------------------------------------------------------------
-// listExperiments
-// ---------------------------------------------------------------------------
-
 /**
  * GET /api/growth/:taskId/experiments
  *
@@ -76,20 +58,14 @@ async function growthRequest<T>(
  */
 export async function listExperiments(
   taskId: string,
-  getToken: GetToken,
 ): Promise<GrowthExperiment[]> {
   const data = await growthRequest<{ experiments: GrowthExperiment[] } | GrowthExperiment[]>(
     `/api/growth/${encodeURIComponent(taskId)}/experiments`,
-    getToken,
   );
 
   // Support both wrapped { experiments: [] } and bare array responses
   return Array.isArray(data) ? data : data.experiments;
 }
-
-// ---------------------------------------------------------------------------
-// updateExperimentStatus
-// ---------------------------------------------------------------------------
 
 /**
  * PATCH /api/growth/:taskId/experiments/:experimentId
@@ -101,21 +77,15 @@ export async function updateExperimentStatus(
   taskId: string,
   experimentId: string,
   status: string,
-  getToken: GetToken,
 ): Promise<GrowthExperiment> {
   return growthRequest<GrowthExperiment>(
     `/api/growth/${encodeURIComponent(taskId)}/experiments/${encodeURIComponent(experimentId)}`,
-    getToken,
     {
       method: 'PATCH',
       body: JSON.stringify({ status }),
     },
   );
 }
-
-// ---------------------------------------------------------------------------
-// getAdKit
-// ---------------------------------------------------------------------------
 
 /**
  * GET /api/growth/:taskId/experiments/:experimentId/ad-kit
@@ -125,11 +95,9 @@ export async function updateExperimentStatus(
 export async function getAdKit(
   taskId: string,
   experimentId: string,
-  getToken: GetToken,
 ): Promise<unknown> {
   const data = await growthRequest<{ adKit: unknown } | null>(
     `/api/growth/${encodeURIComponent(taskId)}/experiments/${encodeURIComponent(experimentId)}/ad-kit`,
-    getToken,
   );
 
   if (!data) return null;

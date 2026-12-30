@@ -629,7 +629,7 @@ cd backend && npx wrangler deploy
 
 Then create a test task via curl (get a fresh JWT from Clerk first):
 ```bash
-CLERK_SK="sk_live_UG3w9WXC8baSCDWB62zqyEMBg0Ai7DRSP6tZJsrzal"
+CLERK_SK="REDACTED_CLERK_SECRET"
 SESSION_ID="sess_3AEJxgOWLArY7KdF83kqDi47BMC"
 JWT=$(curl -s -X POST "https://api.clerk.com/v1/sessions/${SESSION_ID}/tokens" \
   -H "Authorization: Bearer ${CLERK_SK}" \
@@ -1190,7 +1190,7 @@ cd frontend && npm run build && npx wrangler pages deploy out --project-name age
 
 ```bash
 # Get fresh JWT
-CLERK_SK="sk_live_UG3w9WXC8baSCDWB62zqyEMBg0Ai7DRSP6tZJsrzal"
+CLERK_SK="REDACTED_CLERK_SECRET"
 SESSION_ID="sess_3AEJxgOWLArY7KdF83kqDi47BMC"
 JWT=$(curl -s -X POST "https://api.clerk.com/v1/sessions/${SESSION_ID}/tokens" \
   -H "Authorization: Bearer ${CLERK_SK}" \

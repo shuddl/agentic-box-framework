@@ -1004,13 +1004,8 @@ export function useTaskStream(
 # API
 NEXT_PUBLIC_API_URL=https://api.agentbox.ai
 
-# Auth (Clerk)
-NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_...
-CLERK_SECRET_KEY=sk_...
-NEXT_PUBLIC_CLERK_SIGN_IN_URL=/sign-in
-NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up
-NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL=/
-NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL=/
+# Identity
+NEXT_PUBLIC_DEV_USER_ID=owner
 
 # Analytics (optional)
 NEXT_PUBLIC_PLAUSIBLE_DOMAIN=agentbox.ai

@@ -25,8 +25,6 @@ import {
 import TemplateCard from '@/components/onboarding/TemplateCard';
 import TopBar from '@/components/builder/TopBar';
 
-const clerkEnabled = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
-
 const ALL_CATEGORIES: Array<TemplateCategory | 'all'> = [
   'all',
   'booking',
@@ -68,7 +66,7 @@ export default function TemplatesPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#0a0a0a]">
-      <TopBar clerkEnabled={clerkEnabled} />
+      <TopBar />
 
       <main className="flex flex-1 flex-col items-center px-4 py-12 sm:px-6 md:px-8">
         <div className="w-full max-w-4xl flex flex-col gap-10">

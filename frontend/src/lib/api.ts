@@ -3,17 +3,10 @@ import type { CustomDomainConfig, CanonicalPrd, UserFacingProposal, DesignPhilos
 import type { SlideSpec, SlideType } from '@/types/presentation-types';
 
 const USER_ID = process.env.NEXT_PUBLIC_DEV_USER_ID || 'owner';
-const CLERK_AUTH_ENABLED = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
-type AuthTokenProvider = () => Promise<string | null>;
-let authTokenProvider: AuthTokenProvider | null = null;
 
 type GoalType = 'build' | 'grow' | 'operate' | 'pitch_deck' | 'custom' | 'plan_only';
 type CheckpointMode = 'phase' | 'milestone';
 type SecretProvider = 'anthropic' | 'openai' | 'github' | 'stripe' | 'resend';
-
-export function setAuthTokenProvider(provider: AuthTokenProvider | null) {
-  authTokenProvider = provider;
-}
 
 export class ApiError extends Error {
   status: number;
@@ -53,25 +46,6 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function resolveAuthToken(maxWaitMs = 900): Promise<string | null> {
-  if (!CLERK_AUTH_ENABLED) return null;
-
-  const started = Date.now();
-  while (Date.now() - started < maxWaitMs) {
-    const provider = authTokenProvider;
-    if (!provider) {
-      await sleep(120);
-      continue;
-    }
-
-    const token = await provider().catch(() => null);
-    if (token) return token;
-    await sleep(120);
-  }
-
-  return authTokenProvider ? authTokenProvider().catch(() => null) : null;
-}
-
 function parseEventData<T>(raw: string, fallback: T): T {
   try {
     return JSON.parse(raw) as T;
@@ -85,13 +59,9 @@ async function request<T>(path: string, options: RequestInit = {}, attempts = 3)
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      const clerkToken = await resolveAuthToken();
       const headers = new Headers(options.headers);
       if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
       headers.set('x-user-id', USER_ID);
-      if (clerkToken && !headers.has('Authorization')) {
-        headers.set('Authorization', `Bearer ${clerkToken}`);
-      }
 
       const res = await fetch(`${API_BASE}${path}`, {
         ...options,
@@ -823,12 +793,8 @@ export function streamGoal(goalId: string, handlers: StreamHandlers): () => void
     if (closed) return;
 
     try {
-      const token = await resolveAuthToken();
-      if (closed) return;
-
       abortController = new AbortController();
       const headers: Record<string, string> = { 'Accept': 'text/event-stream', 'x-user-id': USER_ID };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
 
       const response = await fetch(`${API_BASE}/api/tasks/${goalId}/stream`, {
         headers,
@@ -938,9 +904,7 @@ export async function getShareAnalytics(token: string) {
 }
 
 export async function uploadBrandKit(taskId: string, data: FormData) {
-  const clerkToken = await resolveAuthToken();
   const headers: Record<string, string> = { 'x-user-id': USER_ID };
-  if (clerkToken) headers['Authorization'] = `Bearer ${clerkToken}`;
 
   const res = await fetch(`${API_BASE}/api/tasks/${encodeURIComponent(taskId)}/brand-kit`, {
     method: 'POST',

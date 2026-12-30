@@ -29,7 +29,6 @@ export default defineConfig({
     env: {
       NEXT_PUBLIC_API_URL: PLAYWRIGHT_BASE_URL,
       NEXT_PUBLIC_DEV_USER_ID: 'owner',
-      NEXT_PUBLIC_ENABLE_CLERK_AUTH: 'false',
     },
   },
 });

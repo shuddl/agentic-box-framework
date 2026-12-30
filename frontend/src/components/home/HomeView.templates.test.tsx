@@ -14,11 +14,6 @@ vi.mock('./ProjectCard', () => ({
   default: () => null,
 }));
 
-vi.mock('@clerk/clerk-react', () => ({
-  SignInButton: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  useAuth: () => ({ isSignedIn: true }),
-}));
-
 vi.mock('next/link', () => ({
   default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a>,
 }));
@@ -89,7 +84,7 @@ describe('HomeView template chips', () => {
   });
 
   it('shows only promptable API template chips and clicking one populates the controlled input', async () => {
-    render(<HomeView clerkEnabled={false} />);
+    render(<HomeView />);
 
     await waitFor(() => {
       expect(screen.getByText('Valid Template')).toBeDefined();

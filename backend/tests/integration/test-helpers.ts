@@ -420,7 +420,6 @@ export function createMockAppEnv(overrides?: Partial<AppEnv>): { env: AppEnv; db
     ENVIRONMENT: 'test',
     DEV_BYPASS_AUTH: 'true',
     ALLOWED_ORIGINS: 'https://test.example.com',
-    ENABLE_CLERK_AUTH: undefined,
     REQUIRE_CLOUDFLARE_ACCESS: 'false',
     ADMIN_USER_IDS: 'admin-user-1,admin-user-2',
     ENABLE_INTERNAL_BILLING_BYPASS: 'true',

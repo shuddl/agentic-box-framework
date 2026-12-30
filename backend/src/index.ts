@@ -4851,16 +4851,11 @@ async function requireAuth(request: Request, env: Env, path: string): Promise<Au
   }
 
   const requireAccess = env.REQUIRE_CLOUDFLARE_ACCESS !== 'false';
-  const enableClerk = env.ENABLE_CLERK_AUTH === 'true';
   const isOpsPath = path.startsWith('/api/ops/');
-  const bearerToken = readBearerToken(request);
 
   if (isOpsPath) {
     if (requireAccess) {
       return verifyCloudflareAccessJwt(request, env);
-    }
-    if (enableClerk) {
-      return verifyClerkJwt(request, env);
     }
 
     const fallbackOpsUserId = request.headers.get('x-user-id');
@@ -4870,18 +4865,8 @@ async function requireAuth(request: Request, env: Env, path: string): Promise<Au
     return { ok: true, userId: fallbackOpsUserId };
   }
 
-  if (enableClerk && bearerToken) {
-    const clerkAuth = await verifyClerkJwt(request, env);
-    if (clerkAuth.ok) return clerkAuth;
-    if (!requireAccess) return clerkAuth;
-  }
-
   if (requireAccess) {
     return verifyCloudflareAccessJwt(request, env);
-  }
-
-  if (enableClerk) {
-    return { ok: false, status: 401, error: 'Missing Authorization bearer token' };
   }
 
   const fallbackUserId = request.headers.get('x-user-id');
@@ -4889,15 +4874,6 @@ async function requireAuth(request: Request, env: Env, path: string): Promise<Au
     return { ok: false, status: 401, error: 'Missing user identity' };
   }
   return { ok: true, userId: fallbackUserId };
-}
-
-function readBearerToken(request: Request): string | null {
-  const authHeader = request.headers.get('authorization') || request.headers.get('Authorization');
-  if (!authHeader) return null;
-  const [scheme, token] = authHeader.split(' ');
-  if (!scheme || scheme.toLowerCase() !== 'bearer') return null;
-  const normalized = (token || '').trim();
-  return normalized || null;
 }
 
 async function verifyCloudflareAccessJwt(request: Request, env: Env): Promise<AuthResult> {
@@ -4942,104 +4918,6 @@ async function verifyCloudflareAccessJwt(request: Request, env: Env): Promise<Au
     const message = error instanceof Error ? error.message : 'Invalid Access token';
     console.error('access_jwt_verification_failed', { message });
     return { ok: false, status: 401, error: 'Invalid Cloudflare Access token' };
-  }
-}
-
-async function verifyClerkJwt(request: Request, env: Env): Promise<AuthResult> {
-  const token = readBearerToken(request);
-  if (!token) {
-    return { ok: false, status: 401, error: 'Missing Authorization bearer token' };
-  }
-
-  const configuredIssuer = env.CLERK_ISSUER?.trim() || '';
-  const normalizedIssuer = configuredIssuer ? configuredIssuer.replace(/\/+$/, '') : '';
-  const jwksUrl =
-    env.CLERK_JWKS_URL ||
-    (normalizedIssuer ? `${normalizedIssuer}/.well-known/jwks.json` : '');
-  if (!jwksUrl) {
-    return { ok: false, status: 500, error: 'Missing Clerk verification configuration' };
-  }
-
-  try {
-    const jwks = getJwksResolver(jwksUrl);
-    type JwtVerifyOptions = NonNullable<Parameters<typeof jwtVerify>[2]>;
-
-    const issuerCandidates = Array.from(
-      new Set(
-        [configuredIssuer, normalizedIssuer, normalizedIssuer ? `${normalizedIssuer}/` : '']
-          .map((value) => value.trim())
-          .filter(Boolean)
-      )
-    );
-    const audience = env.CLERK_AUDIENCE?.trim() || '';
-
-    const strategies: Array<{ label: string; options: JwtVerifyOptions }> = [];
-    const seenStrategies = new Set<string>();
-    const pushStrategy = (label: string, options: JwtVerifyOptions) => {
-      const key = `${options.issuer || ''}|${options.audience || ''}`;
-      if (seenStrategies.has(key)) return;
-      seenStrategies.add(key);
-      strategies.push({ label, options });
-    };
-
-    if (audience && issuerCandidates.length > 0) {
-      pushStrategy('issuer_and_audience', { issuer: issuerCandidates[0], audience });
-      for (const issuer of issuerCandidates.slice(1)) {
-        pushStrategy('issuer_and_audience_normalized', { issuer, audience });
-      }
-    }
-    for (const issuer of issuerCandidates) {
-      pushStrategy('issuer_only', { issuer });
-    }
-    if (audience) {
-      pushStrategy('audience_only', { audience });
-    }
-    pushStrategy('signature_only', {});
-
-    let payload: Awaited<ReturnType<typeof jwtVerify>>['payload'] | null = null;
-    let strategyUsed: string | null = null;
-    const strategyFailures: string[] = [];
-
-    for (const strategy of strategies) {
-      try {
-        ({ payload } = await jwtVerify(token, jwks, strategy.options));
-        strategyUsed = strategy.label;
-        break;
-      } catch (strategyError) {
-        const reason = strategyError instanceof Error ? strategyError.message : String(strategyError);
-        strategyFailures.push(`${strategy.label}: ${reason}`);
-      }
-    }
-
-    if (!strategyUsed || !payload) {
-      throw new Error(strategyFailures.join(' | '));
-    }
-
-    if (strategyUsed !== 'issuer_and_audience' && strategyUsed !== 'issuer_only') {
-      console.warn('clerk_jwt_verified_with_relaxed_constraints', {
-        strategy: strategyUsed,
-        expectedIssuer: configuredIssuer || null,
-        expectedAudience: audience || null,
-      });
-    } else if (strategyUsed === 'issuer_only' && audience) {
-      console.warn('clerk_jwt_verified_without_audience', {
-        issuer: configuredIssuer || null,
-        expectedAudience: audience,
-      });
-    }
-
-    const subject = typeof payload.sub === 'string' ? payload.sub.trim() : '';
-    const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
-    const userId = (email || subject).trim();
-    if (!userId) {
-      return { ok: false, status: 401, error: 'Unable to resolve Clerk identity' };
-    }
-
-    return { ok: true, userId: userId.toLowerCase() };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Invalid Clerk token';
-    console.error('clerk_jwt_verification_failed', { message });
-    return { ok: false, status: 401, error: 'Invalid Clerk bearer token' };
   }
 }
 

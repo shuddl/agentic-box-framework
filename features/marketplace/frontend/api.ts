@@ -5,9 +5,9 @@
  * feature module can be composed independently of the main app shell.
  *
  * Assumptions:
- *   - Auth token is obtained via the Clerk getToken callback passed to each call.
- *     If getToken returns null the request is sent without an Authorization header
- *     (public browsing is allowed; only install requires auth).
+ *   - Requests identify the caller with the x-user-id header. Local development
+ *     uses NEXT_PUBLIC_DEV_USER_ID, matching the main API client.
+ *     Public browsing is allowed; install uses the same identity header.
  *   - All errors are re-thrown as MarketplaceApiError instances so callers can
  *     display human-readable messages without inspecting raw codes.
  *   - Base URL defaults to the production API; overrideable via NEXT_PUBLIC_API_URL.
@@ -47,12 +47,11 @@ export class MarketplaceApiError extends Error {
 const API_BASE =
   (process.env.NEXT_PUBLIC_API_URL ?? 'https://api.box.j--a.net').replace(/\/+$/, '');
 
-type GetToken = () => Promise<string | null>;
+const USER_ID = process.env.NEXT_PUBLIC_DEV_USER_ID || 'owner';
 
 async function request<T>(
   path: string,
-  options: RequestInit,
-  getToken?: GetToken
+  options: RequestInit
 ): Promise<T> {
   const headers = new Headers(options.headers);
 
@@ -60,9 +59,8 @@ async function request<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  if (getToken) {
-    const token = await getToken().catch(() => null);
-    if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (!headers.has('x-user-id')) {
+    headers.set('x-user-id', USER_ID);
   }
 
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
@@ -84,8 +82,7 @@ async function request<T>(
  * Public — no auth required for browsing.
  */
 export async function listListings(
-  options: ListListingsOptions = {},
-  getToken?: GetToken
+  options: ListListingsOptions = {}
 ): Promise<ListListingsResult> {
   const params = new URLSearchParams();
   if (options.category && options.category !== 'all') params.set('category', options.category);
@@ -96,7 +93,7 @@ export async function listListings(
   const qs = params.toString();
   const path = `/api/marketplace/listings${qs ? `?${qs}` : ''}`;
 
-  return request<ListListingsResult>(path, { method: 'GET' }, getToken);
+  return request<ListListingsResult>(path, { method: 'GET' });
 }
 
 /**
@@ -104,14 +101,12 @@ export async function listListings(
  * Public — no auth required.
  */
 export async function getListing(
-  slug: string,
-  getToken?: GetToken
+  slug: string
 ): Promise<MarketplaceListing | null> {
   try {
     return await request<MarketplaceListing>(
       `/api/marketplace/listings/${encodeURIComponent(slug)}`,
-      { method: 'GET' },
-      getToken
+      { method: 'GET' }
     );
   } catch (err) {
     if (err instanceof MarketplaceApiError && err.status === 404) return null;
@@ -121,30 +116,23 @@ export async function getListing(
 
 /**
  * Install (pin) a listing for the current user.
- * Requires auth — getToken must return a valid Clerk JWT.
  */
 export async function installListing(
-  id: string,
-  getToken: GetToken
+  id: string
 ): Promise<{ installed: true; alreadyInstalled: boolean }> {
   return request<{ installed: true; alreadyInstalled: boolean }>(
     `/api/marketplace/listings/${encodeURIComponent(id)}/install`,
-    { method: 'POST', body: '{}' },
-    getToken
+    { method: 'POST', body: '{}' }
   );
 }
 
 /**
  * Fetch the listings the current user has installed.
- * Requires auth.
  */
-export async function getUserInstalls(
-  getToken: GetToken
-): Promise<MarketplaceListing[]> {
+export async function getUserInstalls(): Promise<MarketplaceListing[]> {
   const result = await request<{ listings: MarketplaceListing[] }>(
     '/api/marketplace/installed',
-    { method: 'GET' },
-    getToken
+    { method: 'GET' }
   );
   return result.listings;
 }

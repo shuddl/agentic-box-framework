@@ -5,7 +5,7 @@ import { recordMetric } from './observability/structured-metrics';
 // Weekly digest — called every Monday at 09:00 UTC via cron "0 9 * * 1"
 //
 // Assumptions:
-//   - The platform uses Clerk for auth; there is no guaranteed `users` table
+//   - There is no guaranteed `users` table
 //     with an `email` column. We attempt the query and fall back to the
 //     email_events table (which stores recipient addresses from prior sends).
 //   - Email delivery requires the RESEND_API_KEY secret. If it is absent we

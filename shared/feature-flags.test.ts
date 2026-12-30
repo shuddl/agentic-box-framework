@@ -9,15 +9,14 @@ import {
 
 describe('isFeatureEnabled', () => {
   it('returns defaultEnabled when the flag is not in the env', () => {
-    // ENABLE_CLERK_AUTH defaults to false
-    expect(isFeatureEnabled({}, 'ENABLE_CLERK_AUTH')).toBe(false);
+    // DEV_BYPASS_AUTH defaults to false
+    expect(isFeatureEnabled({}, 'DEV_BYPASS_AUTH')).toBe(false);
 
     // REQUIRE_CLOUDFLARE_ACCESS defaults to true
     expect(isFeatureEnabled({}, 'REQUIRE_CLOUDFLARE_ACCESS')).toBe(true);
   });
 
   it('returns true when flag value is "true"', () => {
-    expect(isFeatureEnabled({ ENABLE_CLERK_AUTH: 'true' }, 'ENABLE_CLERK_AUTH')).toBe(true);
     expect(isFeatureEnabled({ DEV_BYPASS_AUTH: 'true' }, 'DEV_BYPASS_AUTH')).toBe(true);
   });
 
@@ -27,21 +26,21 @@ describe('isFeatureEnabled', () => {
   });
 
   it('handles case-insensitive values', () => {
-    expect(isFeatureEnabled({ ENABLE_CLERK_AUTH: 'TRUE' }, 'ENABLE_CLERK_AUTH')).toBe(true);
-    expect(isFeatureEnabled({ ENABLE_CLERK_AUTH: 'True' }, 'ENABLE_CLERK_AUTH')).toBe(true);
+    expect(isFeatureEnabled({ DEV_BYPASS_AUTH: 'TRUE' }, 'DEV_BYPASS_AUTH')).toBe(true);
+    expect(isFeatureEnabled({ DEV_BYPASS_AUTH: 'True' }, 'DEV_BYPASS_AUTH')).toBe(true);
     expect(isFeatureEnabled({ REQUIRE_PAYMENT: 'FALSE' }, 'REQUIRE_PAYMENT')).toBe(false);
   });
 
   it('returns defaultEnabled for unrecognized string values', () => {
-    // ENABLE_CLERK_AUTH defaults to false
-    expect(isFeatureEnabled({ ENABLE_CLERK_AUTH: 'maybe' }, 'ENABLE_CLERK_AUTH')).toBe(false);
+    // DEV_BYPASS_AUTH defaults to false
+    expect(isFeatureEnabled({ DEV_BYPASS_AUTH: 'maybe' }, 'DEV_BYPASS_AUTH')).toBe(false);
 
     // REQUIRE_PAYMENT defaults to true
     expect(isFeatureEnabled({ REQUIRE_PAYMENT: 'banana' }, 'REQUIRE_PAYMENT')).toBe(true);
   });
 
   it('treats empty string as unset (returns defaultEnabled)', () => {
-    expect(isFeatureEnabled({ ENABLE_CLERK_AUTH: '' }, 'ENABLE_CLERK_AUTH')).toBe(false);
+    expect(isFeatureEnabled({ DEV_BYPASS_AUTH: '' }, 'DEV_BYPASS_AUTH')).toBe(false);
     expect(isFeatureEnabled({ REQUIRE_CLOUDFLARE_ACCESS: '' }, 'REQUIRE_CLOUDFLARE_ACCESS')).toBe(true);
   });
 
@@ -63,7 +62,6 @@ describe('evaluateAllFlags', () => {
 
   it('uses defaults when env is empty', () => {
     const result = evaluateAllFlags({});
-    expect(result.ENABLE_CLERK_AUTH).toBe(false);
     expect(result.DEV_BYPASS_AUTH).toBe(false);
     expect(result.REQUIRE_CLOUDFLARE_ACCESS).toBe(true);
     expect(result.REQUIRE_PAYMENT).toBe(true);
@@ -74,10 +72,10 @@ describe('evaluateAllFlags', () => {
 
   it('overrides defaults when env values are set', () => {
     const result = evaluateAllFlags({
-      ENABLE_CLERK_AUTH: 'true',
+      DEV_BYPASS_AUTH: 'true',
       REQUIRE_PAYMENT: 'false',
     });
-    expect(result.ENABLE_CLERK_AUTH).toBe(true);
+    expect(result.DEV_BYPASS_AUTH).toBe(true);
     expect(result.REQUIRE_PAYMENT).toBe(false);
   });
 });
@@ -104,7 +102,6 @@ describe('getAllFlagDefinitions', () => {
 describe('FEATURE_FLAG_DEFINITIONS', () => {
   it('has exactly the expected flags', () => {
     const expectedFlags: FeatureFlag[] = [
-      'ENABLE_CLERK_AUTH',
       'DEV_BYPASS_AUTH',
       'REQUIRE_CLOUDFLARE_ACCESS',
       'REQUIRE_PAYMENT',
