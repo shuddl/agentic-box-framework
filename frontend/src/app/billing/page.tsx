@@ -7,8 +7,7 @@
 // - POST /api/user/builds/:taskId/cancel-hosting cancels hosting for a deployed app.
 // - Build costs are stored in cents; displayed as dollars.
 // - Hosting is $23/mo per deployed app (2300 cents).
-// - Auth is enforced by middleware (Clerk); unauthenticated users are
-//   redirected to /sign-in before reaching this page.
+// - Request identity is enforced by the backend via Cloudflare Access or x-user-id.
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';

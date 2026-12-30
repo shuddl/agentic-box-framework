@@ -35,10 +35,7 @@ jobs:
         env:
           NEXT_PUBLIC_API_URL: https://api.box.j--a.net
           NEXT_PUBLIC_ENGINE_URL: https://api.box.j--a.net
-          NEXT_PUBLIC_ENABLE_CLERK_AUTH: 'true'
-          NEXT_PUBLIC_CLERK_USE_TOKEN_TEMPLATE: 'false'
-          NEXT_PUBLIC_CLERK_TOKEN_TEMPLATE: ''
-          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsuYm94LmotLWEubmV0JA
+          NEXT_PUBLIC_DEV_USER_ID: owner
           NEXT_TELEMETRY_DISABLED: '1'
         run: npx @cloudflare/next-on-pages
 

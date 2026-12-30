@@ -6,7 +6,6 @@ import { useStore } from '@/store';
 import { rollbackVersion, getSecretStatus, publishProject, getCustomDomain, exportProjectZip } from '@/lib/api';
 import type { SecretStatusItem } from '@/lib/api';
 import type { CustomDomainConfig } from '@/types';
-import { SignInButton, SignedIn, SignedOut, UserButton } from '@clerk/clerk-react';
 import { CollaborationModal } from '@features/collaboration/frontend';
 // M2.1 / M6 — Email notification settings (Wave 2B)
 import EmailSettings from '@features/email/frontend/EmailSettings';
@@ -14,10 +13,9 @@ import ShareModal from './ShareModal';
 
 interface TopBarProps {
   projectTitle?: string;
-  clerkEnabled: boolean;
 }
 
-export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
+export default function TopBar({ projectTitle }: TopBarProps) {
   const selectedProjectId = useStore((s) => s.selectedProjectId);
   const setSelectedProject = useStore((s) => s.setSelectedProject);
   const previewMode = useStore((s) => s.previewMode);
@@ -540,27 +538,13 @@ export default function TopBar({ projectTitle, clerkEnabled }: TopBarProps) {
             </div>
           )}
         </div>
-        {clerkEnabled && (
-          <>
-            <SignedOut>
-              <SignInButton mode="modal">
-                <button className="border border-[var(--border)] px-3 py-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]">
-                  Sign in
-                </button>
-              </SignInButton>
-            </SignedOut>
-            <SignedIn>
-              <Link
-                href="/billing"
-                className="flex h-7 items-center border border-[var(--border)] px-2 font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                title="Billing & usage"
-              >
-                Billing
-              </Link>
-              <UserButton afterSignOutUrl="/sign-in" />
-            </SignedIn>
-          </>
-        )}
+        <Link
+          href="/billing"
+          className="flex h-7 items-center border border-[var(--border)] px-2 font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+          title="Billing & usage"
+        >
+          Billing
+        </Link>
 
         {/* Red status indicator */}
         <div className="h-2.5 w-2.5 bg-[var(--accent)] animate-pulse-dot" />

@@ -44,16 +44,12 @@ crons = ["*/5 * * * *", "0 9 * * 1"]
 ENVIRONMENT = "production"
 ALLOWED_ORIGINS = "https://agentbox-app.pages.dev,https://agentbox.prettygood.work,https://box.j--a.net"
 REQUIRE_CLOUDFLARE_ACCESS = "false"
-ENABLE_CLERK_AUTH = "true"
 DEV_BYPASS_AUTH = "false"
 REQUIRE_PAYMENT = "false"
 INTEGRATIONS_ENABLED = "false"
 GROW_ENABLED = "false"
 ACCESS_TEAM_DOMAIN = "prettygood.cloudflareaccess.com"
 ACCESS_AUDIENCE = "replace-with-access-aud"
-CLERK_ISSUER = "https://clerk.box.j--a.net"
-CLERK_AUDIENCE = "agentbox-engine"
-CLERK_JWKS_URL = "https://clerk.box.j--a.net/.well-known/jwks.json"
 RELEASE_OWNER = "spencer@prettygood.work"
 ROLLBACK_OWNER = "spencer@prettygood.work"
 ADMIN_USER_ID = ""
@@ -74,7 +70,7 @@ STRIPE_PRICE_AGENT_LITE = ""
 STRIPE_PRICE_AGENT_STANDARD = ""
 STRIPE_PRICE_AGENT_POWER = ""
 
-# Add ADMIN_USER_IDS via: wrangler secret put ADMIN_USER_IDS (comma-separated Clerk user IDs)
+# Add ADMIN_USER_IDS via: wrangler secret put ADMIN_USER_IDS (comma-separated user IDs)
 # Add INTERNAL_BYPASS_USER_IDS via: wrangler secret put INTERNAL_BYPASS_USER_IDS
 # Add ANTHROPIC_API_KEY via: wrangler secret put ANTHROPIC_API_KEY
 # Add SECRETS_ENCRYPTION_KEY via: wrangler secret put SECRETS_ENCRYPTION_KEY
@@ -120,16 +116,12 @@ new_classes = ["TaskOrchestrator", "CollaborationDO"]
 ENVIRONMENT = "staging"
 ALLOWED_ORIGINS = "http://localhost:3000,https://agentbox-app.pages.dev,https://agentbox.prettygood.work,https://box.j--a.net"
 REQUIRE_CLOUDFLARE_ACCESS = "false"
-ENABLE_CLERK_AUTH = "true"
 DEV_BYPASS_AUTH = "false"
 REQUIRE_PAYMENT = "false"
 INTEGRATIONS_ENABLED = "false"
 GROW_ENABLED = "false"
 ACCESS_TEAM_DOMAIN = "prettygood.cloudflareaccess.com"
 ACCESS_AUDIENCE = "replace-with-access-aud"
-CLERK_ISSUER = "https://clerk.box.j--a.net"
-CLERK_AUDIENCE = "agentbox-engine"
-CLERK_JWKS_URL = "https://clerk.box.j--a.net/.well-known/jwks.json"
 RELEASE_OWNER = "spencer@prettygood.work"
 ROLLBACK_OWNER = "spencer@prettygood.work"
 ADMIN_USER_ID = ""

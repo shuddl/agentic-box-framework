@@ -85,7 +85,7 @@ export default function OperateWorkspace({
   const handleRegenerate = async () => {
     setRegenerating(true);
     try {
-      await triggerGenerate(taskId, () => Promise.resolve(null));
+      await triggerGenerate(taskId);
       // Re-fetch runbook after a short delay to allow backend to process
       setTimeout(() => {
         getRunbook(taskId).then(({ runbookMd: md }) => setRunbookMd(md)).catch(() => {});

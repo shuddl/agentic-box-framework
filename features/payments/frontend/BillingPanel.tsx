@@ -7,7 +7,7 @@
  * Checkout or manage their subscription via the Stripe Customer Portal.
  *
  * Assumptions:
- *   - Auth token is in sessionStorage under key "agentbox_token", matching api.ts.
+ *   - Requests identify the caller with the x-user-id header.
  *   - API is served from the same domain origin or proxied — no hardcoded base URL needed.
  *   - "Free" plan users have no stripe_customer_id, so the "Manage billing" button is
  *     only shown when they have an active paid plan.
@@ -24,11 +24,8 @@ import { PLANS } from '../shared/types';
 // ---------------------------------------------------------------------------
 
 function getAuthHeader(): Record<string, string> {
-  const token =
-    typeof sessionStorage !== 'undefined'
-      ? sessionStorage.getItem('agentbox_token')
-      : null;
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  const userId = process.env.NEXT_PUBLIC_DEV_USER_ID || 'owner';
+  return { 'x-user-id': userId };
 }
 
 async function fetchSubscription(): Promise<Subscription> {

@@ -20,11 +20,7 @@ import ProjectRecovery from './ProjectRecovery';
 import CustomDomainSettings from './CustomDomainSettings';
 import ErrorBoundary from '@/components/ErrorBoundary';
 
-interface BuilderViewProps {
-  clerkEnabled: boolean;
-}
-
-export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
+export default function BuilderView() {
   const hydrated = useStore((s) => s.hydrated);
   const selectedProjectId = useStore((s) => s.selectedProjectId);
   const projects = useStore((s) => s.projects);
@@ -51,7 +47,7 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
   if (!hydrated) {
     return (
       <div className="flex h-screen flex-col">
-        <TopBar projectTitle={undefined} clerkEnabled={clerkEnabled} />
+        <TopBar projectTitle={undefined} />
         <div className="flex flex-1 items-center justify-center bg-[var(--bg-primary)]">
           <div className="flex flex-col items-center gap-3">
             <div className="h-8 w-8 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" />
@@ -225,10 +221,7 @@ export default function BuilderView({ clerkEnabled }: BuilderViewProps) {
 
   return (
     <div className="flex h-screen flex-col animate-view-enter">
-      <TopBar
-        projectTitle={project?.title}
-        clerkEnabled={clerkEnabled}
-      />
+      <TopBar projectTitle={project?.title} />
 
       {/* Desktop: side-by-side split pane */}
       <div ref={containerRef} className="hidden md:flex flex-1 overflow-hidden">

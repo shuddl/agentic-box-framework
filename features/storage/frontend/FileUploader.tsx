@@ -6,11 +6,7 @@
  * Assumptions:
  *   - Backend endpoint POST /api/upload accepts multipart/form-data with a `file` field.
  *   - Response shape: { url: string; name: string; type: string; size: number }
- *   - Auth token is supplied by the caller via the `getToken` prop (async function).
- *     This keeps the feature component decoupled from the Next.js app's Clerk context,
- *     since this file lives outside the frontend/ root and cannot resolve @clerk/nextjs
- *     through the bundler's node_modules lookup. The parent component (ChatInput) lives
- *     inside frontend/ and calls useAuth().getToken() there.
+ *   - Requests identify the caller with the x-user-id header.
  *   - Upload progress is simulated with a linear timeout (no real XHR progress events)
  *     to keep the implementation simple and avoid XMLHttpRequest complexity.
  *   - NEXT_PUBLIC_API_URL env var resolves to the API base (same as rest of app).
@@ -27,13 +23,6 @@ export type { UploadedFile };
 export interface FileUploaderProps {
   onUpload: (file: UploadedFile) => void;
   onError?: (error: string) => void;
-  /**
-   * Async function that resolves to a Bearer token string (or null).
-   * Callers inside the Next.js app root should pass `useAuth().getToken` from
-   * @clerk/nextjs. This prop keeps FileUploader decoupled from Clerk so the
-   * feature directory does not need access to the app's node_modules.
-   */
-  getToken?: () => Promise<string | null>;
   /** Comma-separated list of accepted MIME types / extensions. Default: common doc + image types. */
   accept?: string;
   /** Max file size in megabytes. Default: 50 */
@@ -50,6 +39,7 @@ type UploadState = 'idle' | 'dragging' | 'uploading' | 'success' | 'error';
 const DEFAULT_ACCEPT = DEFAULT_ACCEPTED_TYPES;
 const DEFAULT_MAX_MB = MAX_UPLOAD_SIZE_MB;
 const API_BASE = resolveApiBase(process.env.NEXT_PUBLIC_API_URL);
+const USER_ID = process.env.NEXT_PUBLIC_DEV_USER_ID || 'owner';
 
 // Fake progress duration in ms — gives visual feedback without real XHR progress
 const PROGRESS_DURATION_MS = 1400;
@@ -91,10 +81,11 @@ function fileMatchesAccept(file: File, accept: string): boolean {
 // Component
 // ---------------------------------------------------------------------------
 
+const USER_ID = process.env.NEXT_PUBLIC_DEV_USER_ID || 'owner';
+
 export default function FileUploader({
   onUpload,
   onError,
-  getToken = () => Promise.resolve(null),
   accept = DEFAULT_ACCEPT,
   maxSizeMb = DEFAULT_MAX_MB,
   className = '',
@@ -159,13 +150,12 @@ export default function FileUploader({
       startFakeProgress();
 
       try {
-        const token = getToken ? await getToken() : null;
         const formData = new FormData();
         formData.append('file', file);
 
         const res = await fetch(`${API_BASE}/api/upload`, {
           method: 'POST',
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          headers: { 'x-user-id': USER_ID },
           body: formData,
         });
 
@@ -193,7 +183,7 @@ export default function FileUploader({
         onError?.(msg);
       }
     },
-    [accept, maxSizeMb, getToken, onUpload, onError, startFakeProgress, stopFakeProgress],
+    [accept, maxSizeMb, onUpload, onError, startFakeProgress, stopFakeProgress],
   );
 
   // -------------------------------------------------------------------------

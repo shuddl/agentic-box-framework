@@ -12,14 +12,6 @@ vi.mock('@/lib/api', () => ({
   createPaymentIntent: vi.fn(),
 }));
 
-// -- Clerk mock (used indirectly via some imports) --
-vi.mock('@clerk/clerk-react', () => ({
-  SignInButton: ({ children }: { children: React.ReactNode }) => children,
-  SignedIn: ({ children }: { children: React.ReactNode }) => children,
-  SignedOut: () => null,
-  UserButton: () => null,
-}));
-
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();

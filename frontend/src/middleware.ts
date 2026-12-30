@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
-// Auth enforcement is handled by the backend (Clerk JWT verification via JWKS).
-// The frontend uses client-side <SignedIn>/<SignedOut> for UI gating.
-// No server-side Clerk middleware is needed on Cloudflare Pages (edge runtime).
+// Request identity is enforced by the backend. Local development uses
+// DEV_BYPASS_AUTH and the x-user-id header. Production uses Cloudflare Access
+// when REQUIRE_CLOUDFLARE_ACCESS is enabled.
 export default function middleware(_req: NextRequest) {
   return NextResponse.next();
 }

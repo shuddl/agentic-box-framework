@@ -9,12 +9,6 @@ import ProjectCard from './ProjectCard';
 import TopBar from '@/components/builder/TopBar';
 import type { Goal, GoalType, GoalStatus } from '@/types';
 
-import { SignInButton, useAuth } from '@clerk/clerk-react';
-
-interface HomeViewProps {
-  clerkEnabled: boolean;
-}
-
 /**
  * ICP-tuned starter prompts for non-technical business owners.
  * Each prompt maps to a specific, relatable pain point that lowers the barrier to entry.
@@ -76,7 +70,7 @@ function mapTaskStatusToGoalStatus(status: string): GoalStatus {
   return map[status] ?? 'queued';
 }
 
-export default function HomeView({ clerkEnabled }: HomeViewProps) {
+export default function HomeView() {
   const projects = useStore((s) => s.projects);
   const setProjects = useStore((s) => s.setProjects);
   const setHydrated = useStore((s) => s.setHydrated);
@@ -87,14 +81,9 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
   const [createError, setCreateError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [inputValue, setInputValue] = useState('');
-  const [showAuthGate, setShowAuthGate] = useState(false);
   // API-sourced templates — falls back to STARTER_PROMPTS if empty or errored
   const [templates, setTemplates] = useState<AppTemplate[]>([]);
 
-  // Always call useAuth unconditionally (Rules of Hooks).
-  // When clerkEnabled=false the result is ignored and isSignedIn defaults to true.
-  const { isSignedIn: clerkIsSignedIn } = useAuth();
-  const isSignedIn = clerkEnabled ? (clerkIsSignedIn ?? false) : true;
   const trimmedInput = (inputValue || '').trim();
   const starterPromptOptions =
     templates
@@ -130,9 +119,9 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
         setHydrated(true);
       } catch (err: unknown) {
         // Non-auth errors: projects stay empty (network hiccup, etc.)
-        // Auth errors: surface to user so they know sign-in is needed
+        // Auth errors: surface to user so they know identity is missing
         const isAuth = err instanceof Error && 'status' in err && (err as { status?: number }).status === 401;
-        if (!cancelled && isAuth) setCreateError('Session expired. Please sign in again.');
+        if (!cancelled && isAuth) setCreateError('Request identity is missing. Refresh and try again.');
         // Even on error, mark hydrated so the UI doesn't stay stuck in a loading state.
         if (!cancelled) setHydrated(true);
       } finally {
@@ -149,12 +138,6 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
   }, []);
 
   const handleCreate = async (message: string, goalType?: GoalType) => {
-    // Auth gate: if not signed in, show sign-in prompt instead of creating
-    if (clerkEnabled && !isSignedIn) {
-      setShowAuthGate(true);
-      return;
-    }
-
     if (isCreating) return;
     setIsCreating(true);
     setCreateError(null);
@@ -217,12 +200,8 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
     }
   };
 
-  /** Handle starter prompt card click -- populates input or triggers auth gate */
+  /** Handle starter prompt card click by filling the goal input. */
   const handleStarterPromptClick = (prompt: string | undefined) => {
-    if (clerkEnabled && !isSignedIn) {
-      setShowAuthGate(true);
-      return;
-    }
     const trimmedPrompt = (prompt || '').trim();
     if (!trimmedPrompt) return;
     setInputValue(trimmedPrompt);
@@ -230,7 +209,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
 
   return (
     <div className="flex h-screen flex-col animate-view-enter">
-      <TopBar clerkEnabled={clerkEnabled} />
+      <TopBar />
 
       <main className="swiss-grid flex flex-1 flex-col items-center justify-start overflow-y-auto px-4 pt-[10vh] sm:px-6 md:px-8">
         {/* === Hero Section === */}
@@ -350,41 +329,12 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
             </div>
           )}
 
-          {/* Auth gate prompt -- shown when non-logged-in user tries a starter prompt */}
-          {showAuthGate && clerkEnabled && (
-            <div className="w-full border-2 border-[var(--accent)] bg-[var(--accent-soft)] px-4 py-4 flex flex-col gap-3 animate-message-enter sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-col gap-1">
-                <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-[var(--text-primary)]">
-                  Sign in to get started
-                </span>
-                <span className="font-mono text-[10px] tracking-[0.05em] text-[var(--text-secondary)]">
-                  Create an account to start building
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <SignInButton mode="modal">
-                  <button className="border-2 border-[var(--border-strong)] bg-[var(--text-primary)] px-4 py-1.5 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--bg-primary)] transition-all hover:opacity-90 active:scale-95">
-                    Sign in
-                  </button>
-                </SignInButton>
-                <button
-                  onClick={() => setShowAuthGate(false)}
-                  className="text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
-                  aria-label="Dismiss sign-in prompt"
-                >
-                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-                    <path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-          )}
         </section>
 
         {/* === Comparison Table: AgentBox vs Hiring a Developer ===
-            Shown when user has no projects yet (new / logged-out users).
+            Shown when the user has no projects yet.
             Purpose: convert fence-sitters by addressing the "why not hire someone?" objection. */}
-        {(!isLoading && projects.length === 0) || !isSignedIn ? (
+        {!isLoading && projects.length === 0 ? (
           <section
             className="relative z-10 mt-16 w-full max-w-3xl animate-stagger-up sm:mt-20"
             style={{ animationDelay: '560ms' }}
@@ -454,9 +404,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
         ) : null}
 
         {/* === Recent Projects Grid === */}
-        {/* Only shown for authenticated users */}
-        {isSignedIn && (
-          <section className="relative z-10 mt-16 w-full max-w-3xl pb-12 sm:mt-20">
+        <section className="relative z-10 mt-16 w-full max-w-3xl pb-12 sm:mt-20">
             <div className="mb-6 flex items-center gap-4">
               <span className="type-mono-label">Your projects</span>
               <div className="flex-1 h-px bg-[var(--border)] animate-line-draw" style={{ animationDelay: '600ms' }} />
@@ -510,11 +458,7 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
                 No projects yet — tell us what your business needs above
               </p>
             )}
-          </section>
-        )}
-
-        {/* Bottom spacer for non-signed-in users who have no projects section */}
-        {!isSignedIn && <div className="pb-12" />}
+        </section>
       </main>
 
       {/* Vertical edge text */}

@@ -1,6 +1,5 @@
 import type { Metadata } from 'next';
 import localFont from 'next/font/local';
-import ClerkProviderWrapper from '@/components/ClerkProviderWrapper';
 import './globals.css';
 
 const geistSans = localFont({
@@ -46,7 +45,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
-        <ClerkProviderWrapper>{children}</ClerkProviderWrapper>
+        {children}
       </body>
     </html>
   );

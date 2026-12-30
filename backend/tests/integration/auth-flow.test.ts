@@ -43,7 +43,6 @@ describe('Auth flow integration', () => {
       // Disable dev bypass so auth is enforced
       DEV_BYPASS_AUTH: undefined,
       REQUIRE_CLOUDFLARE_ACCESS: 'false',
-      ENABLE_CLERK_AUTH: undefined,
     });
     env = mock.env;
     dbInternals = mock.dbInternals;

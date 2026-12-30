@@ -5,6 +5,11 @@ import { useStore } from '@/store';
 import ChatMessage from './ChatMessage';
 import ChatInput from './ChatInput';
 import { IntakeChips } from './IntakeChips';
+import type { ChatMessage as ChatMessageType } from '@/types';
+
+// Zustand compares snapshots by reference. A fresh [] on every read makes
+// useSyncExternalStore think the store changed and loops until React aborts.
+const EMPTY_MESSAGES: ChatMessageType[] = [];
 
 interface ChatPaneProps {
   projectId: string;
@@ -13,7 +18,7 @@ interface ChatPaneProps {
 }
 
 export default function ChatPane({ projectId, onSend, isStreaming }: ChatPaneProps) {
-  const messages = useStore((s) => s.messagesByProject[projectId] ?? []);
+  const messages = useStore((s) => s.messagesByProject[projectId] ?? EMPTY_MESSAGES);
   const isConnected = useStore((s) => s.isConnected);
   const bottomRef = useRef<HTMLDivElement>(null);
 

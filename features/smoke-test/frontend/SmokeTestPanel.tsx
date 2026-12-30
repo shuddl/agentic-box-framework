@@ -5,7 +5,7 @@
  * matching the project's dark theme (bg #0a0a0a, accent #22c55e).
  *
  * Assumptions:
- *   - Auth token is read from sessionStorage (same pattern as AdminDashboard).
+ *   - Requests identify the caller with the x-user-id header.
  *   - Only visible to admins (the backend enforces ADMIN_USER_IDS).
  *   - Single round trip: one POST, full report returned.
  */
@@ -18,17 +18,11 @@ import type { SmokeTestReport, SmokeTestResult } from '../shared/types';
 // ---------------------------------------------------------------------------
 
 function getAuthHeaders(): Record<string, string> {
-  const token =
-    typeof sessionStorage !== 'undefined'
-      ? sessionStorage.getItem('agentbox_token')
-      : null;
   const userId =
     typeof process !== 'undefined'
       ? (process.env.NEXT_PUBLIC_DEV_USER_ID ?? 'owner')
       : 'owner';
-  const headers: Record<string, string> = { 'x-user-id': userId };
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-  return headers;
+  return { 'x-user-id': userId };
 }
 
 // ---------------------------------------------------------------------------
