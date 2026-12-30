@@ -222,9 +222,24 @@ function ListingCard({ listing, isInstalled, onInstall, isSignedIn }: CardProps)
 const clerkEnabled = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
 
 export default function MarketplacePage() {
-  const { isSignedIn: clerkIsSignedIn, getToken } = useAuth();
-  const isSignedIn = clerkEnabled ? (clerkIsSignedIn ?? false) : true;
+  if (clerkEnabled) {
+    return <MarketplacePageWithClerk />;
+  }
+  return <MarketplacePageContent isSignedIn={true} getToken={undefined} />;
+}
 
+function MarketplacePageWithClerk() {
+  const { isSignedIn: clerkIsSignedIn, getToken } = useAuth();
+  return <MarketplacePageContent isSignedIn={clerkIsSignedIn ?? false} getToken={getToken} />;
+}
+
+function MarketplacePageContent({
+  isSignedIn,
+  getToken,
+}: {
+  isSignedIn: boolean;
+  getToken?: () => Promise<string | null>;
+}) {
   const [activeTab, setActiveTab] = useState<Tab>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [listings, setListings] = useState<MarketplaceListing[]>([]);

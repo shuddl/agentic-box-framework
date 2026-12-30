@@ -77,6 +77,20 @@ function mapTaskStatusToGoalStatus(status: string): GoalStatus {
 }
 
 export default function HomeView({ clerkEnabled }: HomeViewProps) {
+  // Clerk hooks require ClerkProvider. Local/dev runs with Clerk off, so only
+  // mount the auth-aware tree when the provider is present.
+  if (clerkEnabled) {
+    return <HomeViewWithClerk />;
+  }
+  return <HomeViewContent clerkEnabled={false} isSignedIn={true} />;
+}
+
+function HomeViewWithClerk() {
+  const { isSignedIn: clerkIsSignedIn } = useAuth();
+  return <HomeViewContent clerkEnabled={true} isSignedIn={clerkIsSignedIn ?? false} />;
+}
+
+function HomeViewContent({ clerkEnabled, isSignedIn }: { clerkEnabled: boolean; isSignedIn: boolean }) {
   const projects = useStore((s) => s.projects);
   const setProjects = useStore((s) => s.setProjects);
   const setHydrated = useStore((s) => s.setHydrated);
@@ -91,10 +105,6 @@ export default function HomeView({ clerkEnabled }: HomeViewProps) {
   // API-sourced templates — falls back to STARTER_PROMPTS if empty or errored
   const [templates, setTemplates] = useState<AppTemplate[]>([]);
 
-  // Always call useAuth unconditionally (Rules of Hooks).
-  // When clerkEnabled=false the result is ignored and isSignedIn defaults to true.
-  const { isSignedIn: clerkIsSignedIn } = useAuth();
-  const isSignedIn = clerkEnabled ? (clerkIsSignedIn ?? false) : true;
   const trimmedInput = (inputValue || '').trim();
   const starterPromptOptions =
     templates
