@@ -153,7 +153,7 @@ export default function TopBar({ projectTitle }: TopBarProps) {
   const liveUrl = previewUrl ?? project?.previewUrl ?? null;
 
   return (
-    <header className="relative flex h-11 shrink-0 items-center justify-between border-b-2 border-[var(--border-strong)] bg-[var(--bg-primary)] px-4">
+    <header className="relative flex h-11 min-w-0 shrink-0 items-center justify-between gap-2 border-b-2 border-[var(--border-strong)] bg-[var(--bg-primary)] px-3 sm:px-4">
       {/* Left */}
       <div className="flex items-center gap-3">
         {selectedProjectId ? (
@@ -192,12 +192,12 @@ export default function TopBar({ projectTitle }: TopBarProps) {
             )}
           </>
         ) : (
-          <div className="flex items-center gap-4">
-            <a href="/" className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-4">
+            <a href="/" className="flex items-center gap-2 sm:gap-3">
               <div className="flex h-6 w-6 items-center justify-center border-2 border-[var(--accent)]">
                 <span className="font-mono text-[10px] font-bold text-[var(--accent)]">A</span>
               </div>
-              <span className="font-mono text-[11px] uppercase tracking-[0.2em] text-[var(--text-primary)]">
+              <span className="hidden font-mono text-[11px] uppercase tracking-[0.2em] text-[var(--text-primary)] sm:inline">
                 AgentBox
               </span>
             </a>
@@ -402,7 +402,7 @@ export default function TopBar({ projectTitle }: TopBarProps) {
       </div>
 
       {/* Right */}
-      <div className="flex items-center gap-3">
+      <div className="flex shrink-0 items-center gap-2 sm:gap-3">
         {/* Custom domain indicator — shows domain with verified ✓ or amber Pending badge */}
         {selectedProjectId && customDomain?.domain && (
           <div className="flex items-center gap-1.5 border border-[var(--border)] px-2 py-1 font-mono text-[9px]">
