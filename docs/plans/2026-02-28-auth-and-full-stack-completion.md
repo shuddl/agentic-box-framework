@@ -425,7 +425,7 @@ Wait for "Deploy Frontend" workflow to complete (~3-5 minutes on Ubuntu).
 **Step 3: Add required GitHub secrets (if not done)**
 At `https://github.com/shuddl/agent-box-complete/settings/secrets/actions`:
 - `CLOUDFLARE_API_TOKEN` — Cloudflare API token with Pages Edit permission
-- `CLERK_SECRET_KEY` — `sk_live_UG3w9WXC8baSCDWB62zqyEMBg0Ai7DRSP6tZJsrzal`
+- `CLERK_SECRET_KEY` — `REDACTED_CLERK_SECRET`
 
 **Step 4: Verify auth gate**
 ```bash

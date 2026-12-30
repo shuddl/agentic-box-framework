@@ -26,7 +26,6 @@
  * NEXT_PUBLIC_<name> var on the frontend.
  */
 export type FeatureFlag =
-  | 'ENABLE_CLERK_AUTH'
   | 'DEV_BYPASS_AUTH'
   | 'REQUIRE_CLOUDFLARE_ACCESS'
   | 'REQUIRE_PAYMENT'
@@ -87,21 +86,6 @@ export const FEATURE_FLAG_DEFINITIONS: Record<FeatureFlag, FeatureFlagDefinition
   // ── Auth ──────────────────────────────────────────────────────────────────
 
   /**
-   * Clerk JWT authentication.
-   * Checked with `=== 'true'` in backend/src/index.ts — opt-in, default OFF.
-   * When enabled, every non-public request must carry a valid Clerk JWT.
-   */
-  ENABLE_CLERK_AUTH: {
-    name: 'ENABLE_CLERK_AUTH',
-    description:
-      'Enable Clerk JWT authentication for API requests. When false, auth falls through to Cloudflare Access or dev bypass.',
-    defaultEnabled: false,
-    gates: ['auth', 'api'],
-    backendEnvVar: 'ENABLE_CLERK_AUTH',
-    frontendEnvVar: 'NEXT_PUBLIC_ENABLE_CLERK_AUTH',
-  },
-
-  /**
    * Development auth bypass.
    * Checked with `=== 'true'` — opt-in, default OFF.
    * Skips all auth and uses x-user-id header or 'dev-user' fallback.
@@ -125,7 +109,7 @@ export const FEATURE_FLAG_DEFINITIONS: Record<FeatureFlag, FeatureFlagDefinition
   REQUIRE_CLOUDFLARE_ACCESS: {
     name: 'REQUIRE_CLOUDFLARE_ACCESS',
     description:
-      'Require Cloudflare Access JWT for ops/admin API paths. Disable only when Clerk or dev bypass is the primary auth mode.',
+      'Require Cloudflare Access JWT for ops/admin API paths. Disable only when the x-user-id fallback or dev bypass is the primary auth mode.',
     defaultEnabled: true,
     gates: ['auth', 'ops'],
     backendEnvVar: 'REQUIRE_CLOUDFLARE_ACCESS',

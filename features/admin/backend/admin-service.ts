@@ -4,8 +4,8 @@
  * Provides admin authorization and data-access helpers for /api/admin/* routes.
  *
  * Assumptions:
- *   - ADMIN_USER_IDS is a comma-separated list of Clerk user IDs set as a Wrangler secret.
- *     Example: ADMIN_USER_IDS="user_abc123,user_def456"
+ *   - ADMIN_USER_IDS is a comma-separated list of user IDs set as a Wrangler secret.
+ *     Example: ADMIN_USER_IDS="owner,admin@example.com"
  *   - If ADMIN_USER_IDS is unset or empty, admin access is DENIED for all users (safe default).
  *   - The `tasks` table is the primary source for user, task, and build counts.
  *   - The `subscriptions` table tracks plan state; active paid = status='active' AND plan != 'free'.

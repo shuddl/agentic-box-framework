@@ -6,8 +6,7 @@
  * Shows platform-level metrics and recent user/app/error data for admin users.
  *
  * Assumptions:
- *   - Auth token is resolved via the shared resolveAuthToken approach from api.ts;
- *     we use fetch directly so we can pass x-user-id and Bearer consistently.
+ *   - Requests identify the caller with the x-user-id header.
  *   - API base is inferred from window.location.origin (same-domain proxy in Next.js).
  *   - Auto-refreshes every 60 seconds to keep metrics current without requiring a page reload.
  *   - If the API returns 403 (admin_required), an "Access Denied" state is shown.
@@ -26,22 +25,15 @@ import type {
 } from '../shared/types';
 
 // ---------------------------------------------------------------------------
-// Auth helper — reads Clerk token from sessionStorage if available,
-// falls back to x-user-id header only (matching dev mode in api.ts).
+// Auth helper — identifies the caller with the x-user-id header.
 // ---------------------------------------------------------------------------
 
 function getAuthHeaders(): Record<string, string> {
-  const token =
-    typeof sessionStorage !== 'undefined'
-      ? sessionStorage.getItem('agentbox_token')
-      : null;
   const userId =
     typeof process !== 'undefined'
       ? (process.env.NEXT_PUBLIC_DEV_USER_ID ?? 'owner')
       : 'owner';
-  const headers: Record<string, string> = { 'x-user-id': userId };
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-  return headers;
+  return { 'x-user-id': userId };
 }
 
 // ---------------------------------------------------------------------------

@@ -17,13 +17,6 @@ vi.mock('@/store', () => ({
   useStore: vi.fn(),
 }));
 
-vi.mock('@clerk/clerk-react', () => ({
-  SignInButton: () => null,
-  SignedIn: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  SignedOut: () => null,
-  UserButton: () => null,
-}));
-
 vi.mock('@features/collaboration/frontend', () => ({
   CollaborationModal: () => null,
 }));
@@ -73,7 +66,7 @@ describe('TopBar custom domain display', () => {
     });
     mockUseStore.mockImplementation(makeStoreSel());
 
-    render(<TopBar projectTitle="My App" clerkEnabled={false} />);
+    render(<TopBar projectTitle="My App" />);
 
     await waitFor(() => {
       expect(screen.getByText('app.example.com')).toBeDefined();
@@ -90,7 +83,7 @@ describe('TopBar custom domain display', () => {
     });
     mockUseStore.mockImplementation(makeStoreSel());
 
-    render(<TopBar projectTitle="My App" clerkEnabled={false} />);
+    render(<TopBar projectTitle="My App" />);
 
     await waitFor(() => {
       expect(screen.getByText(/app\.example\.com/i)).toBeDefined();
@@ -108,7 +101,7 @@ describe('TopBar custom domain display', () => {
     });
     mockUseStore.mockImplementation(makeStoreSel());
 
-    render(<TopBar projectTitle="My App" clerkEnabled={false} />);
+    render(<TopBar projectTitle="My App" />);
 
     await waitFor(() => {
       expect(screen.queryByText(/pending/i)).toBeNull();

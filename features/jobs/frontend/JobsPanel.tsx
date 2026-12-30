@@ -7,7 +7,7 @@
  *   - Only admin users reach this panel (access control enforced by the parent page/route).
  *   - GET /api/admin/jobs/stats returns { pending, running, completed, failed } as numbers.
  *   - GET /api/admin/jobs returns an array of job objects (see JobRow below).
- *   - Auth token lives in sessionStorage key "agentbox_token" (matches existing api.ts pattern).
+ *   - Requests identify the caller with the x-user-id header.
  *   - Auto-refresh interval is 30 seconds.
  */
 
@@ -28,11 +28,8 @@ const REFRESH_INTERVAL_MS = 30_000;
 // ---------------------------------------------------------------------------
 
 function getAuthHeader(): Record<string, string> {
-  const token =
-    typeof sessionStorage !== 'undefined'
-      ? sessionStorage.getItem('agentbox_token')
-      : null;
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  const userId = process.env.NEXT_PUBLIC_DEV_USER_ID || 'owner';
+  return { 'x-user-id': userId };
 }
 
 // ---------------------------------------------------------------------------

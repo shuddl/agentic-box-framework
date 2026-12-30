@@ -13,7 +13,7 @@
  *   Wildcard subdomains (e.g., https://*.pages.dev) are supported via the
  *   existing isAllowedOrigin helper in env.ts.
  * - Credentials are always allowed (Access-Control-Allow-Credentials: true)
- *   to support cookie-based auth (Clerk) and token-based auth headers.
+ *   to support credentialed browser requests and token-based auth headers.
  */
 
 import { parseAllowedOrigins, isAllowedOrigin } from '../env';

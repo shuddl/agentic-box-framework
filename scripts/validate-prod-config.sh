@@ -44,11 +44,8 @@ ERRORS=0
 
 ACCESS_TEAM_DOMAIN="$(get_var ACCESS_TEAM_DOMAIN)"
 ACCESS_AUDIENCE="$(get_var ACCESS_AUDIENCE)"
-CLERK_ISSUER="$(get_var CLERK_ISSUER)"
-CLERK_JWKS_URL="$(get_var CLERK_JWKS_URL)"
 ALLOWED_ORIGINS="$(get_var ALLOWED_ORIGINS)"
 REQUIRE_ACCESS="$(get_var REQUIRE_CLOUDFLARE_ACCESS)"
-ENABLE_CLERK_AUTH="$(get_var ENABLE_CLERK_AUTH)"
 DEV_BYPASS_AUTH="$(get_var DEV_BYPASS_AUTH)"
 
 if [[ "${REQUIRE_ACCESS}" == "true" ]]; then
@@ -63,28 +60,11 @@ if [[ "${REQUIRE_ACCESS}" == "true" ]]; then
   fi
 fi
 
-if [[ "${ENABLE_CLERK_AUTH}" == "true" ]]; then
-  if [[ -z "${CLERK_ISSUER}" || "${CLERK_ISSUER}" == "https://YOUR-CLERK-DOMAIN" ]]; then
-    echo "❌ CLERK_ISSUER must be set when ENABLE_CLERK_AUTH=true."
-    ERRORS=$((ERRORS + 1))
-  fi
-
-  if [[ -z "${CLERK_JWKS_URL}" || "${CLERK_JWKS_URL}" == "https://YOUR-CLERK-DOMAIN/.well-known/jwks.json" ]]; then
-    echo "❌ CLERK_JWKS_URL must be set when ENABLE_CLERK_AUTH=true."
-    ERRORS=$((ERRORS + 1))
-  fi
-fi
-
 if [[ -z "${ALLOWED_ORIGINS}" ]]; then
   echo "❌ ALLOWED_ORIGINS must not be empty."
   ERRORS=$((ERRORS + 1))
 elif [[ "${ALLOWED_ORIGINS}" != *"${REQUIRED_FRONTEND_ORIGIN}"* ]]; then
   echo "❌ ALLOWED_ORIGINS must include ${REQUIRED_FRONTEND_ORIGIN}."
-  ERRORS=$((ERRORS + 1))
-fi
-
-if [[ "${REQUIRE_ACCESS}" != "true" && "${ENABLE_CLERK_AUTH}" != "true" ]]; then
-  echo "❌ At least one auth mode must be enabled in production (REQUIRE_CLOUDFLARE_ACCESS=true or ENABLE_CLERK_AUTH=true)."
   ERRORS=$((ERRORS + 1))
 fi
 

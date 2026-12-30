@@ -8,27 +8,17 @@ fi
 
 API_BASE="${API_BASE:-https://agentbox-engine.spencer-1d4.workers.dev}"
 ACCESS_JWT="${CF_ACCESS_JWT:-${ACCESS_JWT:-}}"
-BEARER_TOKEN="${CLERK_BEARER_TOKEN:-${AUTH_BEARER_TOKEN:-}}"
 USER_ID="${SMOKE_USER_ID:-owner}"
 OPS_TOKEN="${OPS_TRIGGER_TOKEN:-}"
 
-if [[ -z "${ACCESS_JWT}" && -z "${BEARER_TOKEN}" ]]; then
-  echo "Set CF_ACCESS_JWT/ACCESS_JWT (Access mode) or CLERK_BEARER_TOKEN/AUTH_BEARER_TOKEN (Clerk mode)." >&2
-  exit 1
-fi
-
 AUTH_HEADERS=(
   -H "Content-Type: application/json"
+  -H "x-user-id: ${USER_ID}"
 )
 
 if [[ -n "${ACCESS_JWT}" ]]; then
   AUTH_HEADERS+=(
-    -H "x-user-id: ${USER_ID}"
     -H "cf-access-jwt-assertion: ${ACCESS_JWT}"
-  )
-else
-  AUTH_HEADERS+=(
-    -H "Authorization: Bearer ${BEARER_TOKEN}"
   )
 fi
 

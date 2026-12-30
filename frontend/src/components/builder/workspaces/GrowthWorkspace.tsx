@@ -54,7 +54,7 @@ export default function GrowthWorkspace({
 
   useEffect(() => {
     if (!taskId) return;
-    listExperiments(taskId, () => Promise.resolve(null))
+    listExperiments(taskId)
       .then(setFetchedExperiments)
       .catch(() => {});
   }, [taskId]);
@@ -242,7 +242,7 @@ export default function GrowthWorkspace({
                         setStatusOverrides(s => ({ ...s, [i]: 'running' }));
                         const expId = fetchedExperiments[i]?.id;
                         if (expId && taskId) {
-                          updateExperimentStatus(taskId, expId, 'running', () => Promise.resolve(null)).catch(() => {});
+                          updateExperimentStatus(taskId, expId, 'running').catch(() => {});
                         }
                       }}
                       className="font-mono text-[9px] uppercase tracking-[0.1em] px-2 py-1 border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors"
@@ -256,7 +256,7 @@ export default function GrowthWorkspace({
                         setStatusOverrides(s => ({ ...s, [i]: 'complete' }));
                         const expId = fetchedExperiments[i]?.id;
                         if (expId && taskId) {
-                          updateExperimentStatus(taskId, expId, 'complete', () => Promise.resolve(null)).catch(() => {});
+                          updateExperimentStatus(taskId, expId, 'complete').catch(() => {});
                         }
                       }}
                       className="font-mono text-[9px] uppercase tracking-[0.1em] px-2 py-1 border border-[var(--success)] text-[var(--success)] hover:bg-[var(--success)]/10 transition-colors"

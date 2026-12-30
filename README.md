@@ -50,7 +50,7 @@ AgentBox is an autonomous execution layer for founder-operators: you define a go
 - Sandbox lifecycle APIs (`/api/sandboxes/:userId/status`, `/api/sandboxes/:userId/reconcile`, `/api/sandboxes/:id/teardown`).
 - Synthetic alert validation endpoint (`/api/ops/synthetic-failure`, internal token-protected).
 - Access-gated internal deployment model (Cloudflare Access JWT verification path).
-- Optional Clerk bearer-token auth path for app endpoints (hybrid with Access perimeter).
+- Local and Access-off requests identify the caller with the `x-user-id` header.
 - Retry logic for transient API failures in frontend GET requests and Anthropic calls.
 
 ## What It Does Not (Yet)
@@ -169,22 +169,14 @@ npm run build
 
 - `ALLOWED_ORIGINS`
 - `REQUIRE_CLOUDFLARE_ACCESS`
-- `ENABLE_CLERK_AUTH`
 - `DEV_BYPASS_AUTH`
 - `SECRETS_ENCRYPTION_KEY`
-- `CLERK_ISSUER`
-- `CLERK_AUDIENCE`
-- `CLERK_JWKS_URL`
 
 ### Frontend vars (`.env.local`)
 
 - `NEXT_PUBLIC_API_URL`
+- `NEXT_PUBLIC_ENGINE_URL`
 - `NEXT_PUBLIC_DEV_USER_ID`
-- `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`
-- `CLERK_SECRET_KEY`
-- `NEXT_PUBLIC_ENABLE_CLERK_AUTH`
-- `NEXT_PUBLIC_CLERK_TOKEN_TEMPLATE`
-- `NEXT_PUBLIC_CLERK_USE_TOKEN_TEMPLATE` (optional, default `false`)
 
 ## Production Gaps (Current)
 

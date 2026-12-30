@@ -16,8 +16,7 @@
  *     is done client-side for instant feedback (listings are small, <100 rows).
  *   - "Featured" agents are returned first by the backend (ORDER BY is_featured DESC).
  *     The page renders them in a dedicated section only when showing all categories.
- *   - Install requires a Clerk session. If not signed in, clicking Install shows
- *     a brief "Sign in to install" inline message instead of silently failing.
+ *   - Install uses the same request identity as the rest of the app.
  *   - Loading skeleton shows 6 pulse cards matching the expected grid density.
  *
  * Observability:
@@ -25,7 +24,6 @@
  */
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { useAuth } from '@clerk/clerk-react';
 import TopBar from '@/components/builder/TopBar';
 import {
   listListings,
@@ -110,10 +108,9 @@ interface CardProps {
   listing: MarketplaceListing;
   isInstalled: boolean;
   onInstall: (id: string) => Promise<void>;
-  isSignedIn: boolean;
 }
 
-function ListingCard({ listing, isInstalled, onInstall, isSignedIn }: CardProps) {
+function ListingCard({ listing, isInstalled, onInstall }: CardProps) {
   const [installed, setInstalled] = useState(isInstalled);
   const [installing, setInstalling] = useState(false);
   const [cardError, setCardError] = useState<string | null>(null);
@@ -125,12 +122,6 @@ function ListingCard({ listing, isInstalled, onInstall, isSignedIn }: CardProps)
 
   const handleInstall = async () => {
     if (installing || installed) return;
-
-    if (!isSignedIn) {
-      setCardError('Sign in to install');
-      setTimeout(() => setCardError(null), 3000);
-      return;
-    }
 
     setInstalling(true);
     setCardError(null);
@@ -219,27 +210,7 @@ function ListingCard({ listing, isInstalled, onInstall, isSignedIn }: CardProps)
 // Page
 // ---------------------------------------------------------------------------
 
-const clerkEnabled = process.env.NEXT_PUBLIC_ENABLE_CLERK_AUTH === 'true';
-
 export default function MarketplacePage() {
-  if (clerkEnabled) {
-    return <MarketplacePageWithClerk />;
-  }
-  return <MarketplacePageContent isSignedIn={true} getToken={undefined} />;
-}
-
-function MarketplacePageWithClerk() {
-  const { isSignedIn: clerkIsSignedIn, getToken } = useAuth();
-  return <MarketplacePageContent isSignedIn={clerkIsSignedIn ?? false} getToken={getToken} />;
-}
-
-function MarketplacePageContent({
-  isSignedIn,
-  getToken,
-}: {
-  isSignedIn: boolean;
-  getToken?: () => Promise<string | null>;
-}) {
   const [activeTab, setActiveTab] = useState<Tab>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [listings, setListings] = useState<MarketplaceListing[]>([]);
@@ -258,8 +229,7 @@ function MarketplacePageContent({
     const doFetch = async () => {
       try {
         const result = await listListings(
-          { category: activeTab === 'all' ? undefined : activeTab, limit: PAGE_SIZE, offset: 0 },
-          clerkEnabled && getToken ? (() => getToken()) : undefined
+          { category: activeTab === 'all' ? undefined : activeTab, limit: PAGE_SIZE, offset: 0 }
         );
         if (cancelled) return;
         setListings(result.listings);
@@ -279,16 +249,15 @@ function MarketplacePageContent({
 
     doFetch();
     return () => { cancelled = true; };
-  }, [activeTab, getToken]);
+  }, [activeTab]);
 
-  // Fetch installed agent IDs when signed in
+  // Fetch installed agent IDs for the current user
   useEffect(() => {
-    if (!isSignedIn || !clerkEnabled || !getToken) return;
     let cancelled = false;
 
     const doFetch = async () => {
       try {
-        const installs = await getUserInstalls(() => getToken());
+        const installs = await getUserInstalls();
         if (cancelled) return;
         setInstalledIds(new Set(installs.map((l) => l.id)));
       } catch {
@@ -298,7 +267,7 @@ function MarketplacePageContent({
 
     doFetch();
     return () => { cancelled = true; };
-  }, [isSignedIn, getToken]);
+  }, []);
 
   // Client-side search filtering
   const filteredListings = useMemo(() => {
@@ -324,14 +293,13 @@ function MarketplacePageContent({
   }, [filteredListings, activeTab, searchQuery]);
 
   const handleInstall = useCallback(async (id: string) => {
-    if (!getToken) throw new Error('Not authenticated');
-    await installListing(id, () => getToken());
+    await installListing(id);
     setInstalledIds((prev) => new Set(Array.from(prev).concat(id)));
-  }, [getToken]);
+  }, []);
 
   return (
     <div className="flex h-screen flex-col">
-      <TopBar clerkEnabled={clerkEnabled} />
+      <TopBar />
 
       <main className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg-primary)] px-4 pt-8 sm:px-6 md:px-8">
         {/* Header */}
@@ -434,7 +402,6 @@ function MarketplacePageContent({
                     listing={listing}
                     isInstalled={installedIds.has(listing.id)}
                     onInstall={handleInstall}
-                    isSignedIn={isSignedIn}
                   />
                 ))}
               </div>
@@ -487,7 +454,6 @@ function MarketplacePageContent({
                       listing={listing}
                       isInstalled={installedIds.has(listing.id)}
                       onInstall={handleInstall}
-                      isSignedIn={isSignedIn}
                     />
                   ))}
                 </div>

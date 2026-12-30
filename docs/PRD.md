@@ -187,7 +187,7 @@ These decisions are locked. No subagent changes these without explicit approval.
 | Backend | Cloudflare Workers (Durable Objects) | TaskOrchestrator manages all build state |
 | Database | D1 (SQLite) | tasks + previews tables, migrations versioned |
 | File storage | R2 | Generated app files stored per-task |
-| Auth | Clerk | NEXT_PUBLIC_ENABLE_CLERK_AUTH feature flag |
+| Auth | Cloudflare Access or x-user-id | REQUIRE_CLOUDFLARE_ACCESS; local DEV_BYPASS_AUTH |
 | AI | Claude via Anthropic API | Sonnet for complex tasks, Haiku for lightweight |
 | Preview serving | Cloudflare Worker (preview-worker) | Serves R2 files to iframe |
 | Domain management | Cloudflare Registrar API + Workers Routes | M2 feature |
@@ -232,7 +232,7 @@ All non-MVP features are gated behind flags. Flags are set in `wrangler.toml` (b
 | Flag | Default | Controls |
 |------|---------|----------|
 | `REQUIRE_PAYMENT` | false | Stripe payment enforcement |
-| `NEXT_PUBLIC_ENABLE_CLERK_AUTH` | true | Auth gate |
+| `REQUIRE_CLOUDFLARE_ACCESS` | false | Access JWT gate when enabled |
 | `GROW_ENABLED` | false | Grow phase features |
 | `OPERATE_ENABLED` | false | Operate phase features |
 | `CUSTOM_DOMAIN_PURCHASE` | false | In-app domain buying |

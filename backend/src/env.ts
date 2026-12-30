@@ -9,7 +9,6 @@ export interface AppEnv {
   ENVIRONMENT: string;
   ALLOWED_ORIGINS?: string;
   REQUIRE_CLOUDFLARE_ACCESS?: string;
-  ENABLE_CLERK_AUTH?: string;
   DEV_BYPASS_AUTH?: string;
   REQUIRE_PAYMENT?: string;
   INTEGRATIONS_ENABLED?: string;
@@ -17,9 +16,6 @@ export interface AppEnv {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUDIENCE?: string;
   ACCESS_ISSUER?: string;
-  CLERK_ISSUER?: string;
-  CLERK_AUDIENCE?: string;
-  CLERK_JWKS_URL?: string;
   OPS_TRIGGER_TOKEN?: string;
   SLACK_ALERT_WEBHOOK?: string;
   STRIPE_SECRET_KEY?: string;
@@ -33,7 +29,7 @@ export interface AppEnv {
   RELEASE_OWNER?: string;
   ROLLBACK_OWNER?: string;
   RESEND_API_KEY?: string;
-  // Platform admin — comma-separated list of Clerk user IDs (user_xxxxx) with admin access
+  // Platform admin — comma-separated list of user IDs with admin access
   ADMIN_USER_IDS?: string;
   // Legacy single-user fallback (deprecated, use ADMIN_USER_IDS)
   ADMIN_USER_ID?: string;

@@ -7,8 +7,7 @@
  *   - GET /api/email/preferences returns { build_complete, build_failed, daily_summary }
  *     as booleans. The component degrades to defaults if the fetch fails.
  *   - PATCH /api/email/preferences accepts a partial body of the same shape.
- *   - Auth token is passed as Authorization: Bearer header, obtained from
- *     sessionStorage key "agentbox_token" (matching existing patterns in api.ts).
+ *   - Requests identify the caller with the x-user-id header.
  */
 
 import { useState, useEffect, useCallback } from 'react';
@@ -37,11 +36,8 @@ const LABELS: Record<keyof NotificationPreferences, { title: string; description
 // ---------------------------------------------------------------------------
 
 function getAuthHeader(): Record<string, string> {
-  const token =
-    typeof sessionStorage !== 'undefined'
-      ? sessionStorage.getItem('agentbox_token')
-      : null;
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  const userId = process.env.NEXT_PUBLIC_DEV_USER_ID || 'owner';
+  return { 'x-user-id': userId };
 }
 
 async function fetchPreferences(): Promise<NotificationPreferences> {

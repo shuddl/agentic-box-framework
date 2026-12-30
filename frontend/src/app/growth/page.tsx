@@ -6,7 +6,7 @@
 // Assumptions:
 // - GET /api/user/builds returns { builds: UserBuild[], hostedApps: HostedApp[] }.
 // - GET /api/growth/:taskId/experiments returns experiments for a given project.
-// - Auth is enforced by middleware (Clerk); unauthenticated users are redirected.
+// - Request identity is enforced by the backend via Cloudflare Access or x-user-id.
 // - The page lets users select a project, then shows GrowthWorkspace for that project.
 
 import { useEffect, useState } from 'react';
