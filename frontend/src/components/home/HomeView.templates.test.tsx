@@ -46,6 +46,20 @@ describe('HomeView template chips', () => {
           return new Response(JSON.stringify({ tasks: [] }), { status: 200 });
         }
 
+        if (url.includes('/api/factory/standing')) {
+          return new Response(JSON.stringify({
+            generatedAt: '2026-12-30T19:00:00.000Z',
+            timeZone: 'America/Los_Angeles',
+            day: '2026-12-30',
+            releasesToday: 0,
+            releaseTarget: 2,
+            slots: [],
+            humanQueue: [],
+            products: [],
+            platform: { standing: 'Local factory API answered.', nextAction: 'None' },
+          }), { status: 200 });
+        }
+
         if (url.includes('/api/templates')) {
           return new Response(
             JSON.stringify({

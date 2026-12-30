@@ -153,7 +153,7 @@ export default function TopBar({ projectTitle }: TopBarProps) {
   const liveUrl = previewUrl ?? project?.previewUrl ?? null;
 
   return (
-    <header className="flex h-11 shrink-0 items-center justify-between border-b-2 border-[var(--border-strong)] bg-[var(--bg-primary)] px-4">
+    <header className="relative flex h-11 shrink-0 items-center justify-between border-b-2 border-[var(--border-strong)] bg-[var(--bg-primary)] px-4">
       {/* Left */}
       <div className="flex items-center gap-3">
         {selectedProjectId ? (
@@ -573,6 +573,13 @@ export default function TopBar({ projectTitle }: TopBarProps) {
             }).catch(() => {});
           }}
         />
+      )}
+      {missingSecrets.length > 0 && (
+        <div className="absolute left-0 right-0 top-11 z-40 border-b border-[var(--border)] bg-[var(--bg-secondary)] px-4 py-1.5">
+          <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">
+            Missing keys: {missingSecrets.map((secret) => secret.provider).join(', ')}
+          </span>
+        </div>
       )}
     </header>
   );

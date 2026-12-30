@@ -8,7 +8,6 @@ import {
   OnHumanTaskData,
   OnCheckpointData,
   OnArtifactData,
-  OnCompleteData,
   OnErrorData,
   OnDemoStageReadyData,
   OnSecretsMissingData,
@@ -31,14 +30,12 @@ import {
   OnNarrativeConflictsData,
   OnInvestorReportCardData,
   OnPrdOutlineReadyData,
-  OnPrdDraftReadyData,
   OnScopeRisksReadyData,
   OnPricingReadyData,
   OnFunnelDiagnosisReadyData,
   OnExperimentPlanReadyData,
   OnGrowthLabCompleteData,
   OnInstrumentationTasksReadyData,
-  OnRunbookReadyData,
   OnOperateCompleteData,
   OnDeployPlanReadyData,
   OnOpsChecksReadyData,
@@ -128,7 +125,7 @@ export function useStreamToChat(projectId: string | null) {
         if (!mounted) return;
         const msgId = makeId();
         progressMsgIdRef.current = msgId;
-        const steps: BuildStep[] = data.plan.steps.map((s: any, i: number) => ({
+        const steps: BuildStep[] = data.plan.steps.map((s, i) => ({
           id: `step_${i}`,
           description: s.description,
           status: 'pending' as const,
@@ -252,7 +249,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onComplete: (data: OnCompleteData) => {
+      onComplete: () => {
         if (!mounted) return;
         // Mark all remaining steps as completed
         const msgId = progressMsgIdRef.current;
@@ -482,7 +479,7 @@ export function useStreamToChat(projectId: string | null) {
           projectId,
           type: 'progress',
           content: `Deck outline: ${data.outline.length} slides planned`,
-          steps: data.outline.map((s: any, i: number) => ({
+          steps: data.outline.map((s, i) => ({
             id: `slide_${i}`,
             description: `${s.slideType}: ${s.objective}`,
             status: 'pending' as const,
@@ -493,7 +490,7 @@ export function useStreamToChat(projectId: string | null) {
 
       onDeckResearchReady: (data: OnDeckResearchReadyData) => {
         if (!mounted) return;
-        const totalCitations = data.research.reduce((sum: number, r: any) => sum + r.citations.length, 0);
+        const totalCitations = data.research.reduce((sum, r) => sum + r.citations.length, 0);
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -530,7 +527,7 @@ export function useStreamToChat(projectId: string | null) {
           requiresInput: data.requiresInput,
         });
         const content = data.requiresInput
-          ? `Design lint found issues that need your input:\n${data.warnings.map((w: any) => `- ${w}`).join('\n')}`
+          ? `Design lint found issues that need your input:\n${data.warnings.map((w) => `- ${w}`).join('\n')}`
           : `Design lint passed.${data.fixesApplied.length > 0 ? ` Auto-fixes applied: ${data.fixesApplied.join(', ')}` : ''}`;
         addMessage(projectId, {
           id: makeId(),
@@ -624,7 +621,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onPrdDraftReady: (data: OnPrdDraftReadyData) => {
+      onPrdDraftReady: () => {
         if (!mounted) return;
         addMessage(projectId, {
           id: makeId(),
@@ -708,7 +705,7 @@ export function useStreamToChat(projectId: string | null) {
         });
       },
 
-      onRunbookReady: (data: OnRunbookReadyData) => {
+      onRunbookReady: () => {
         if (!mounted) return;
         useStore.getState().setActiveModule('deploy_operate');
         addMessage(projectId, {

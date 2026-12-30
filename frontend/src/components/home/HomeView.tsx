@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useStore } from '@/store';
-import { listGoals, createGoal, listTemplates, isApiError, type AppTemplate, type GoalListItem } from '@/lib/api';
+import { listGoals, createGoal, listTemplates, getFactoryStanding, isApiError, type AppTemplate, type GoalListItem, type FactoryStanding } from '@/lib/api';
+import StandingWall from './StandingWall';
 import ChatInput from '@/components/builder/ChatInput';
 import ProjectCard from './ProjectCard';
 import TopBar from '@/components/builder/TopBar';
@@ -83,6 +84,9 @@ export default function HomeView() {
   const [inputValue, setInputValue] = useState('');
   // API-sourced templates — falls back to STARTER_PROMPTS if empty or errored
   const [templates, setTemplates] = useState<AppTemplate[]>([]);
+  const [standing, setStanding] = useState<FactoryStanding | null>(null);
+  const [standingError, setStandingError] = useState<string | null>(null);
+  const [standingLoading, setStandingLoading] = useState(true);
 
   const trimmedInput = (inputValue || '').trim();
   const starterPromptOptions =
@@ -117,6 +121,19 @@ export default function HomeView() {
         setProjects(mapped);
         // Mark store as hydrated so BuilderView and SSE hooks know it's safe to render.
         setHydrated(true);
+        try {
+          const nextStanding = await getFactoryStanding();
+          if (!cancelled) {
+            setStanding(nextStanding);
+            setStandingError(null);
+          }
+        } catch (standingErr: unknown) {
+          if (!cancelled) {
+            setStandingError(standingErr instanceof Error ? standingErr.message : 'Standing request failed');
+          }
+        } finally {
+          if (!cancelled) setStandingLoading(false);
+        }
       } catch (err: unknown) {
         // Non-auth errors: projects stay empty (network hiccup, etc.)
         // Auth errors: surface to user so they know identity is missing
@@ -124,6 +141,10 @@ export default function HomeView() {
         if (!cancelled && isAuth) setCreateError('Request identity is missing. Refresh and try again.');
         // Even on error, mark hydrated so the UI doesn't stay stuck in a loading state.
         if (!cancelled) setHydrated(true);
+        if (!cancelled) {
+          setStandingError('Standing could not load because the project list failed.');
+          setStandingLoading(false);
+        }
       } finally {
         if (!cancelled) setIsLoading(false);
       }
@@ -402,6 +423,8 @@ export default function HomeView() {
             </div>
           </section>
         ) : null}
+
+        <StandingWall standing={standing} error={standingError} loading={standingLoading} />
 
         {/* === Recent Projects Grid === */}
         <section className="relative z-10 mt-16 w-full max-w-3xl pb-12 sm:mt-20">

@@ -44,12 +44,14 @@ export default function ProjectCard({ project }: ProjectCardProps) {
   return (
     <button
       onClick={handleClick}
-      className="group relative flex flex-col gap-3 border-2 border-[var(--border)] bg-[var(--bg-secondary)] p-4 text-left transition-all duration-150 hover:border-[var(--border-strong)] hover:-translate-x-0.5 hover:-translate-y-0.5 active:translate-x-0 active:translate-y-0 active:scale-[0.98]"
+      className="group relative flex h-full flex-col gap-3 border-2 border-[var(--border)] bg-[var(--bg-secondary)] p-4 text-left transition-all duration-150 hover:border-[var(--border-strong)] hover:-translate-x-0.5 hover:-translate-y-0.5 active:translate-x-0 active:translate-y-0 active:scale-[0.98]"
     >
       {/* Header row */}
       <div className="flex items-start justify-between gap-2">
-        <h3 className="text-sm font-medium text-[var(--text-primary)] line-clamp-2 leading-snug tracking-tight">
-          {project.title || project.description?.slice(0, 60) || 'Untitled'}
+        <h3 className="text-sm font-medium text-[var(--text-primary)] leading-snug tracking-tight">
+          {(project.description && project.description.length > (project.title || '').length)
+            ? project.description
+            : (project.title || project.description || 'Untitled')}
         </h3>
         {isActive && (
           <div className="h-2.5 w-2.5 shrink-0 bg-[var(--accent)] animate-pulse-dot mt-0.5" />

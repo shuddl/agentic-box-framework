@@ -1,9 +1,9 @@
-import { NextResponse, type NextRequest } from 'next/server';
+import { NextResponse } from 'next/server';
 
 // Request identity is enforced by the backend. Local development uses
 // DEV_BYPASS_AUTH and the x-user-id header. Production uses Cloudflare Access
 // when REQUIRE_CLOUDFLARE_ACCESS is enabled.
-export default function middleware(_req: NextRequest) {
+export default function middleware() {
   return NextResponse.next();
 }
 

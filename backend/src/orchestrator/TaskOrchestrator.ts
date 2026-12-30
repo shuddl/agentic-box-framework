@@ -126,6 +126,7 @@ interface IntakeState {
   phaseApprovals: Record<number, boolean>;
   agreedPriceCents: number;
   pendingPhaseAction?: 'awaiting_phase_approve' | null;
+  pendingAction?: Record<string, unknown>;
   // Conversational consultant fields
   consultantPhase?: 'GREET' | 'DISCOVER' | 'CONVERGE' | 'PRD_DRAFT' | 'PRD_REVIEW' | 'APPROVED';
   transcript?: Array<{ role: 'assistant' | 'user'; content: string; timestamp: string }>;
@@ -550,9 +551,9 @@ export class TaskOrchestrator extends DurableObject {
       phaseTokensUsed: {},
     };
     // Restore pendingIntakeAction from persisted intakeState (survives hibernation)
-    if (this.state!.intakeState && (this.state!.intakeState as Record<string, unknown>).pendingAction) {
-      this.pendingIntakeAction = (this.state!.intakeState as Record<string, unknown>).pendingAction as Record<string, unknown>;
-      delete (this.state!.intakeState as Record<string, unknown>).pendingAction;
+    if (this.state!.intakeState?.pendingAction) {
+      this.pendingIntakeAction = this.state!.intakeState.pendingAction;
+      delete this.state!.intakeState.pendingAction;
       console.log('rehydrated_pending_intake_action', { taskId, actionType: this.pendingIntakeAction?.type });
     }
     console.log('rehydrated_from_d1', { taskId, status: this.state!.status, checkpointState: this.state!.checkpointState });
@@ -3828,7 +3829,7 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
         console.log('message_queued_pending', { taskId: this.state!.taskId });
         this.pendingIntakeAction = { type: 'message', text };
         if (intake) {
-          (intake as Record<string, unknown>).pendingAction = this.pendingIntakeAction;
+          intake.pendingAction = this.pendingIntakeAction;
         }
         await this.persist();
         // Kick off execute() since we're not waiting (no resolver means no active execute loop)
@@ -6776,7 +6777,7 @@ Rules:
         userId: this.state.userId,
         type,
         taskId: this.state.taskId,
-        taskTitle: this.state.title ?? this.state.taskId,
+        taskTitle: this.state.instruction?.slice(0, 80) || this.state.taskId,
         previewUrl,
         errorMessage: type === 'build_failed' ? this.state.errorMessage ?? undefined : undefined,
         recipientEmail: emailRow.recipient,

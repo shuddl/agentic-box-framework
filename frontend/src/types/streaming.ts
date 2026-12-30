@@ -1,6 +1,6 @@
 // frontend/src/types/streaming.ts
 
-import type { BuildStep, GoalStatus, CheckpointState, HumanTaskPriority, DesignPhilosophy, CanonicalPrd, UserFacingProposal } from '@/types';
+import type { HumanTaskPriority, DesignPhilosophy, CanonicalPrd, UserFacingProposal } from '@/types';
 import type { SlideSpec } from '@/types/presentation-types';
 
 export interface OnStatusData {
@@ -249,9 +249,7 @@ export interface OnPrdOutlineReadyData {
   sections: string[];
 }
 
-export interface OnPrdDraftReadyData {
-  // No data
-}
+export type OnPrdDraftReadyData = Record<string, never>;
 
 export interface OnScopeRisksReadyData {
   risks: Array<{
@@ -320,9 +318,7 @@ export interface OnInstrumentationTasksReadyData {
   }>;
 }
 
-export interface OnRunbookReadyData {
-  // No data
-}
+export type OnRunbookReadyData = Record<string, never>;
 
 export interface OnOperateCompleteData {
   runbookId: string;
