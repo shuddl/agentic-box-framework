@@ -19,6 +19,7 @@ import {
 } from './utils/access';
 import { handleStage2Route } from './stage2/routes';
 import { buildFactoryStanding } from './factory/standing';
+import { runFactoryGate } from './factory/gate';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { createStripeService } from './stripe-service';
 import { generateShareToken, hashViewer, isExpired, detectForwarded } from './share-links';
@@ -326,6 +327,17 @@ export default {
       if (path === '/api/factory/standing' && request.method === 'GET') {
         const standing = await buildFactoryStanding(env.DB, requestContext.userId);
         return json(request, env, standing);
+      }
+      if (path.match(/^\/api\/factory\/gate\/[\w-]+$/) && request.method === 'POST') {
+        const taskId = path.split('/').pop()!;
+        try {
+          const run = await runFactoryGate(env.DB, requestContext.userId, taskId);
+          return json(request, env, run);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Gate run failed';
+          const status = message === 'Product not found' ? 404 : 500;
+          return json(request, env, { error: message }, status);
+        }
       }
       if (path.match(/^\/api\/tasks\/[\w-]+$/) && request.method === 'GET') {
         return handleGetTask(request, path.split('/').pop()!, env, requestContext);

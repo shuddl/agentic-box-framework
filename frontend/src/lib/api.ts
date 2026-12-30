@@ -217,6 +217,7 @@ export interface FactoryProductRow {
   revenueNote: string;
   demandNote: string;
   gate: string;
+  gateChecks: Array<{ id: string; name: string; result: string; detail: string }>;
   nextAction: string;
   owner: string;
   previewUrl: string | null;
@@ -248,6 +249,18 @@ export interface FactoryStanding {
 
 export async function getFactoryStanding(): Promise<FactoryStanding> {
   return request('/api/factory/standing');
+}
+
+export interface FactoryGateRun {
+  id: string;
+  taskId: string;
+  passed: boolean;
+  checks: Array<{ id: string; name: string; result: string; detail: string }>;
+  createdAt: string;
+}
+
+export async function runFactoryGate(taskId: string): Promise<FactoryGateRun> {
+  return request(`/api/factory/gate/${taskId}`, { method: 'POST' });
 }
 
 // ---------------------------------------------------------------------------
