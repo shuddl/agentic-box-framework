@@ -15,6 +15,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import { API_BASE } from '../../../frontend/src/lib/api-base';
 import type {
   AdminStats,
   AdminUserRow,
@@ -112,7 +113,7 @@ export function AdminDashboard() {
 
   const fetchStats = useCallback(async () => {
     const headers = { 'Content-Type': 'application/json', ...getAuthHeaders() };
-    const res = await fetch('/api/admin/stats', { headers });
+    const res = await fetch(`${API_BASE}/api/admin/stats`, { headers });
     if (res.status === 403) {
       setDenied(true);
       return null;
@@ -138,7 +139,7 @@ export function AdminDashboard() {
 
   const fetchUsers = useCallback(async () => {
     const headers = { 'Content-Type': 'application/json', ...getAuthHeaders() };
-    const res = await fetch('/api/admin/users', { headers });
+    const res = await fetch(`${API_BASE}/api/admin/users`, { headers });
     if (!res.ok) return;
     const data = (await res.json()) as { users: AdminUserRow[] };
     setUsers(data.users ?? []);
@@ -146,7 +147,7 @@ export function AdminDashboard() {
 
   const fetchApps = useCallback(async () => {
     const headers = { 'Content-Type': 'application/json', ...getAuthHeaders() };
-    const res = await fetch('/api/admin/apps', { headers });
+    const res = await fetch(`${API_BASE}/api/admin/apps`, { headers });
     if (!res.ok) return;
     const data = (await res.json()) as { apps: AdminAppRow[] };
     setApps(data.apps ?? []);
@@ -154,7 +155,7 @@ export function AdminDashboard() {
 
   const fetchErrors = useCallback(async () => {
     const headers = { 'Content-Type': 'application/json', ...getAuthHeaders() };
-    const res = await fetch('/api/admin/errors', { headers });
+    const res = await fetch(`${API_BASE}/api/admin/errors`, { headers });
     if (!res.ok) return;
     const data = (await res.json()) as { errors: AdminErrorRow[] };
     setErrors(data.errors ?? []);
@@ -165,7 +166,7 @@ export function AdminDashboard() {
     try {
       const headers = { 'Content-Type': 'application/json', ...getAuthHeaders() };
       const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-      const res = await fetch(`/api/admin/metrics?since=${encodeURIComponent(since)}`, { headers });
+      const res = await fetch(`${API_BASE}/api/admin/metrics?since=${encodeURIComponent(since)}`, { headers });
       if (!res.ok) return;
       const data = (await res.json()) as { metrics: AdminMetricRow[] };
       setMetrics(data.metrics ?? []);
@@ -266,10 +267,10 @@ export function AdminDashboard() {
             Platform Metrics
           </h2>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <StatCard label="Total Apps" value={stats.totalApps.toLocaleString()} />
-            <StatCard label="Published" value={stats.publishedApps.toLocaleString()} />
+            <StatCard label="Total Apps" value={(stats.totalApps ?? 0).toLocaleString()} />
+            <StatCard label="Published" value={(stats.publishedApps ?? 0).toLocaleString()} />
             <StatCard label="Total Users" value={stats.totalUsers.toLocaleString()} />
-            <StatCard label="Active (7d)" value={stats.activeLastWeek.toLocaleString()} />
+            <StatCard label="Active (7d)" value={(stats.activeLastWeek ?? 0).toLocaleString()} />
           </div>
         </section>
       )}
@@ -368,7 +369,7 @@ export function AdminDashboard() {
                           <button
                             onClick={async () => {
                               const headers = { 'Content-Type': 'application/json', ...getAuthHeaders() };
-                              await fetch(`/api/admin/apps/${a.id}/retry`, { method: 'POST', headers });
+                              await fetch(`${API_BASE}/api/admin/apps/${a.id}/retry`, { method: 'POST', headers });
                               void fetchApps();
                             }}
                             className="text-xs px-2 py-1 border border-[#22c55e] text-[#22c55e] font-mono hover:bg-[#22c55e]/10 transition-colors"

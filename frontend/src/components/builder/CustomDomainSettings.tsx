@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { getCustomDomain, setCustomDomain, removeCustomDomain } from '@/lib/api';
-import type { CustomDomainConfig, CustomDomainStatus } from '@/types';
+import type { CustomDomainConfig } from '@/types';
+import { CUSTOM_DOMAIN_STATUS_LABELS } from '@features/custom-domains/frontend/status';
 
 /**
  * Custom Domain Settings panel.
@@ -20,11 +21,7 @@ interface CustomDomainSettingsProps {
   taskId: string;
 }
 
-const STATUS_LABELS: Record<CustomDomainStatus, { label: string; color: string }> = {
-  pending_verification: { label: 'Pending Verification', color: 'var(--warning, #f59e0b)' },
-  verified: { label: 'Verified', color: 'var(--accent, #22c55e)' },
-  failed: { label: 'Failed', color: 'var(--error, #ef4444)' },
-};
+const STATUS_LABELS = CUSTOM_DOMAIN_STATUS_LABELS;
 
 export default function CustomDomainSettings({ taskId }: CustomDomainSettingsProps) {
   const [config, setConfig] = useState<CustomDomainConfig | null>(null);
