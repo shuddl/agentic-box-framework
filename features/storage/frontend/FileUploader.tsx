@@ -81,8 +81,6 @@ function fileMatchesAccept(file: File, accept: string): boolean {
 // Component
 // ---------------------------------------------------------------------------
 
-const USER_ID = process.env.NEXT_PUBLIC_DEV_USER_ID || 'owner';
-
 export default function FileUploader({
   onUpload,
   onError,

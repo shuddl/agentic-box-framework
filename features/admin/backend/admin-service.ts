@@ -87,7 +87,18 @@ export async function getAdminStats(db: D1Database): Promise<AdminStats> {
     totalBuilds: (totalBuildsRow?.n ?? 0) as number,
     activeSubscriptions: (activeSubsRow?.n ?? 0) as number,
     totalRevenueCents: (revenueRow?.n ?? 0) as number,
+    totalApps: (totalTasksRow?.n ?? 0) as number,
+    publishedApps: (totalBuildsRow?.n ?? 0) as number,
+    activeLastWeek: await countActiveLastWeek(db),
   };
+}
+
+async function countActiveLastWeek(db: D1Database): Promise<number> {
+  const row = await db
+    .prepare("SELECT COUNT(DISTINCT user_id) AS n FROM tasks WHERE datetime(updated_at) >= datetime('now', '-7 days')")
+    .first()
+    .catch(() => ({ n: 0 }));
+  return Number((row as { n?: number } | null)?.n ?? 0);
 }
 
 // ---------------------------------------------------------------------------

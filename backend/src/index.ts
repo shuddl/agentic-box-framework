@@ -18,6 +18,7 @@ import {
   type TaskAccessRole,
 } from './utils/access';
 import { handleStage2Route } from './stage2/routes';
+import { buildFactoryStanding } from './factory/standing';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { createStripeService } from './stripe-service';
 import { generateShareToken, hashViewer, isExpired, detectForwarded } from './share-links';
@@ -321,6 +322,10 @@ export default {
       }
       if (path === '/api/tasks' && request.method === 'GET') {
         return handleListTasks(request, env, requestContext);
+      }
+      if (path === '/api/factory/standing' && request.method === 'GET') {
+        const standing = await buildFactoryStanding(env.DB, requestContext.userId);
+        return json(request, env, standing);
       }
       if (path.match(/^\/api\/tasks\/[\w-]+$/) && request.method === 'GET') {
         return handleGetTask(request, path.split('/').pop()!, env, requestContext);
@@ -2443,8 +2448,11 @@ ${originalHtml}
 </script>
 </body>
 </html>`;
-        pdfBytes = new TextEncoder().encode(printHtml).buffer;
-        console.log('pdf_export_html_fallback', { taskId, size: pdfBytes.byteLength });
+        const encoded = new TextEncoder().encode(printHtml);
+        const copy = new Uint8Array(encoded.byteLength);
+        copy.set(encoded);
+        pdfBytes = copy.buffer;
+        console.log('pdf_export_html_fallback', { taskId, size: copy.byteLength });
       }
     } catch (err) {
       console.warn('pdf_export_html_fallback_failed', {

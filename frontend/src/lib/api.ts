@@ -203,6 +203,53 @@ export async function listGoals(limit = 50): Promise<{ tasks: GoalListItem[] }> 
   return request(`/api/tasks?limit=${limit}`);
 }
 
+export interface FactoryProductRow {
+  id: string;
+  title: string;
+  description: string;
+  status: string;
+  stage: string;
+  standing: string;
+  health: string;
+  healthNote: string;
+  costCents: number | null;
+  revenueCents: number | null;
+  revenueNote: string;
+  demandNote: string;
+  gate: string;
+  nextAction: string;
+  owner: string;
+  previewUrl: string | null;
+  updatedAt: string;
+  band: 'human' | 'releasing' | 'live' | 'closed';
+}
+
+export interface FactoryStanding {
+  generatedAt: string;
+  timeZone: string;
+  day: string;
+  releasesToday: number;
+  releaseTarget: number;
+  slots: Array<{
+    id: string;
+    label: string;
+    deadline: string;
+    released: number;
+    target: number;
+    standing: string;
+  }>;
+  humanQueue: FactoryProductRow[];
+  products: FactoryProductRow[];
+  platform: {
+    standing: string;
+    nextAction: string;
+  };
+}
+
+export async function getFactoryStanding(): Promise<FactoryStanding> {
+  return request('/api/factory/standing');
+}
+
 // ---------------------------------------------------------------------------
 // Templates
 // ---------------------------------------------------------------------------

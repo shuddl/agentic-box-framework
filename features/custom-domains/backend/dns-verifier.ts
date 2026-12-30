@@ -118,7 +118,12 @@ export async function verifyPendingDomains(
     pending: [],
   };
 
-  for (const row of (rows.results || []) as PendingDomainRow[]) {
+  for (const raw of rows.results || []) {
+    const row: PendingDomainRow = {
+      id: String(raw.id),
+      domain: String(raw.domain),
+      check_attempts: Number(raw.check_attempts || 0),
+    };
     const result = await verifyDomain(row.domain);
     const attempts = (row.check_attempts || 0) + 1;
     const now = new Date().toISOString();

@@ -50,11 +50,11 @@ export async function handleStage2Route(
     try {
       const result = await handleStorageUpload(
         request,
-        env.WORKSPACES as any,
-        requestContext.userId,
+        { WORKSPACES: env.WORKSPACES },
+        requestContext,
       );
       void recordMetric(env.DB as any, 'storage_upload', 1, { user_id: requestContext.userId });
-      return jsonResponse(result, 201);
+      return jsonResponse(result.body, result.status);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Upload failed';
       console.error('stage2_storage_upload_error', { userId: requestContext.userId, error: msg });
@@ -68,10 +68,10 @@ export async function handleStage2Route(
   if (path === '/api/storage/files' && method === 'GET') {
     try {
       const result = await handleStorageListFiles(
-        env.WORKSPACES as any,
-        requestContext.userId,
+        { WORKSPACES: env.WORKSPACES },
+        requestContext,
       );
-      return jsonResponse(result);
+      return jsonResponse(result.body, result.status);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'List failed';
       console.error('stage2_storage_list_error', { userId: requestContext.userId, error: msg });
@@ -86,12 +86,11 @@ export async function handleStage2Route(
   if (getFileMatch && method === 'GET') {
     try {
       const result = await handleStorageGetFile(
-        env.WORKSPACES as any,
-        requestContext.userId,
         getFileMatch[1],
+        { WORKSPACES: env.WORKSPACES },
+        requestContext,
       );
-      if (!result) return jsonResponse({ error: 'File not found' }, 404);
-      return jsonResponse(result);
+      return jsonResponse(result.body, result.status);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Get file failed';
       console.error('stage2_storage_get_error', { fileId: getFileMatch[1], error: msg });
@@ -106,12 +105,12 @@ export async function handleStage2Route(
   if (deleteFileMatch && method === 'DELETE') {
     try {
       const result = await handleStorageDeleteFile(
-        env.WORKSPACES as any,
-        requestContext.userId,
         deleteFileMatch[1],
+        { WORKSPACES: env.WORKSPACES },
+        requestContext,
       );
       void recordMetric(env.DB as any, 'storage_delete', 1, { user_id: requestContext.userId });
-      return jsonResponse(result);
+      return jsonResponse(result.body, result.status);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Delete failed';
       console.error('stage2_storage_delete_error', { fileId: deleteFileMatch[1], error: msg });
