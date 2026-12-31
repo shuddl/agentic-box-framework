@@ -170,7 +170,7 @@ function escapeHtml(s: string): string {
 function securityHeaders(): Record<string, string> {
   return {
     'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy': "frame-ancestors https://agentbox-app.pages.dev https://agentbox.prettygood.work https://box.j--a.net 'self'; form-action 'self'",
+    'Content-Security-Policy': "frame-ancestors https://agentbox-app.pages.dev https://agentbox.prettygood.work https://box.spencers.app 'self'; form-action 'self'",
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Access-Control-Allow-Origin': '*',
   };
@@ -205,7 +205,7 @@ export default {
     // When a verified custom domain points here, we resolve the preview_id from D1
     // so the request is served as if it hit /<previewId>/...
     const host = (request.headers.get('Host') || '').toLowerCase();
-    if (host && !host.includes('preview.box.j--a.net') && !host.includes('localhost') && !host.includes('workers.dev')) {
+    if (host && !host.includes('preview.box.spencers.app') && !host.includes('localhost') && !host.includes('workers.dev')) {
       try {
         const domainRecord = await env.DB.prepare(
           'SELECT preview_id FROM custom_domains WHERE domain = ? AND status = ?'

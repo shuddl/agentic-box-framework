@@ -226,7 +226,7 @@ describe('smoke-test-runner', () => {
   describe('formatReport', () => {
     it('produces correct output format', () => {
       const report: SmokeTestReport = {
-        target: 'https://api.box.j--a.net',
+        target: 'https://api.box.spencers.app',
         timestamp: '2026-03-14T21:00:00.000Z',
         results: [
           { name: 'Health check', endpoint: '/api/health', status: 'pass', statusCode: 200, durationMs: 45 },
@@ -242,7 +242,7 @@ describe('smoke-test-runner', () => {
       const output = formatReport(report);
 
       expect(output).toContain('AgentBox Smoke Test');
-      expect(output).toContain('https://api.box.j--a.net');
+      expect(output).toContain('https://api.box.spencers.app');
       expect(output).toContain('2026-03-14T21:00:00.000Z');
       // Check result indicators
       expect(output).toContain('\u2713'); // checkmark for pass

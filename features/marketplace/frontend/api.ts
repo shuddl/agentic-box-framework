@@ -45,7 +45,7 @@ export class MarketplaceApiError extends Error {
 // ---------------------------------------------------------------------------
 
 const API_BASE =
-  (process.env.NEXT_PUBLIC_API_URL ?? 'https://api.box.j--a.net').replace(/\/+$/, '');
+  (process.env.NEXT_PUBLIC_API_URL ?? 'https://api.box.spencers.app').replace(/\/+$/, '');
 
 const USER_ID = process.env.NEXT_PUBLIC_DEV_USER_ID || 'owner';
 

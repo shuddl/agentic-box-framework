@@ -477,7 +477,7 @@ export class AppRuntime {
             'Authorization': `Bearer ${this.env.RESEND_API_KEY}`,
           },
           body: JSON.stringify({
-            from: step.from || 'noreply@box.j--a.net',
+            from: step.from || 'noreply@box.spencers.app',
             to,
             subject,
             html,

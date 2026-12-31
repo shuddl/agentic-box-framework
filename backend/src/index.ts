@@ -554,7 +554,7 @@ export default {
         );
         const domainId = crypto.randomUUID();
         const result = await provisioner.registerHostname(domainId, domain, taskId);
-        return json(request, env, { status: 'pending_dns', cnameTarget: 'preview.box.j--a.net', cfRegistered: result.registered });
+        return json(request, env, { status: 'pending_dns', cnameTarget: 'preview.box.spencers.app', cfRegistered: result.registered });
       }
 
       if (path.match(/^\/api\/tasks\/[\w-]+\/errors$/) && request.method === 'GET') {
@@ -1122,8 +1122,8 @@ export default {
           const stripeService = createStripeService(env.STRIPE_SECRET_KEY ?? '');
           const session = await stripeService.createAddonCheckoutSession({
             priceId,
-            successUrl: `${env.APP_URL ?? 'https://box.j--a.net'}/?addon_success=${addonId}&task=${taskId}`,
-            cancelUrl: `${env.APP_URL ?? 'https://box.j--a.net'}/`,
+            successUrl: `${env.APP_URL ?? 'https://box.spencers.app'}/?addon_success=${addonId}&task=${taskId}`,
+            cancelUrl: `${env.APP_URL ?? 'https://box.spencers.app'}/`,
             metadata: { userId: requestContext.userId, taskId, addonId },
           });
           console.log('addon_checkout_initiated', { userId: requestContext.userId, addonId, taskId });

@@ -36,7 +36,7 @@ function makeStoreSel(overrides: Record<string, unknown> = {}) {
     setSelectedProject: vi.fn(),
     previewMode: 'preview' as const,
     setPreviewMode: vi.fn(),
-    previewUrl: 'https://preview.box.j--a.net/abc/',
+    previewUrl: 'https://preview.box.spencers.app/abc/',
     activeModule: 'default',
     setActiveModule: vi.fn(),
     buildVersion: null,

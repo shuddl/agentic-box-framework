@@ -17,11 +17,11 @@ const geistMono = localFont({
 export const metadata: Metadata = {
   title: 'AgentBox — Build, Grow, Operate',
   description: 'Describe your idea. AgentBox will plan, build, and deploy it — powered by AI.',
-  metadataBase: new URL('https://box.j--a.net'),
+  metadataBase: new URL('https://box.spencers.app'),
   openGraph: {
     title: 'AgentBox — Build, Grow, Operate',
     description: 'Describe your idea. AgentBox will plan, build, and deploy it — powered by AI.',
-    url: 'https://box.j--a.net',
+    url: 'https://box.spencers.app',
     siteName: 'AgentBox',
     type: 'website',
   },

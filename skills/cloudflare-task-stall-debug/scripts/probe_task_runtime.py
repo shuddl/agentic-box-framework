@@ -237,7 +237,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Poll /api/tasks/:id and classify likely stall conditions.",
     )
-    parser.add_argument("--base-url", default="https://api.box.j--a.net", help="API base URL.")
+    parser.add_argument("--base-url", default="https://api.box.spencers.app", help="API base URL.")
     parser.add_argument("--task-id", required=True, help="Task ID to probe.")
     parser.add_argument(
         "--token-env",

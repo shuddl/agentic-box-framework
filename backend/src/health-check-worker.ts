@@ -127,7 +127,7 @@ export async function sendWeeklyDigests(env: AppEnv): Promise<void> {
         <li>Uptime: <strong>${uptimePct}%</strong></li>
         ${failureSection}
       </ul>
-      <p>View your app on <a href="https://box.j--a.net">AgentBox</a></p>
+      <p>View your app on <a href="https://box.spencers.app">AgentBox</a></p>
     `;
 
     await fetch('https://api.resend.com/emails', {
@@ -137,7 +137,7 @@ export async function sendWeeklyDigests(env: AppEnv): Promise<void> {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from: 'AgentBox <digest@box.j--a.net>',
+        from: 'AgentBox <digest@box.spencers.app>',
         to: userEmail,
         subject: `Your weekly app summary — ${appTitle}`,
         html,
