@@ -306,7 +306,7 @@ export default function HomeView() {
             className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-tertiary)] animate-stagger-up"
             style={{ animationDelay: '320ms' }}
           >
-            Priced by complexity — most projects $24 to $180. You see the price and approve before we build.
+            Priced by specialist hours. You agree to the quote and pay in full before work starts.
           </p>
 
           {/* ICP-tuned starter prompt chips — shown when input is empty.

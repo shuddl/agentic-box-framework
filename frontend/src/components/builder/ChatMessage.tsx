@@ -26,7 +26,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
 
   const priceCents = message.intakePriceCents ?? message.intakePrd?.priceCents;
   useEffect(() => {
-    if (message.type !== 'intake_prd_review' || !message.intakePrd || message.approvalStatus === 'approved') return;
+    if (message.type !== 'intake_prd_review' || (!message.intakePrd && !message.intakeProposal) || message.approvalStatus === 'approved') return;
     if (stripeClientSecret || !priceCents) return;
 
     let cancelled = false;
@@ -43,7 +43,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
         if (!cancelled) setPaymentLoading(false);
       });
     return () => { cancelled = true; };
-  }, [message.type, message.intakePrd, message.approvalStatus, message.projectId, priceCents, stripeClientSecret]);
+  }, [message.type, message.intakePrd, message.intakeProposal, message.approvalStatus, message.projectId, priceCents, stripeClientSecret]);
 
   const handleApprove = async () => {
     if (!message.humanTask || approving) return;

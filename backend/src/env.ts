@@ -11,6 +11,7 @@ export interface AppEnv {
   REQUIRE_CLOUDFLARE_ACCESS?: string;
   DEV_BYPASS_AUTH?: string;
   REQUIRE_PAYMENT?: string;
+  SPECIALIST_HOURLY_RATE_CENTS?: string;
   INTEGRATIONS_ENABLED?: string;
   GROW_ENABLED?: string;
   ACCESS_TEAM_DOMAIN?: string;

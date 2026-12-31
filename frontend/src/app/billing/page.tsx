@@ -65,7 +65,7 @@ function PricingExplainer() {
           <span className="font-mono text-lg text-[#22c55e] shrink-0 w-6">2</span>
           <div>
             <p className="text-sm text-zinc-200 font-medium">You agree to the price and pay</p>
-            <p className="text-xs text-zinc-500 mt-0.5">Priced at $0.0012 per estimated token. A typical app costs $24 - $180.</p>
+            <p className="text-xs text-zinc-500 mt-0.5">Priced by specialist hours. You pay the full quote before work starts.</p>
           </div>
         </div>
         <div className="flex items-start gap-4">

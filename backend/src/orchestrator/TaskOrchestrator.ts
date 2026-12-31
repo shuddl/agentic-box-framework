@@ -28,6 +28,9 @@ import type { Classification, DesignPhilosophy, IntegrationManifestItem } from '
 import { getPresentationIntakeQuestions, buildIntakeQuestionsPrompt, parseIntakeQuestionsResponse } from './intake-questions';
 import type { IntakeQuestion, IntakeAnswer } from './intake-questions';
 import { formatPrdSummary, buildPresentationSystemPrompt } from './prd-helpers';
+import { evaluateAcceptance, softwareDeliverableText, usesBrowserOnlyStorage } from '../quote/acceptance';
+import { buildFulfillmentPrompt, fulfillmentPlan, normalizeDeliverable } from '../quote/fulfillment';
+import { buildClientQuote, parseHourlyRateCents, paymentMatchesQuote, type ClientQuote, type RequestType } from '../quote/quote-contract';
 import type { CanonicalPrd, PresentationVariant, PrdPage, PhaseGate } from './prd-helpers';
 
 type CheckpointMode = 'phase' | 'milestone';
@@ -99,6 +102,16 @@ interface UserFacingProposal {
   mvpScope?: string;
   nextSteps?: string[];
   estimatedTokens?: number;
+  restatedRequest?: string;
+  requestType?: RequestType;
+  deliverable?: string;
+  acceptanceChecks?: string[];
+  specialistHours?: number;
+  hourlyRateCents?: number;
+  returnAt?: string;
+  returnTimeZone?: 'America/Los_Angeles';
+  paymentDue?: 'full_upfront';
+  quote?: ClientQuote;
 }
 
 // PresentationVariant — imported from ./prd-helpers
@@ -688,6 +701,12 @@ export class TaskOrchestrator extends DurableObject {
         if (this.aborted) return;
       }
 
+      const agreedQuote = this.state.intakeState?.userFacingProposal?.quote;
+      if (agreedQuote && agreedQuote.requestType !== 'software') {
+        await this.fulfillAgreedQuote(agreedQuote);
+        return;
+      }
+
       const maxCycles = this.resolveMaxCycles();
 
       let retryContext = '';
@@ -894,6 +913,11 @@ export class TaskOrchestrator extends DurableObject {
         this.broadcast('investor_report_card', reportCard);
       }
 
+      const softwareQuote = this.state.intakeState?.userFacingProposal?.quote;
+      if (softwareQuote?.requestType === 'software') {
+        await this.assertSoftwareAcceptance(softwareQuote);
+      }
+
       this.state.status = 'completed';
       this.state.completedAt = new Date().toISOString();
       this.state.checkpointState = 'idle';
@@ -986,6 +1010,11 @@ export class TaskOrchestrator extends DurableObject {
           investorType, answerMap
         );
         this.broadcast('investor_report_card', reportCard);
+      }
+
+      const resumedSoftwareQuote = this.state.intakeState?.userFacingProposal?.quote;
+      if (resumedSoftwareQuote?.requestType === 'software') {
+        await this.assertSoftwareAcceptance(resumedSoftwareQuote);
       }
 
       this.state.status = 'completed';
@@ -2091,6 +2120,13 @@ Respond ONLY with valid JSON (no markdown):
   ],
   "ourAssumptions": [
     "Plain English assumption we made to fill a gap"
+  ],
+  "restatedRequest": "The client's request in their own words",
+  "requestType": "writing|translation|marketing|data|software|ai|design|media|admin|support|finance|it|engineering|legal",
+  "deliverable": "The exact file, URL, or service result the client receives",
+  "specialistHours": 2,
+  "acceptanceChecks": [
+    "An observable check the finished work must pass"
   ]
 }
 
@@ -2105,6 +2141,9 @@ RULES:
 - mvpScope: One sentence defining the first version
 - nextSteps: 2-3 items
 - ourAssumptions: 2-4 things inferred from context that the user should confirm
+- specialistHours: positive number of specialist hours required to finish the deliverable
+- acceptanceChecks: 2-5 observable checks the finished work must pass
+- requestType: one of writing, translation, marketing, data, software, ai, design, media, admin, support, finance, it, engineering, legal
 - NEVER mention: HTML, CSS, JavaScript, API, database, localStorage, component, endpoint, deploy, server`,
       3000
     );
@@ -2149,10 +2188,121 @@ RULES:
       });
       proposal.addOnMonthlyCents = 0; // All included in flat hosting
     }
-    proposal.basePriceCents = proposal.priceCents;
-    proposal.totalMonthlyCents = MONTHLY_HOSTING_CENTS; // Flat $23/mo includes everything
+    const hourlyRateCents = parseHourlyRateCents(this.appEnv.SPECIALIST_HOURLY_RATE_CENTS);
+    const specialistHours = Number(raw.specialistHours);
+    const quote = buildClientQuote({
+      restatedRequest: (raw.restatedRequest as string) || instruction,
+      requestType: raw.requestType as string | undefined,
+      deliverable: (raw.deliverable as string) || proposal.whatSuccessLooksLike || proposal.theIdea,
+      included: proposal.whatItDoes,
+      excluded: proposal.notIncluded.map((item) => item.item),
+      acceptanceChecks: Array.isArray(raw.acceptanceChecks)
+        ? (raw.acceptanceChecks as string[])
+        : [proposal.whatSuccessLooksLike || 'The deliverable matches the agreed request'],
+      assumptions: proposal.ourAssumptions,
+      specialistHours,
+      hourlyRateCents,
+    });
+    proposal.restatedRequest = quote.restatedRequest;
+    proposal.requestType = quote.requestType;
+    proposal.deliverable = quote.deliverable;
+    proposal.acceptanceChecks = quote.acceptanceChecks;
+    proposal.specialistHours = quote.specialistHours;
+    proposal.hourlyRateCents = quote.hourlyRateCents;
+    proposal.priceCents = quote.priceCents;
+    proposal.returnAt = quote.returnAt;
+    proposal.returnTimeZone = quote.returnTimeZone;
+    proposal.paymentDue = quote.paymentDue;
+    proposal.quote = quote;
+    proposal.basePriceCents = quote.priceCents;
+    proposal.totalMonthlyCents = 0;
 
+    await this.persistQuote(quote);
     return proposal;
+  }
+
+  private async persistQuote(quote: ClientQuote): Promise<void> {
+    if (!this.state) return;
+    try {
+      await this.appEnv.DB.prepare('UPDATE tasks SET quote_json = ?, updated_at = ? WHERE id = ?')
+        .bind(JSON.stringify(quote), new Date().toISOString(), this.state.taskId)
+        .run();
+    } catch (error) {
+      console.log('quote_persist_failed', { taskId: this.state.taskId, error: String(error) });
+      throw error;
+    }
+  }
+
+  private async assertSoftwareAcceptance(quote: ClientQuote): Promise<void> {
+    if (!this.state?.activePreviewId) {
+      throw new Error('Software deliverable has no preview to check.');
+    }
+    const preview = await this.appEnv.DB.prepare('SELECT r2_prefix FROM previews WHERE id = ?')
+      .bind(this.state.activePreviewId)
+      .first<{ r2_prefix: string }>();
+    if (!preview?.r2_prefix) throw new Error('Software deliverable preview is missing.');
+
+    const listed = await this.appEnv.WORKSPACES.list({ prefix: `${preview.r2_prefix}/` });
+    const files: Array<{ path: string; content: string }> = [];
+    for (const object of listed.objects) {
+      if (object.key.endsWith('.js') || object.key.endsWith('.html') || object.key.endsWith('.json')) {
+        const body = await this.appEnv.WORKSPACES.get(object.key);
+        if (body) files.push({ path: object.key, content: await body.text() });
+      }
+    }
+    if (files.length === 0) throw new Error('Software deliverable has no files to check.');
+    if (usesBrowserOnlyStorage(files)) {
+      throw new Error('Software deliverable stores data only in the browser.');
+    }
+    const report = evaluateAcceptance(softwareDeliverableText(files), quote.acceptanceChecks);
+    this.state.outputData = { ...(this.state.outputData || {}), acceptance: report };
+    if (!report.passed) {
+      throw new Error(`Software deliverable failed acceptance: ${report.results.filter((item) => item.status === 'fail').map((item) => item.check).join('; ')}`);
+    }
+  }
+
+  private async fulfillAgreedQuote(quote: ClientQuote): Promise<void> {
+    if (!this.state) return;
+    this.state.status = 'executing';
+    this.broadcast('status', { status: 'executing', message: 'Producing the agreed deliverable...' });
+    const plan = fulfillmentPlan(quote.requestType);
+    const generated = await this.claude(
+      buildFulfillmentPrompt({
+        requestType: quote.requestType,
+        restatedRequest: quote.restatedRequest,
+        deliverable: quote.deliverable,
+        acceptanceChecks: quote.acceptanceChecks,
+        sourceMaterial: this.state.instruction,
+      }),
+      8000
+    );
+    const content = normalizeDeliverable(quote.requestType, generated.text);
+    const report = evaluateAcceptance(content, quote.acceptanceChecks);
+    const artifactId = `art_${crypto.randomUUID().slice(0, 12)}`;
+    const r2Key = `workspaces/${this.state.userId}/${this.state.taskId}/${artifactId}/${plan.filename}`;
+    await this.appEnv.WORKSPACES.put(r2Key, content, { httpMetadata: { contentType: plan.mimeType } });
+    this.state.artifacts = [
+      ...(this.state.artifacts || []),
+      {
+        id: artifactId,
+        filename: plan.filename,
+        mimeType: plan.mimeType,
+        size: new TextEncoder().encode(content).length,
+        r2Key,
+        createdAt: new Date().toISOString(),
+      },
+    ];
+    this.state.outputData = {
+      ...(this.state.outputData || {}),
+      fulfillment: { requestType: quote.requestType, acceptance: report, r2Key },
+    };
+    if (!report.passed) {
+      throw new Error(`Deliverable failed acceptance: ${report.results.filter((item) => item.status === 'fail').map((item) => item.check).join('; ')}`);
+    }
+    this.state.status = 'completed';
+    this.state.completedAt = new Date().toISOString();
+    this.broadcast('status', { status: 'completed', message: 'Deliverable passed the agreed acceptance checks.' });
+    await this.persist();
   }
 
   private async generateCanonicalPrd(
@@ -3075,7 +3225,7 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
       this.generateCanonicalPrd(classification, intake.answers),
     ]);
 
-    proposal.priceCents = prd.priceCents;
+    proposal.priceCents = proposal.quote?.priceCents ?? proposal.priceCents;
 
     // Inject conversation-derived assumptions into proposal
     if (intake.assumptions && intake.assumptions.length > 0) {
@@ -3098,7 +3248,7 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     while (proposalAction !== 'approve') {
       this.broadcast('intake_prd_review', {
         proposal,
-        priceCents: prd.priceCents,
+        priceCents: proposal.priceCents,
         estimatedTokens: prd.estimatedTokens,
       });
 
@@ -3118,7 +3268,7 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
           this.generateCanonicalPrd(classification, intake.answers),
         ]);
 
-        revisedProposal.priceCents = revisedPrd.priceCents;
+        revisedProposal.priceCents = revisedProposal.quote?.priceCents ?? revisedProposal.priceCents;
         Object.assign(proposal, revisedProposal);
         intake.canonicalPrd = revisedPrd;
         await this.persist();
@@ -3687,13 +3837,20 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
         }
 
         const paymentRecord = await this.appEnv.DB.prepare(
-          'SELECT id FROM build_payments WHERE task_id = ? AND stripe_payment_intent_id = ?'
+          'SELECT id, amount_cents FROM build_payments WHERE task_id = ? AND stripe_payment_intent_id = ?'
         )
           .bind(this.state.taskId, paymentIntentId)
-          .first();
+          .first() as { id: string; amount_cents: number } | null;
         if (!paymentRecord) {
           return new Response(
             JSON.stringify({ error: 'Payment record not found' }),
+            { status: 402, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        const quote = intake.userFacingProposal?.quote;
+        if (quote && !paymentMatchesQuote(paymentRecord.amount_cents, quote)) {
+          return new Response(
+            JSON.stringify({ error: 'Payment amount does not match the agreed quote' }),
             { status: 402, headers: { 'Content-Type': 'application/json' } }
           );
         }
@@ -3718,7 +3875,7 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
 
       intake.prdApproved = true;
       intake.status = 'confirmed';
-      intake.agreedPriceCents = intake.canonicalPrd?.priceCents || 0;
+      intake.agreedPriceCents = intake.userFacingProposal?.quote?.priceCents || intake.canonicalPrd?.priceCents || 0;
       if (intake.canonicalPrd) {
         this.state.canonicalPrd = JSON.stringify(intake.canonicalPrd);
         this.state.inputs = {

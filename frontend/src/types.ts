@@ -207,6 +207,15 @@ export interface UserFacingProposal {
   mvpScope?: string;
   nextSteps?: string[];
   estimatedTokens?: number;
+  restatedRequest?: string;
+  requestType?: string;
+  deliverable?: string;
+  acceptanceChecks?: string[];
+  specialistHours?: number;
+  hourlyRateCents?: number;
+  returnAt?: string;
+  returnTimeZone?: string;
+  paymentDue?: 'full_upfront';
 }
 
 // === Builder UI types (new) ===
