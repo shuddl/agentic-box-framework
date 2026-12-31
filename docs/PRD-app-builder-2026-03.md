@@ -239,16 +239,16 @@ All non-MVP features are gated behind flags. Flags are set in `wrangler.toml` (b
 
 ---
 
-## 9. What Is NOT in This Product
+## 9. Product capabilities that remain
 
-These are explicit removals. If a subagent proposes building these, it is out of scope:
+These capabilities remain in the product. They are not removed and they are not out of scope:
 
-- **Pitch deck generator** — Different ICP (VC-funded founders), different use case. Removed.
-- **PRD Studio** — Developer/PM tool, not business operator tool. Removed.
-- **Growth lab ICE scoring** — Requires existing users and growth expertise. Premature.
-- **Shopify/3D render integration (Stage 2)** — Previous product, wrong direction. Removed.
-- **VEQI measurement** — Internal metric irrelevant to north star. Removed.
-- **Capability agent "skills" stubs** — Redesigned around actual ICP needs in Grow/Operate phases. The 7 old stubs (data-pipeline, email-automation, etc.) are deleted.
+- **Pitch deck generator**
+- **PRD Studio**
+- **Growth lab ICE scoring**
+- **Shopify/3D render integration**
+- **VEQI measurement**
+- **Capability agent skills**
 
 ---
 

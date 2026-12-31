@@ -111,13 +111,19 @@ Request: "Make a 10-slide investor deck for a bakery booking product."
 
 ## 5. Scope
 
-In scope: quoting, payment, fulfillment, acceptance, delivery, the deck generator, team fulfillment for ungated categories, and the records those steps require. The deck generator is part of the product. A deck request is a product deliverable.
+In scope: quoting, payment, fulfillment, acceptance, delivery, team fulfillment for ungated categories, and the records those steps require. These existing capabilities remain in the product and are not removed:
+
+- Pitch deck generator
+- PRD Studio
+- Growth lab ICE scoring
+- Shopify and 3D render integration
+- VEQI measurement
+- Capability agent skills
 
 Out of scope:
 
 - Upwork bidding, proposals, or freelancer profiles
 - A monthly hosting subscription as the product price
-- Growth experiments and the factory standing wall
 - Licensed legal representation
 - Recurring work beyond the period and volume named on the quote
 - Changing an accepted quote except by issuing a new quote
