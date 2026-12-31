@@ -8,7 +8,7 @@ compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
 routes = [
-  { pattern = "api.box.spencers.app", custom_domain = true }
+  { pattern = "api.spencers.app", custom_domain = true }
 ]
 
 # D1 Database (already created)

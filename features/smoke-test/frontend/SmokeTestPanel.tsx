@@ -1,4 +1,4 @@
-// Production smoke checks call https://api.box.spencers.app.
+// Production smoke checks call https://api.spencers.app.
 /**
  * SmokeTestPanel — Admin UI for triggering and viewing smoke tests.
  *

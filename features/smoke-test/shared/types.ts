@@ -24,7 +24,7 @@ export interface SmokeTestResult {
 // ---------------------------------------------------------------------------
 
 export interface SmokeTestReport {
-  /** Base URL that was tested (e.g. "https://api.box.spencers.app") */
+  /** Base URL that was tested (e.g. "https://api.spencers.app") */
   target: string;
   /** ISO-8601 timestamp when the test run started */
   timestamp: string;
