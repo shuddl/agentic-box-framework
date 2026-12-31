@@ -4,7 +4,7 @@ import { render, screen, cleanup } from '@testing-library/react';
 import ShareModal from './ShareModal';
 
 vi.mock('@/lib/api', () => ({
-  createShareLink: vi.fn().mockResolvedValue({ shareUrl: 'https://share.box.j--a.net/test-token' }),
+  createShareLink: vi.fn().mockResolvedValue({ shareUrl: 'https://share.box.spencers.app/test-token' }),
   exportProject: vi.fn().mockResolvedValue({ files: [] }),
   exportProjectZip: vi.fn().mockResolvedValue({ downloadUrl: 'https://r2.example.com/export.zip' }),
 }));

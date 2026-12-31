@@ -48,7 +48,7 @@ describe('CustomDomainSettings', () => {
     mockSet.mockResolvedValue({
       domain: 'app.example.com',
       status: 'pending_verification',
-      dnsInstructions: [{ type: 'CNAME', name: 'app.example.com', value: 'preview.box.j--a.net', ttl: 3600 }],
+      dnsInstructions: [{ type: 'CNAME', name: 'app.example.com', value: 'preview.box.spencers.app', ttl: 3600 }],
       verifiedAt: null,
       createdAt: new Date().toISOString(),
     });
@@ -79,7 +79,7 @@ describe('CustomDomainSettings', () => {
     mockGet.mockResolvedValue({
       domain: 'app.example.com',
       status: 'pending_verification',
-      dnsInstructions: [{ type: 'CNAME', name: 'app.example.com', value: 'preview.box.j--a.net', ttl: 3600 }],
+      dnsInstructions: [{ type: 'CNAME', name: 'app.example.com', value: 'preview.box.spencers.app', ttl: 3600 }],
       verifiedAt: null,
       createdAt: new Date().toISOString(),
     });
@@ -90,7 +90,7 @@ describe('CustomDomainSettings', () => {
     fireEvent.click(headerBtn);
 
     await waitFor(() => {
-      expect(screen.getByText(/preview\.box\.j--a\.net/i)).toBeDefined();
+      expect(screen.getByText(/preview\.box\.spencers\.app/i)).toBeDefined();
     });
   });
 

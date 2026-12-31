@@ -33,8 +33,8 @@ jobs:
 
       - name: Build for Cloudflare Pages
         env:
-          NEXT_PUBLIC_API_URL: https://api.box.j--a.net
-          NEXT_PUBLIC_ENGINE_URL: https://api.box.j--a.net
+          NEXT_PUBLIC_API_URL: https://api.spencers.app
+          NEXT_PUBLIC_ENGINE_URL: https://api.spencers.app
           NEXT_PUBLIC_DEV_USER_ID: owner
           NEXT_TELEMETRY_DISABLED: '1'
         run: npx @cloudflare/next-on-pages

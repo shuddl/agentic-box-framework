@@ -5034,7 +5034,7 @@ Return JSON only:
           httpMetadata: { contentType: 'text/html' },
         });
 
-        const previewUrl = `https://preview.box.j--a.net/${previewId}/`;
+        const previewUrl = `https://preview.box.spencers.app/${previewId}/`;
         const now = new Date().toISOString();
         await this.appEnv.DB.prepare(
           `INSERT INTO previews (id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, created_at, updated_at)
@@ -5544,7 +5544,7 @@ Return:
           });
 
           // Persist preview to D1
-          const previewUrl = `https://preview.box.j--a.net/${previewId}/`;
+          const previewUrl = `https://preview.box.spencers.app/${previewId}/`;
           await this.appEnv.DB.prepare(
             `INSERT OR REPLACE INTO previews (id, task_id, user_id, r2_prefix, preview_url, created_at) VALUES (?, ?, ?, ?, ?, ?)`
           ).bind(previewId, this.state!.taskId, this.state!.userId, r2Prefix, previewUrl, new Date().toISOString()).run();
@@ -5681,7 +5681,7 @@ Return:
           });
 
           // Persist preview to D1
-          const previewUrl = `https://preview.box.j--a.net/${previewId}/`;
+          const previewUrl = `https://preview.box.spencers.app/${previewId}/`;
           await this.appEnv.DB.prepare(
             `INSERT OR REPLACE INTO previews (id, task_id, user_id, r2_prefix, preview_url, created_at) VALUES (?, ?, ?, ?, ?, ?)`
           ).bind(previewId, this.state!.taskId, this.state!.userId, r2Prefix, previewUrl, new Date().toISOString()).run();
@@ -6079,7 +6079,7 @@ RULES:
             httpMetadata: { contentType: 'application/json' },
           });
 
-          const previewUrl = `https://preview.box.j--a.net/${vpId}/`;
+          const previewUrl = `https://preview.box.spencers.app/${vpId}/`;
           const now = new Date().toISOString();
           await this.appEnv.DB.prepare(
             `INSERT INTO previews (id, task_id, user_id, name, status, framework, entry_file, r2_prefix, preview_url, build_log, file_manifest, variant_group, created_at, updated_at) VALUES (?, ?, ?, ?, 'live', 'static', 'index.html', ?, ?, '[]', ?, ?, ?, ?)`
@@ -6221,7 +6221,7 @@ CRITICAL: The index.html content field must contain the complete, working HTML f
           { httpMetadata: { contentType: 'application/json' } }
         );
 
-        const landingUrl = `https://preview.box.j--a.net/${lpId}/`;
+        const landingUrl = `https://preview.box.spencers.app/${lpId}/`;
         const now = new Date().toISOString();
 
         // Insert as a separate preview row — does not overwrite the app preview

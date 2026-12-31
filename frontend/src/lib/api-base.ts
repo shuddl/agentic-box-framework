@@ -1,4 +1,4 @@
-const PRODUCTION_API = 'https://api.box.j--a.net';
+const PRODUCTION_API = 'https://api.spencers.app';
 
 function normalizeBase(base: string): string {
   if (!base) return PRODUCTION_API;

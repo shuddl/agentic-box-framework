@@ -117,7 +117,7 @@ export async function createBillingPortalSession(
 
   const session = await stripe.billingPortal.sessions.create({
     customer: sub.stripe_customer_id,
-    return_url: 'https://box.j--a.net/billing',
+    return_url: 'https://box.spencers.app/billing',
   });
 
   console.log('billing_portal_session_created', { userId });

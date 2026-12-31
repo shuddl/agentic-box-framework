@@ -12,6 +12,7 @@
  *   - "Free" plan users have no stripe_customer_id, so the "Manage billing" button is
  *     only shown when they have an active paid plan.
  *   - Redirects happen via window.location.href — no router dependency needed.
+ *   - Stripe returns the browser to https://box.spencers.app/billing.
  *   - Design matches dark theme: bg-[#0a0a0a], accent green #22c55e.
  */
 

@@ -148,7 +148,7 @@ describe('verifyDomain', () => {
   });
 
   it('normalizes trailing dot in CNAME response', async () => {
-    // DNS responses often include trailing dots (e.g. "preview.box.j--a.net.")
+    // DNS responses often include trailing dots (e.g. "preview.box.spencers.app.")
     fetchMock.mockResolvedValueOnce(
       dnsJsonResponse([{ type: 5, data: `${CNAME_TARGET}.` }])
     );
@@ -180,7 +180,7 @@ describe('verifyDomain', () => {
 
   it('performs case-insensitive CNAME comparison', async () => {
     fetchMock.mockResolvedValueOnce(
-      dnsJsonResponse([{ type: 5, data: 'Preview.Box.J--A.Net' }])
+      dnsJsonResponse([{ type: 5, data: 'Preview.Box.Spencers.App' }])
     );
 
     const result = await verifyDomain('case.example.com');
@@ -209,8 +209,8 @@ describe('verifyDomain', () => {
 // ====================================================================
 
 describe('CNAME_TARGET', () => {
-  it('is preview.box.j--a.net', () => {
-    expect(CNAME_TARGET).toBe('preview.box.j--a.net');
+  it('is preview.box.spencers.app', () => {
+    expect(CNAME_TARGET).toBe('preview.box.spencers.app');
   });
 });
 

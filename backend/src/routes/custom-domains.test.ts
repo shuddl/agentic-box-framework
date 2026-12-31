@@ -89,7 +89,7 @@ describe('handleSetCustomDomain', () => {
     expect(body.domain).toBe('app.example.com');
     expect(body.status).toBe('pending_verification');
     expect(body.dnsInstructions).toHaveLength(1);
-    expect(body.dnsInstructions[0]).toMatchObject({ type: 'CNAME', value: 'preview.box.j--a.net' });
+    expect(body.dnsInstructions[0]).toMatchObject({ type: 'CNAME', value: 'preview.box.spencers.app' });
   });
 });
 

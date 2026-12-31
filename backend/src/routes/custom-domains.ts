@@ -24,7 +24,7 @@
  *     implementation simple while still being production-safe.
  *   - One custom domain per task (latest wins). If a task already has a domain,
  *     the old record is replaced.
- *   - The CNAME target is always preview.box.j--a.net. Changeable via the
+ *   - The CNAME target is always preview.box.spencers.app. Changeable via the
  *     PREVIEW_HOST constant below.
  */
 
@@ -32,7 +32,7 @@ import type { AppEnv } from '../env';
 import { CustomDomainProvisioner } from '../orchestrator/steps/CustomDomainProvisioner';
 import { recordMetric } from '../observability/structured-metrics';
 
-const PREVIEW_HOST = 'preview.box.j--a.net';
+const PREVIEW_HOST = 'preview.box.spencers.app';
 
 /** Lightweight domain format validation (RFC-ish, not exhaustive). */
 function isValidDomain(domain: string): boolean {

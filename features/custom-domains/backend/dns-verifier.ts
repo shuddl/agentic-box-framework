@@ -16,7 +16,7 @@ import type { VerificationResult, VerificationBatchResult } from '../shared/type
 import { recordMetric } from '../../../backend/src/observability/structured-metrics';
 
 /** The expected CNAME target for custom domains */
-export const CNAME_TARGET = 'preview.box.j--a.net';
+export const CNAME_TARGET = 'preview.box.spencers.app';
 
 /** Maximum number of verification attempts before marking as failed */
 export const MAX_CHECK_ATTEMPTS = 10;
@@ -73,7 +73,7 @@ export async function verifyDomain(domain: string): Promise<VerificationResult> 
       };
     }
 
-    // Normalize: DNS responses often include a trailing dot (e.g. "preview.box.j--a.net.")
+    // Normalize: DNS responses often include a trailing dot (e.g. "preview.box.spencers.app.")
     const cnameTarget = cnameRecord.data.replace(/\.$/, '');
     const verified = cnameTarget.toLowerCase() === CNAME_TARGET.toLowerCase();
 

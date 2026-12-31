@@ -8,7 +8,7 @@ compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
 routes = [
-  { pattern = "api.box.j--a.net", custom_domain = true }
+  { pattern = "api.spencers.app", custom_domain = true }
 ]
 
 # D1 Database (already created)
@@ -42,7 +42,7 @@ crons = ["*/5 * * * *", "0 9 * * 1"]
 
 [vars]
 ENVIRONMENT = "production"
-ALLOWED_ORIGINS = "https://agentbox-app.pages.dev,https://agentbox.prettygood.work,https://box.j--a.net"
+ALLOWED_ORIGINS = "https://agentbox-app.pages.dev,https://box.spencers.app"
 REQUIRE_CLOUDFLARE_ACCESS = "false"
 DEV_BYPASS_AUTH = "false"
 REQUIRE_PAYMENT = "false"
@@ -56,8 +56,8 @@ ADMIN_USER_ID = ""
 ADMIN_USER_IDS = ""
 ENABLE_INTERNAL_BILLING_BYPASS = "false"
 INTERNAL_BYPASS_USER_IDS = ""
-APP_URL = "https://box.j--a.net"
-CF_ZONE_ID = "66e943def777998a8cff755b93546e1d"
+APP_URL = "https://box.spencers.app"
+CF_ZONE_ID = "8b1626424c887d4dd82a3e5b461cf382"
 CF_ACCOUNT_ID = "1d40ee303e35970bbd47a10f8ad7d466"
 PLAUSIBLE_DOMAIN = ""
 # Stripe add-on price IDs (create in Stripe dashboard, paste IDs here)
@@ -114,7 +114,7 @@ new_classes = ["TaskOrchestrator", "CollaborationDO"]
 
 [env.staging.vars]
 ENVIRONMENT = "staging"
-ALLOWED_ORIGINS = "http://localhost:3000,https://agentbox-app.pages.dev,https://agentbox.prettygood.work,https://box.j--a.net"
+ALLOWED_ORIGINS = "http://localhost:3000,https://agentbox-app.pages.dev,https://box.spencers.app"
 REQUIRE_CLOUDFLARE_ACCESS = "false"
 DEV_BYPASS_AUTH = "false"
 REQUIRE_PAYMENT = "false"

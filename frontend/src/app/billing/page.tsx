@@ -387,7 +387,7 @@ export default function BillingPage() {
         <p className="mt-8 text-xs text-zinc-500 text-center">
           Questions?{' '}
           <a
-            href="mailto:support@box.j--a.net"
+            href="mailto:support@box.spencers.app"
             className="text-zinc-400 hover:text-zinc-200 underline transition-colors"
           >
             Contact support

@@ -106,7 +106,7 @@ function securityHeaders(): Record<string, string> {
   return {
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy':
-      "frame-ancestors https://agentbox-app.pages.dev https://agentbox.prettygood.work https://box.j--a.net 'self'; form-action 'self'",
+      "frame-ancestors https://agentbox-app.pages.dev https://agentbox.prettygood.work https://box.spencers.app 'self'; form-action 'self'",
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Access-Control-Allow-Origin': '*',
   };

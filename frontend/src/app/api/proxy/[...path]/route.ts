@@ -2,7 +2,7 @@ import type { NextRequest } from 'next/server';
 
 export const runtime = 'edge';
 
-const DEFAULT_ENGINE_URL = 'https://api.box.j--a.net';
+const DEFAULT_ENGINE_URL = 'https://api.spencers.app';
 
 function resolveEngineUrl(): string {
   const configured = process.env.NEXT_PUBLIC_ENGINE_URL || process.env.AGENTBOX_ENGINE_URL || DEFAULT_ENGINE_URL;

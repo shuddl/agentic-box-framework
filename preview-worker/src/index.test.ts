@@ -38,7 +38,7 @@ describe('preview-worker base tag injection', () => {
     });
 
     const { default: worker } = await import('./index');
-    const request = new Request('https://preview.box.j--a.net/prev_abc123/');
+    const request = new Request('https://preview.box.spencers.app/prev_abc123/');
     const response = await worker.fetch(request, { BUCKET: bucket, DB: mockDb() } as any);
     const html = await response.text();
 
@@ -54,7 +54,7 @@ describe('preview-worker base tag injection', () => {
     });
 
     const { default: worker } = await import('./index');
-    const request = new Request('https://preview.box.j--a.net/prev_abc123/styles.css');
+    const request = new Request('https://preview.box.spencers.app/prev_abc123/styles.css');
     const response = await worker.fetch(request, { BUCKET: bucket, DB: mockDb() } as any);
     const text = await response.text();
 
@@ -187,7 +187,7 @@ describe('payment endpoints — /api/_payments/*', () => {
     const { db, bucket } = makePaymentEnv({ transactions: rows });
 
     const { default: worker } = await import('./index');
-    const request = new Request('https://preview.box.j--a.net/app_test/api/_payments/transactions', {
+    const request = new Request('https://preview.box.spencers.app/app_test/api/_payments/transactions', {
       method: 'GET',
     });
 
@@ -202,7 +202,7 @@ describe('payment endpoints — /api/_payments/*', () => {
     const { db, bucket } = makePaymentEnv({ transactions: [] });
 
     const { default: worker } = await import('./index');
-    const request = new Request('https://preview.box.j--a.net/app_test/api/_payments/transactions', {
+    const request = new Request('https://preview.box.spencers.app/app_test/api/_payments/transactions', {
       method: 'GET',
     });
 
@@ -221,7 +221,7 @@ describe('payment endpoints — /api/_payments/*', () => {
     const { db, bucket } = makePaymentEnv({});
 
     const { default: worker } = await import('./index');
-    const request = new Request('https://preview.box.j--a.net/app_test/api/_payments/create-checkout', {
+    const request = new Request('https://preview.box.spencers.app/app_test/api/_payments/create-checkout', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -249,7 +249,7 @@ describe('payment endpoints — /api/_payments/*', () => {
     const { db, bucket } = makePaymentEnv({});
 
     const { default: worker } = await import('./index');
-    const request = new Request('https://preview.box.j--a.net/app_test/api/_payments/create-checkout', {
+    const request = new Request('https://preview.box.spencers.app/app_test/api/_payments/create-checkout', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -269,7 +269,7 @@ describe('payment endpoints — /api/_payments/*', () => {
     const { db, bucket } = makePaymentEnv({});
 
     const { default: worker } = await import('./index');
-    const request = new Request('https://preview.box.j--a.net/app_test/api/_payments/create-checkout', {
+    const request = new Request('https://preview.box.spencers.app/app_test/api/_payments/create-checkout', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -317,7 +317,7 @@ describe('payment endpoints — /api/_payments/*', () => {
     };
 
     const { default: worker } = await import('./index');
-    const request = new Request('https://preview.box.j--a.net/app_test/api/_payments/webhook', {
+    const request = new Request('https://preview.box.spencers.app/app_test/api/_payments/webhook', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(event),
@@ -350,7 +350,7 @@ describe('payment endpoints — /api/_payments/*', () => {
     const event = { type: 'customer.created', data: { object: { id: 'cus_abc' } } };
 
     const { default: worker } = await import('./index');
-    const request = new Request('https://preview.box.j--a.net/app_test/api/_payments/webhook', {
+    const request = new Request('https://preview.box.spencers.app/app_test/api/_payments/webhook', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(event),
@@ -368,7 +368,7 @@ describe('payment endpoints — /api/_payments/*', () => {
     const { db, bucket } = makePaymentEnv({ stripeKey: '' });
 
     const { default: worker } = await import('./index');
-    const request = new Request('https://preview.box.j--a.net/app_test/api/_payments/webhook', {
+    const request = new Request('https://preview.box.spencers.app/app_test/api/_payments/webhook', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ type: 'checkout.session.completed', data: { object: {} } }),

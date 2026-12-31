@@ -3,7 +3,7 @@
  *
  * Assumptions:
  *   - RESEND_API_KEY is an optional env var; if absent, sends are silently skipped.
- *   - "From" address is always notifications@box.j--a.net branded as "AgentBox".
+ *   - "From" address is always notifications@box.spencers.app branded as "AgentBox".
  *   - Notification preferences default to enabled when no DB row exists for the user.
  *   - HTML templates are minimal inline-CSS designs matching the dark-theme palette
  *     (#0a0a0a bg, #22c55e accent).
@@ -56,7 +56,7 @@ export interface NotificationPreferences {
 // Resend API
 // ---------------------------------------------------------------------------
 
-const FROM_ADDRESS = 'AgentBox <notifications@box.j--a.net>';
+const FROM_ADDRESS = 'AgentBox <notifications@box.spencers.app>';
 const RESEND_ENDPOINT = 'https://api.resend.com/emails';
 
 /**
@@ -326,8 +326,8 @@ function buildFailedTemplate(p: NotificationPayload): RenderedTemplate {
   const title = p.taskTitle ?? 'Your app';
   const errorMsg = p.errorMessage ?? 'An unexpected error occurred.';
   const detailsUrl = p.taskId
-    ? `https://box.j--a.net/builder/${p.taskId}`
-    : 'https://box.j--a.net';
+    ? `https://box.spencers.app/builder/${p.taskId}`
+    : 'https://box.spencers.app';
 
   const body = `
     <p style="color:#d1d5db;font-family:monospace;font-size:13px;line-height:1.6;">
@@ -349,7 +349,7 @@ function buildFailedTemplate(p: NotificationPayload): RenderedTemplate {
 
 function inviteTemplate(p: NotificationPayload): RenderedTemplate {
   const title = p.taskTitle ?? 'a project';
-  const acceptUrl = p.previewUrl ?? 'https://box.j--a.net';
+  const acceptUrl = p.previewUrl ?? 'https://box.spencers.app';
 
   const body = `
     <p style="color:#d1d5db;font-family:monospace;font-size:13px;line-height:1.6;">
@@ -374,13 +374,13 @@ function dailySummaryTemplate(p: NotificationPayload): RenderedTemplate {
     <p style="color:#6b7280;font-family:monospace;font-size:11px;margin-top:8px;">
       Visit your dashboard for full details.
     </p>
-    <a href="https://box.j--a.net" style="display:inline-block;margin-top:16px;padding:10px 20px;border:1px solid #22c55e;color:#22c55e;font-family:monospace;font-size:12px;text-decoration:none;letter-spacing:0.05em;">VIEW DASHBOARD</a>
+    <a href="https://box.spencers.app" style="display:inline-block;margin-top:16px;padding:10px 20px;border:1px solid #22c55e;color:#22c55e;font-family:monospace;font-size:12px;text-decoration:none;letter-spacing:0.05em;">VIEW DASHBOARD</a>
   `;
 
   return {
     subject: 'Your AgentBox daily summary',
     html: wrapHtml(body),
-    text: 'Here is your AgentBox daily summary. Visit https://box.j--a.net for details.',
+    text: 'Here is your AgentBox daily summary. Visit https://box.spencers.app for details.',
   };
 }
 
@@ -426,9 +426,9 @@ function wrapHtml(bodyContent: string): string {
           <tr>
             <td style="border-top:1px solid #1f2937;padding-top:20px;">
               <p style="color:#374151;font-family:monospace;font-size:10px;margin:0;letter-spacing:0.05em;">
-                <a href="https://box.j--a.net/settings/notifications" style="color:#4b5563;text-decoration:underline;">Manage preferences</a>
+                <a href="https://box.spencers.app/settings/notifications" style="color:#4b5563;text-decoration:underline;">Manage preferences</a>
                 &nbsp;&nbsp;|&nbsp;&nbsp;
-                <a href="https://box.j--a.net/settings/notifications?unsubscribe=1" style="color:#4b5563;text-decoration:underline;">Unsubscribe</a>
+                <a href="https://box.spencers.app/settings/notifications?unsubscribe=1" style="color:#4b5563;text-decoration:underline;">Unsubscribe</a>
               </p>
             </td>
           </tr>

@@ -325,7 +325,7 @@ export default function EmailSettings() {
                   marginBottom: 0,
                 }}
               >
-                Sent from notifications@box.j--a.net
+                Sent from notifications@box.spencers.app
               </p>
             </>
           )}

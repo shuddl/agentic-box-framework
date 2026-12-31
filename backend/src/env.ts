@@ -48,7 +48,7 @@ export interface AppEnv {
   STRIPE_PRICE_CUSTOM_DOMAIN?: string;
   STRIPE_PRICE_REAL_DATABASE?: string;
   STRIPE_PRICE_PAYMENTS?: string;
-  // App URL for Stripe redirect — e.g. https://box.j--a.net
+  // App URL for Stripe redirect — e.g. https://box.spencers.app
   APP_URL?: string;
   // Per-build pricing — $23/mo flat hosting subscription after successful build
   STRIPE_HOSTING_PRICE_ID?: string;

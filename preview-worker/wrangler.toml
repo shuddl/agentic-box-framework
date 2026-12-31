@@ -35,7 +35,7 @@ database_id = "a6996478-36e2-4863-b3d8-93c1617a87a6"
 name = "agentbox-preview"
 
 [[env.production.routes]]
-pattern = "preview.box.j--a.net"
+pattern = "preview.box.spencers.app"
 custom_domain = true
 
 [[env.production.r2_buckets]]
