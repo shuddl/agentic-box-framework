@@ -1,595 +1,466 @@
-# AgentBox — Product Requirements Document
+# AgentBox Product Requirements Document
 
-**Version:** 2.0
-**Date:** 2026-03-02
-**Owner:** Spencer
-**Status:** ACTIVE — This document governs all development decisions. No feature is built without tracing back to a milestone defined here. No milestone is skipped.
+**Version:** 3.0  
+**Date:** 2026-12-31  
+**Status:** Draft for agreement. This document governs AgentBox. The March 2026 app-builder PRD is archived at `docs/archive/PRD-app-builder-2026-03.md` and does not govern new work.  
+**Supersedes:** token-priced app builds, the `$23/month` hosting offer, and any roadmap that treats quoting as the finished product.
 
----
-
-## 1. The Problem
-
-Small business owners and team leaders outgrow their manual processes — spreadsheets, email chains, generic SaaS tools — but can't get a custom solution built. The options they face:
-
-- **Dev shop quote:** $10,000–$50,000, 3–6 months, no guarantee of quality, no ongoing support.
-- **Upwork:** 50 bids from strangers, no way to evaluate quality, project ends at delivery, no maintenance.
-- **No-code tools (Webflow, Bubble, Airtable):** Require technical thinking to configure, hit hard ceilings on complexity, and still leave the user doing the work.
-- **AI app builders (Lovable, Bolt, v0):** Built for developers who already know what they want technically. Produce code, not solutions.
-
-None of these start from the business problem. All of them require the customer to already understand the solution.
+This PRD states what the finished product must do, how price is computed, and the gate each build phase must pass. A requirement is unmet until a live job proves it. Code in the repository is not proof.
 
 ---
 
-## 2. The Solution
+## 1. Problem
 
-AgentBox starts from the problem, not the spec.
+A client who can post a job on Upwork today faces four failures:
 
-A user describes what is broken in their business — in plain language. AgentBox has a consultative conversation to understand the need, proposes a plain-language plan, builds the tool iteratively, deploys it to a real URL, and continues to maintain and improve it over time. The user never touches a terminal, never writes a line of code, never manages a server, never hires a freelancer.
+1. Scope is negotiated after bids arrive. The client does not know the exact deliverable before paying.
+2. Price is a bid, not hours times a stated rate.
+3. Return time is a hope.
+4. Acceptance is argued after delivery.
 
-AgentBox is the only platform that takes a business problem all the way to a running, maintained, improving application — with zero technical knowledge required at any stage.
-
----
-
-## 3. North Star
-
-> **"Describe what's broken in your business. AgentBox builds the tool to fix it, hosts it, and keeps it running — no developers, no freelancers, no spreadsheet workaround."**
-
-The comparison frame is not Lovable or Bolt. It is Upwork. We are cheaper, faster, and we don't disappear after delivery.
+AgentBox replaces that sequence. The client describes the request. AgentBox returns one quote with the deliverable, the exclusions, the acceptance checks, the specialist hours, the price, and the return time. Work starts only after the client accepts that quote and pays the full price. The client receives the checked deliverable by the quoted time.
 
 ---
 
-## 4. Ideal Customer Profile
+## 2. Product
 
-### Who they are
+AgentBox takes any request that can be posted on Upwork today and returns the finished work.
 
-**Primary ICP: The Spreadsheet-Trapped Operator**
+The client leaves with the thing they asked for: a file, a working URL, a completed admin artifact, or a service log. A plan, a proposal to hire someone else, or a restatement of the request is not a delivery.
 
-| Attribute | Detail |
-|-----------|--------|
-| Business size | 3–50 employees |
-| Revenue | $300K–$5M ARR |
-| Technical knowledge | None. Does not know what an API is. |
-| Current tool stack | Spreadsheets + 2–4 mismatched SaaS tools + email |
-| Industry | Horizontal — any service business (logistics, professional services, agencies, trades, healthcare-adjacent, real estate) |
-| Trigger | "We need to get off spreadsheets" / "I got a $15K quote" / "I posted on Upwork and had no idea how to pick" / "I know AI can do this but I don't know where to start" |
+### 2.1 North star
 
-### Who they are NOT
+The client submits a request, agrees to one quote, pays once, and receives work that passes every acceptance check on that quote, by the quoted return time.
 
-- Developers or technical founders building their own startup
-- Enterprise IT departments
-- Students building side projects
-- People who already know they want a React app
+### 2.2 Who it is for
 
-### The key insight
+The client is a person or business that would otherwise post the job on Upwork. They can describe the request in their own words. They are not required to pick a category, write a technical brief, or manage a freelancer.
 
-They know the **problem** ("my team tracks client projects across five spreadsheets and things fall through the cracks") but not the **solution** ("I need a project management CRM"). AgentBox's consultative intake discovers the solution on their behalf. They are not asked to write a technical brief. They describe the pain; AgentBox figures out what to build.
+### 2.3 Who it is not for
 
-This is different from "people who don't know what they want." They know exactly what they want — the spreadsheet problem gone. They just can't translate that into a technical specification.
+- A buyer who wants an open auction of freelancer bids.
+- A request that requires a licensed professional to act as the client's lawyer, and the product has not been authorized to do that. Legal work in this PRD is a draft document only.
+- Physical-world work that cannot be delivered as a file, a URL, or a service log.
 
-### The Upwork benchmark
+### 2.4 What "done" means for the product
 
-| | Upwork | AgentBox |
-|--|--------|----------|
-| Time to working v1 | 2–4 weeks | Under 1 hour |
-| Cost | $2,000–$10,000 per project | $99–$299/month |
-| Ongoing maintenance | None (freelancer is gone) | Included |
-| Quality guarantee | None | Rollback to last working version |
-| Technical knowledge required | Must write a brief | Describe the problem |
-| Iteration after delivery | Hire again | Chat to change it |
+The product is done when a client can submit any request type in section 8, receive the quote, pay, and receive the checked deliverable by the quoted time, without the team doing the work.
+
+Until a request type passes its gate, the team fulfills paid quotes of that type. The client still receives the same quote, payment, return time, and acceptance checks. Each team-fulfilled job stays a named gap.
 
 ---
 
-## 5. What AgentBox Builds
+## 3. Decisions already locked
 
-AgentBox builds any web application that:
+These decisions were recorded on 2026-12-31 and are requirements unless this PRD is revised:
 
-- Is deliverable as HTML + CSS + JavaScript (React or vanilla)
-- Relies on public or standard APIs (not proprietary partner integrations)
-- Fits in a single deployed application (not distributed enterprise systems)
-- Is usable by a non-technical person once deployed
-
-### Examples in scope
-
-- Client portal (file sharing, project status, messaging)
-- Internal CRM (contact tracking, deal pipeline, follow-up reminders)
-- Booking and scheduling system
-- Intake form with automated routing and notifications
-- Team dashboard (task tracking, KPI display, project status)
-- Inventory tracker
-- Reporting tool pulling from public sources
-- Invoice and proposal generator
-- Knowledge base or internal wiki
-- Simple e-commerce or payment collection page
-
-### What AgentBox does NOT build (yet)
-
-| Category | Why | Path |
-|----------|-----|------|
-| Native mobile apps (iOS/Android) | Fundamentally different deployment stack | Future roadmap |
-| Proprietary integrations (QuickBooks deep sync, carrier-specific freight APIs, EHR systems) | Requires partner agreements, not buildable with public APIs | Human-in-loop routing (see §8) |
-| Enterprise systems at scale (millions of rows, complex auth hierarchies) | Out of scope for current architecture | Future roadmap |
-| Physical world integrations (IoT, hardware) | Outside web platform | Out of scope |
+| Decision | Rule |
+| --- | --- |
+| Quote accuracy | The agent quote is treated as correct until a later calibration changes the hour rules. |
+| Capacity | Capacity is treated as available until a later adjustment changes return times. |
+| Payment | The client pays the full quoted price up front. Half up front is unused. |
+| Scope of quoting | Every request that can be posted on Upwork today gets a quote. |
+| Short-term fulfillment | The team fulfills a paid quote when the product cannot yet produce that deliverable. |
+| Long-term fulfillment | The product fulfills the same range of requests. |
+| Time zone | Return times are stated in America/Los_Angeles. |
+| Separator versus Upwork | Exact expectations are agreed before work starts. |
 
 ---
 
-## 6. The Complete User Journey
+## 4. Pricing
 
-### 6.1 First visit (no account)
+Price is never taken from model tokens, hosting fees, or a client-typed amount.
 
-1. Land on homepage — headline: **"What problem does your business need to solve?"**
-2. See 3–5 real examples of tools AgentBox has built, with before/after (what they replaced)
-3. See the Upwork comparison prominently: faster, cheaper, maintained
-4. Type their first prompt or choose a starter prompt
-5. If Clerk auth enabled: prompted to sign in to proceed
-6. If no auth: proceeds to intake
+### 4.1 Method
 
-### 6.2 Consultative Intake
+Every quote is priced in this order:
 
-1. AI reads their prompt and asks 2–4 targeted clarifying questions (not a form — a conversation)
-2. Based on answers, AI generates a **plain-language proposal**: what it will build, what it won't include in v1, what success looks like
-3. User sees the proposal in the chat pane — can request changes, approve, or revise
-4. Price displayed on proposal (if payment enabled)
-5. User clicks **Approve & Build**
+1. Classify the request to one request type in section 8. If the request matches a specialty row in section 4.3, use that specialty.
+2. Set the hourly rate from the rate table. The rate is the median hourly rate Upwork clients posted for that category or specialty.
+3. Estimate specialist hours with the hour rules in section 4.4. Hours are the time a capable specialist needs with AI assistance. They are not model runtime.
+4. Price = specialist hours × hourly rate.
+5. Round the price to the nearest dollar.
+6. The minimum price is one specialist hour at that quote's hourly rate.
+7. Show the client the request type, the specialist hours, the hourly rate, and the price.
 
-### 6.3 Build Phase
+The team's capability changes the hours. It does not add a markup on top of the market rate. The client pays the rate buyers already post for that kind of work, for the hours this team needs.
 
-1. AI begins building — user sees real-time progress in the chat pane (build checklist with steps animating in)
-2. Build is **iterative**: v1 MVP is the smallest working version. AI builds v1 first, deploys it, then builds v2 while user uses v1.
-3. Each version is a checkpoint. If v2 fails, it resets to v1 and retries — user never sees a broken app.
-4. When v1 completes: auto-assigned URL appears (`[slug].box.j--a.net`) — user can share this immediately
-5. Version indicator shows in the builder: "v1 live · v2 building…"
-6. User can open the live URL in the preview pane or in a new tab
+A single team-wide rate is rejected. Posted Upwork rates in the October–November 2026 sample run from $10 an hour for admin and customer service to $55 an hour for legal. One blended rate would overcharge admin work and undercharge legal work.
 
-### 6.4 Iteration via Chat
+### 4.2 Why this benchmark
 
-1. With the app live, user chats naturally: "add a column for client email" / "make the header darker" / "fix the search to also search by company name"
-2. AI identifies which files to change, makes targeted patches, deploys a new version
-3. Preview updates without page reload
-4. If the change breaks something, rollback to previous version is one click
-5. Each iteration is logged in the version history
+Two public numbers describe Upwork, and they are not the same number:
 
-### 6.5 Custom Domain (M2+)
+- **What clients post.** Upsight measured 36,076 hourly Upwork jobs posted from 2026-10-11 to 2026-11-09 that showed an hourly range. The rate is the midpoint of that range. The marketplace median was $20. Category medians are in section 4.3. Source: [Upwork hourly rates by category, 2026](https://www.upsight.fyi/blog/upwork-hourly-rates-by-category-2026).
+- **What freelancers advertise.** Upwork's own guide describes profile rates, which run higher than posted job budgets. Those profile rates are what sellers ask. They are not the price the client has already shown they will pay.
 
-1. User can connect their own domain (DNS instructions auto-generated) OR
-2. Purchase a domain through AgentBox (Cloudflare Registrar API) — DNS auto-configured, no technical steps
-3. App redeploys to custom domain automatically
+AgentBox prices from the client-posted median. That is the benchmark a buyer can compare with the job they would otherwise post.
 
-### 6.6 Grow Phase (M3+)
+Expert-level jobs in the same sample posted a median of $30, against $20 for all jobs. AgentBox does not apply that expert premium at launch. The launch price stays on the category median. After 10 paid jobs, quoted price is compared with the price those jobs would have carried on Upwork. A rate change after that comparison is a revision of this PRD, and it does not rewrite an accepted quote.
 
-1. After app is built: "Ready to get users? Let me help."
-2. AI generates a marketing landing page for the tool (different subdomain, SEO-optimized, email capture)
-3. AgentBox provides analytics on who's using the app and how
+### 4.3 Rate table
 
-### 6.7 Operate Phase (M4+)
+Rates are US dollars per specialist hour. Cents are the stored unit.
 
-1. AgentBox monitors the deployed app continuously
-2. Weekly digest in the UI and via email: usage stats, errors detected, improvements made
-3. If the app has errors: AI attempts auto-fix, deploys patch, notifies user
-4. If auto-fix fails: escalates to human-in-loop queue
+| Request type | Benchmark row | Median posted rate | Cents |
+| --- | --- | --- | --- |
+| Writing | Writing | $25.00 | 2500 |
+| Translation | Translation | $17.50 | 1750 |
+| Sales and marketing | Sales & Marketing | $15.50 | 1550 |
+| Data science and analytics | Data Science & Analytics | $29.50 | 2950 |
+| Web, mobile, and software | Web, Mobile & Software Dev | $25.00 | 2500 |
+| AI and machine learning | AI & Machine Learning | $29.50 | 2950 |
+| Design and creative | Design & Creative | $22.50 | 2250 |
+| Video, photo, and 3D | Design & Creative, unless a specialty row matches | $22.50 | 2250 |
+| Admin support | Admin Support | $10.00 | 1000 |
+| Customer service | Customer Service | $10.00 | 1000 |
+| Accounting and consulting | Accounting & Consulting | $17.50 | 1750 |
+| IT and networking | IT & Networking | $35.00 | 3500 |
+| Engineering and architecture | Engineering & Architecture | $22.50 | 2250 |
+| Legal | Legal | $55.00 | 5500 |
 
-### 6.8 Human-in-Loop for Out-of-Scope Work
+Specialty rows override the request-type rate when the request matches:
 
-1. If user requests something AgentBox can't build alone (proprietary integration, complex custom API, etc.), AI identifies this during intake
-2. Shows in the proposal: "This requires custom integration work — estimated $X, 3 business days"
-3. User approves → routed to vetted partner contractor through the platform
-4. Delivered back through the AgentBox interface — user never leaves the ecosystem
-5. AgentBox owns the client relationship and takes a margin on the partner work
+| Specialty | Median posted rate | Cents |
+| --- | --- | --- |
+| Content writing | $25.00 | 2500 |
+| Translation and localization | $18.50 | 1850 |
+| Digital marketing | $16.50 | 1650 |
+| Data analysis | $32.50 | 3250 |
+| Web development | $27.50 | 2750 |
+| Mobile development | $22.50 | 2250 |
+| AI apps and integration | $32.50 | 3250 |
+| Graphic, editorial, and presentation design | $25.00 | 2500 |
+| Branding and logo design | $25.00 | 2500 |
+| Product design | $30.00 | 3000 |
+| Video and animation | $18.50 | 1850 |
+| 3D modeling and CAD | $22.50 | 2250 |
+| Virtual assistance | $8.50 | 850 |
+| Data entry | $8.00 | 800 |
+| Accounting and bookkeeping | $15.00 | 1500 |
+| Financial planning | $45.00 | 4500 |
+| DevOps and solution architecture | $42.50 | 4250 |
+| Corporate and contract law | $60.00 | 6000 |
+
+Photo editing has no specialty row with at least 200 rated jobs in that sample. A photo request uses the Design & Creative rate of $22.50.
+
+A request that spans more than one type is split into deliverables. Each deliverable is priced at its own rate and hours. The quote total is the sum. The quote lists each line.
+
+The rate table is versioned. Refreshing the table requires a new 30-day sample with the same method: hourly jobs that posted a range, rate equal to the midpoint, median by category. A refresh changes new quotes only.
+
+### 4.4 Hour rules
+
+Specialist hours are estimated from the request, then shown on the quote. The estimate uses these base hours for one standard deliverable: source material provided, one delivery, acceptance checks limited to that deliverable.
+
+| Request type | Base hours | A standard deliverable is |
+| --- | --- | --- |
+| Writing | 2 | One document up to 1,500 words |
+| Translation | 2 | One document up to 1,500 words, one target language |
+| Sales and marketing | 4 | One campaign asset: copy set, SEO brief, ad set, or email sequence |
+| Data science and analytics | 4 | One cleaned table and one analysis of up to 5,000 rows |
+| Web, mobile, and software | 8 | One working flow at a URL, up to 5 screens, data saved if the request requires saved data |
+| AI and machine learning | 6 | One prompt system or automation the client can run |
+| Design and creative | 4 | One logo, graphic, UI screen, or presentation up to 10 slides |
+| Video, photo, and 3D | 6 | One edited asset up to 60 seconds, 20 photos, or one 3D still |
+| Admin support | 2 | One sheet, SOP, draft, or schedule |
+| Customer service | 3 | One reply set and handoff log, up to 20 threads |
+| Accounting and consulting | 4 | One workpaper or model |
+| IT and networking | 4 | One config, script, or runbook |
+| Engineering and architecture | 6 | One specification, calculation, or drawing note |
+| Legal | 3 | One draft document |
+
+Add hours when the request exceeds the standard deliverable:
+
+| Condition | Hours added |
+| --- | --- |
+| Each additional 1,500 words, or fraction, for writing or translation | +1 |
+| Each additional target language | + base translation hours |
+| Each additional campaign asset | +4 |
+| Each additional 5,000 data rows, or fraction | +2 |
+| Each additional software screen above 5 | +1 |
+| Saved data required, and the base software quote did not already include it | already included in the software base |
+| Each additional design asset | +4 |
+| Each additional 60 seconds of video, or fraction | +3 |
+| Each additional 20 photos, or fraction | +2 |
+| Each additional support thread above 20 | +0.1, then round the quote hours up to the next 0.5 |
+| Source material missing, and the client cannot supply it | do not quote; ask for the material |
+| Rush: client requires return sooner than the hour estimate | do not silently compress; issue a quote whose hours and return time are honest, or decline the rush |
+
+Hours are stored to one decimal place. A quote is never issued at zero hours.
+
+Worked example. "Write a one-page bakery menu that lists prices" is writing, standard length. Hours = 2. Rate = $25.00. Price = $50.00. If paid at 2026-12-31 09:00 PT, return time is 2026-12-31 11:00 PT.
+
+Worked example. "Build a booking website" is software, standard flow. Hours = 8. Rate = $25.00, or $27.50 if classified as web development. Price = $200.00 at the group rate.
+
+### 4.5 Return time
+
+The binding return time is the time payment succeeds, plus the quoted specialist hours.
+
+The quote shows:
+
+- Specialist hours
+- The return time that applies if payment succeeds at the moment the quote is shown
+- The sentence that the clock starts when payment succeeds
+
+While capacity is assumed available, a quote of 24 specialist hours or fewer is returnable within 24 hours of payment. A quote above 24 specialist hours returns at payment time plus those hours. The product does not promise 24 hours for a quote whose hours exceed 24.
+
+All displayed times use America/Los_Angeles.
+
+### 4.6 What the client pays
+
+- The charged amount equals the price on the accepted quote.
+- Payment is the full price, before work starts.
+- A client-supplied amount that differs from the quote is rejected.
+- Work does not start on an unpaid quote.
+- A scope change after acceptance voids the unpaid quote and produces a new quote. If the old quote was already paid, the price difference is quoted before the new scope starts.
+
+### 4.7 Calibration
+
+After each completed job, store quoted hours, actual specialist hours, quoted price, and whether the return time held.
+
+After 10 completed jobs of one request type:
+
+- If median actual hours divided by quoted hours is outside 0.80 to 1.25, revise that type's base hours.
+- If return time was missed on more than 2 of those 10 jobs, capacity for that type is no longer assumed, and new quotes use the observed return time.
+
+Calibration changes future quotes only.
 
 ---
 
-## 7. Technical Architecture (Non-Negotiable)
+## 5. Client journey
 
-These decisions are locked. No subagent changes these without explicit approval.
-
-| Layer | Technology | Notes |
-|-------|-----------|-------|
-| Frontend | Next.js 14, Cloudflare Pages | Current UI is the foundation — build on top of it, do not replace |
-| Backend | Cloudflare Workers (Durable Objects) | TaskOrchestrator manages all build state |
-| Database | D1 (SQLite) | tasks + previews tables, migrations versioned |
-| File storage | R2 | Generated app files stored per-task |
-| Auth | Cloudflare Access or x-user-id | REQUIRE_CLOUDFLARE_ACCESS; local DEV_BYPASS_AUTH |
-| AI | Claude via Anthropic API | Sonnet for complex tasks, Haiku for lightweight |
-| Preview serving | Cloudflare Worker (preview-worker) | Serves R2 files to iframe |
-| Domain management | Cloudflare Registrar API + Workers Routes | M2 feature |
-| Payments | Stripe | REQUIRE_PAYMENT feature flag |
-
-### Build Architecture: Iterative Checkpoints
-
-The build engine operates in versions, not monolithic builds:
-
-```
-User approves proposal
-       ↓
-Build v1 (MVP — minimum working feature set)
-       ↓
-v1 deployed → preview URL active → user can use immediately
-       ↓
-Build v2 (next layer of features from proposal)
-       ↓
-  ┌─── v2 success → deploy → user sees v2, v1 archived
-  └─── v2 failure → reset to v1 → retry v2
-       ↓
-Build v3... continue until proposal complete
-```
-
-Each version is a git-style checkpoint stored in Durable Object state. Rollback is instant — no rebuild required.
-
-### UI Foundation (Locked)
-
-The current split-pane builder UI is the product foundation:
-- Left: conversational chat pane (intake, build progress, iteration)
-- Right: live preview iframe
-- Top: TopBar with project title, version indicator, rollback, share/publish
-
-Do not replace this. Add to it.
+1. The client describes the request in their own words and may attach files, links, and examples.
+2. If the deliverable, exclusions, or acceptance checks cannot be locked, AgentBox asks only the questions required to lock them.
+3. AgentBox shows one quote with every field in section 6.
+4. The client accepts, requests a change, or declines.
+5. A change produces a new quote. The previous quote cannot be accepted.
+6. The client pays the full price.
+7. Fulfillment starts. The return clock starts.
+8. AgentBox produces the deliverable and checks every acceptance check.
+9. A failed check is revised and checked again. The job is not marked done while any check fails.
+10. The client receives the deliverable, the return time, and each check marked passed or failed.
 
 ---
 
-## 8. Feature Flags
+## 6. Quote
 
-All non-MVP features are gated behind flags. Flags are set in `wrangler.toml` (backend) and `NEXT_PUBLIC_*` env vars (frontend). Both must be set together — never one without the other.
+Every request receives one quote before work starts. The quote contains all of the following:
 
-| Flag | Default | Controls |
-|------|---------|----------|
-| `REQUIRE_PAYMENT` | false | Stripe payment enforcement |
-| `REQUIRE_CLOUDFLARE_ACCESS` | false | Access JWT gate when enabled |
-| `GROW_ENABLED` | false | Grow phase features |
-| `OPERATE_ENABLED` | false | Operate phase features |
-| `CUSTOM_DOMAIN_PURCHASE` | false | In-app domain buying |
+| Field | Requirement |
+| --- | --- |
+| Restated request | The client's request in plain language |
+| Request type | One type from section 8, or a line per type when the request is mixed |
+| Deliverable | The exact file, URL, or service result |
+| Included | What the price covers |
+| Excluded | What the price does not cover |
+| Acceptance checks | Observable checks the client can verify without reading code |
+| Assumptions | Gaps that were filled, so the client can correct them |
+| Specialist hours | From section 4.4 |
+| Hourly rate | From section 4.3 |
+| Price | Hours times rate, rounded to the nearest dollar, at least one hour |
+| Return time | Section 4.5, in America/Los_Angeles |
+| Payment due | Full price, up front |
+| Rate table version | The version used to price the quote |
 
----
-
-## 9. What Is NOT in This Product
-
-These are explicit removals. If a subagent proposes building these, it is out of scope:
-
-- **Pitch deck generator** — Different ICP (VC-funded founders), different use case. Removed.
-- **PRD Studio** — Developer/PM tool, not business operator tool. Removed.
-- **Growth lab ICE scoring** — Requires existing users and growth expertise. Premature.
-- **Shopify/3D render integration (Stage 2)** — Previous product, wrong direction. Removed.
-- **VEQI measurement** — Internal metric irrelevant to north star. Removed.
-- **Capability agent "skills" stubs** — Redesigned around actual ICP needs in Grow/Operate phases. The 7 old stubs (data-pipeline, email-automation, etc.) are deleted.
+The client can accept the quote, request changes, or decline. Declining ends the job with no charge.
 
 ---
 
-## 10. Platform Runtime & Primitives
+## 7. Functional requirements
 
-### Context
+Each requirement has an acceptance check. Priority P0 is required before the product can take a paid job. P1 is required before that request type can leave team fulfillment.
 
-Every AI app builder stops at code generation. Lovable, Bolt, and v0 output React components. If you need a database, auth, payments, background jobs, or API integrations — you're on your own. You export the code, spin up infrastructure, configure services, and become a developer whether you wanted to or not.
+### 7.1 Request intake
 
-AgentBox doesn't generate code for users to deploy. AgentBox runs the app. The generated frontend, the database, the authentication, the payment processing, the background jobs, the email notifications — all of it runs on AgentBox infrastructure. The user never provisions a server, never manages a database, never configures a webhook. They describe what they need, and it works at a URL.
+**REQ-IN-01.** The product shall accept a request written in the client's own words.  
+Accept: a request with no category selected produces a quote or a clarifying question.
 
-This is possible because AgentBox doesn't generate arbitrary backend code. It generates a **declarative runtime config** — a structured specification of tables, endpoints, triggers, schedules, and integrations. The AgentBox runtime interprets this config against built-in platform capabilities. Claude decides WHAT the app needs. The runtime handles HOW it executes.
+**REQ-IN-02.** The product shall accept files, links, and examples with the request.  
+Accept: an attached source file is stored with the job and named on the quote as source material.
 
-**Why now:** The build loop works (M1). Users can get a working app at a real URL. But every app runs on localStorage — one browser cache clear and all data is gone. No login, no payments, no email, no background tasks. Users hit the ceiling in their first session. The platform runtime is what makes AgentBox apps real business tools instead of disposable demos.
+**REQ-IN-03.** The product shall ask a clarifying question only when the deliverable, an exclusion, or an acceptance check cannot be locked.  
+Accept: a complete request receives a quote with no clarifying question.
 
-**Why we win:** We own the full stack. Cloudflare Workers, D1, R2, Durable Objects — all of it is infrastructure we control. Adding capabilities is extending our own platform, not integrating third-party services. And because the runtime is declarative (not arbitrary code), we can guarantee security, enforce isolation between apps, and meter usage precisely.
+**REQ-IN-04.** Quoting shall succeed when no model key is configured.  
+Accept: a live request with the model key absent still returns a complete quote.
 
-### Usage Scenarios
+### 7.2 Quote
 
-**Scenario A: "Build me a client project tracker"**
+**REQ-QU-01.** Every request shall receive a quote containing every field in section 6.  
+Accept: a saved quote record contains every field, and the client screen shows every field.
 
-Rosa runs a marketing agency (8 people). She types her request. Claude generates a runtime config:
-- Tables: `clients`, `projects`, `tasks`, `notes`
-- Endpoints: CRUD for each table, filtered queries, search
-- Frontend: 5 pages with navigation, forms, list views
-- Triggers: none (simple CRUD app)
+**REQ-QU-02.** Price shall be computed only by section 4.  
+Accept: a writing quote of 2 hours is priced at 2 × the writing rate, and the token-price path is not used.
 
-The runtime creates the tables in D1, the preview-worker starts handling `/api/*` requests by interpreting the endpoint config. Rosa's app stores data in a real database from day one. She doesn't know what D1 is. She adds a client, closes her browser, opens it on her phone — the client is there.
+**REQ-QU-03.** The client shall be able to accept, revise, or decline.  
+Accept: each action is available on the quote screen and changes job state.
 
-**Scenario B: "Build me an AI SDR for my freight brokerage"**
+**REQ-QU-04.** A revision shall produce a new quote. The previous quote shall not remain acceptable.  
+Accept: after a revision, payment against the previous quote price is rejected.
 
-Marcus runs a freight brokerage (15 brokers). He wants automated lead generation and outbound email sequences. Claude generates a runtime config:
-- Tables: `leads`, `companies`, `email_sequences`, `email_sends`, `conversations`
-- Endpoints: CRUD + lead scoring query + sequence status
-- Scheduled jobs: `every 6 hours → scrape DAT board postings via external API → classify with LLM → insert into leads`
-- Scheduled jobs: `every 30 minutes → check email_sequences for next_send_at < now → draft email with LLM → send via email primitive`
-- LLM calls: lead classification prompt, email drafting prompt
-- External API: DAT board API (Marcus provides key)
-- Email: outbound via AgentBox email infra
+**REQ-QU-05.** The quote shall be stored before it is shown.  
+Accept: reloading the job shows the same quote id, price, and return rule.
 
-The runtime sets up DO alarms for the scheduled jobs. Every 6 hours, it fetches lead data, runs it through Claude for classification, and inserts qualified leads. Every 30 minutes, it checks for emails due to send, drafts them with Claude, and sends them. Marcus sees leads appearing in his dashboard. He never configures a cron job, never sets up an email service, never writes a prompt.
+### 7.3 Payment
 
-**Scenario C: "Build me something like Monday.com for my construction crew"**
+**REQ-PAY-01.** Work shall not start until the full quoted price is paid.  
+Accept: an accepted unpaid quote stays unpaid and produces no deliverable.
 
-Tanya runs a general contractor firm (22 workers). She wants task boards, assignment tracking, real-time status updates. Claude generates:
-- Tables: `boards`, `groups`, `items`, `columns`, `updates`, `users`
-- Endpoints: CRUD + board views + item filters + assignment queries
-- Real-time: WebSocket channels per board — when a foreman updates a task status on site, the office sees it instantly
-- Auth: email/password login, role-based (admin, foreman, worker)
-- File storage: photo uploads on task completion
+**REQ-PAY-02.** The payment amount shall equal the stored quote price.  
+Accept: a payment request for any other amount is rejected.
 
-The runtime handles WebSocket connections via Durable Objects, auth via built-in session management, file uploads via R2. Tanya invites her foremen. They update statuses from their phones on job sites. The office sees changes live. Nobody installs anything. Nobody manages a server.
+**REQ-PAY-03.** The return clock shall start at successful payment.  
+Accept: the job record stores paid-at, and return-at equals paid-at plus specialist hours.
 
-### The 10 Platform Primitives
+**REQ-PAY-04.** Production payment enforcement shall be on before a real client is charged.  
+Accept: with payment enforcement on, fulfillment does not start without a successful payment.
 
-These are the built-in capabilities that the runtime provides. Claude composes them based on what the app needs. They are not plugins or add-ons — they are the platform.
+### 7.4 Fulfillment
 
-| # | Primitive | What the runtime provides | Claude generates |
-|---|-----------|--------------------------|-----------------|
-| 1 | **Multi-file scaffold** | Serves multiple frontend files with proper routing | File manifest with paths and contents |
-| 2 | **Data layer** | D1 tables, CRUD endpoints, query execution | Table schemas + endpoint configs (declarative) |
-| 3 | **Auth** | Login, registration, sessions, roles, invite-by-email | Auth config: which routes are protected, which roles exist |
-| 4 | **Background jobs** | DO alarms execute scheduled tasks | Job configs: schedule + action sequence |
-| 5 | **Real-time** | WebSocket channels via DO, pub/sub per entity | Channel config: which entities broadcast changes |
-| 6 | **LLM integration** | Claude API calls from the runtime, metered per app | Prompt templates + trigger conditions |
-| 7 | **Email** | Transactional email via Resend/Mailgun | Email templates + trigger events |
-| 8 | **File storage** | Upload/download via R2, presigned URLs | Which entities accept file attachments |
-| 9 | **Payments** | Stripe checkout, webhooks, transaction tracking | Products/prices + checkout flow config |
-| 10 | **External APIs** | Server-side fetch with managed keys + caching | API endpoint configs + response mapping |
+**REQ-FU-01.** After payment, the product shall produce the deliverable named on the quote.  
+Accept: the delivered artifact matches the deliverable field.
 
-### Declarative Runtime Architecture
+**REQ-FU-02.** While a request type has not passed its gate, the team shall fulfill that paid quote, and the job shall be marked team-fulfilled.  
+Accept: the job record names the fulfiller as team or product.
 
-Claude does NOT generate arbitrary backend code. Claude generates a **runtime config** stored in R2 alongside the frontend files:
+**REQ-FU-03.** A product fulfillment path shall return the file type required by section 8. A text stand-in fails when the required deliverable is a design file, a media file, or a working URL.  
+Accept: a design job's delivered file opens as the named design format.
 
-```
-previews/{userId}/{previewId}/
-  ├── index.html          (frontend)
-  ├── styles.css          (frontend)
-  ├── app.js              (frontend)
-  ├── _manifest.json      (file listing)
-  ├── _runtime.json       (NEW — declarative backend config)
-  └── _checkpoints/       (version history)
-```
+**REQ-FU-04.** Software delivery shall be a URL the client can open. If the quote says data is saved, the data shall survive reload.  
+Accept: reload shows the saved record. Browser-only storage fails.
 
-The `_runtime.json` file declares everything the app needs:
+**REQ-FU-05.** A mixed request shall return every deliverable named on the quote.  
+Accept: the delivery contains each named artifact.
 
-```json
-{
-  "tables": [...],
-  "endpoints": [...],
-  "auth": { "enabled": true, "type": "email_password", "roles": [...] },
-  "jobs": [...],
-  "realtime": { "channels": [...] },
-  "triggers": [...],
-  "integrations": { "stripe": {...}, "email": {...}, "llm": [...] }
-}
-```
+### 7.5 Acceptance and delivery
 
-The preview-worker reads this config and handles API requests by interpreting it — not by executing arbitrary code. This guarantees security (no code injection), isolation (apps can only access their own tables), and reliability (the runtime is tested once, not per-app).
+**REQ-AC-01.** Every acceptance check on the quote shall be marked passed or failed on delivery.  
+Accept: the delivery record lists each check and its result.
 
-### Pricing Model (Updated)
+**REQ-AC-02.** The job shall not be marked done while any acceptance check fails.  
+Accept: a forced failed check leaves the job in revision, not completed.
 
-Base build fee (one-time, per build complexity) + monthly platform fee based on which primitives are active:
+**REQ-AC-03.** A failed check shall be revised and checked again, unless the client changes scope.  
+Accept: the job history shows the failed check, the revision, and the later result.
 
-| Primitive | Monthly | Notes |
-|-----------|---------|-------|
-| Data layer (D1) | $19 | Included in any app with server-side data |
-| Auth (email/password) | Included | Free with any plan |
-| Auth (social login) | $9 | Google/GitHub SSO |
-| Background jobs | $9 | Per-app, up to 100 executions/day |
-| Real-time channels | $9 | WebSocket connections |
-| LLM integration | $19 + usage | Claude API calls metered per 1K tokens |
-| Email (100/day) | Included | Basic notifications |
-| Email (bulk/custom domain) | $19 | User's email service key |
-| File storage (1 GB) | Included | Basic uploads |
-| File storage (10 GB) | $9 | Extended storage |
-| Payments (Stripe) | $29 | User's Stripe key |
-| External API connector | $9/api | User's API key |
+**REQ-AC-04.** The client shall receive the deliverable by the binding return time, or the job shall be marked late.  
+Accept: delivered-at later than return-at sets the late flag.
+
+### 7.6 Records
+
+**REQ-RE-01.** Each job shall store the quote, payment, fulfiller, deliverable, acceptance results, paid-at, return-at, and delivered-at.  
+Accept: those fields can be read back for a completed job.
+
+**REQ-RE-02.** Each completed job shall store quoted hours and actual hours for calibration.  
+Accept: the calibration record exists after completion.
 
 ---
 
-## 11. Milestones
+## 8. Deliverable requirements by request type
 
-### Milestone 1 — Working Build Loop (In Progress)
-**Goal:** A non-technical user can submit a business problem, approve a proposal, and receive a working app at a real URL they can share — within one hour.
-
-**Done when:**
-- [x] Preview-worker deployed to production and serving app files from R2
-- [x] Preview URL auto-assigned on every completed build
-- [x] Preview iframe in builder loads and displays the live app
-- [x] Iterative chat works: user sends message → AI patches file → preview updates
-- [x] Version indicator in TopBar
-- [x] Rollback button wired to checkpoint state in TopBar
-- [x] Build failure resets to last checkpoint
-- [ ] Fix 3 pre-existing TypeScript errors (lines 2039, 2965, useStreamToChat 348)
-- [ ] Fix frontend `next build` failure (stale node_modules)
-- [ ] End-to-end smoke test: submit "build me a client project tracker" → working app at real URL
-
-**What does NOT ship in M1:** Platform runtime, integrations, custom domains, Grow, Operate, payment enforcement.
-
----
-
-### Milestone 2 — Platform Runtime
-**Goal:** Generated apps run on real server-side infrastructure — database, API endpoints, auth — not just localStorage in the browser. This is what makes AgentBox apps real business tools.
-
-**Why this is M2 (not later):** Every user hits the localStorage ceiling in their first session. Without a real backend, AgentBox is a demo builder. With the runtime, it's a platform. This is the unlock that justifies charging monthly.
-
-**Done when:**
-- [ ] Preview-worker upgraded: handles `/api/*` routes by interpreting `_runtime.json` config
-- [ ] Preview-worker has D1 binding (shared `agentbox-core` database)
-- [ ] `build_backend` rewritten: generates `_runtime.json` (declarative config), not arbitrary Worker code
-- [ ] D1 schema execution: `CREATE TABLE` runs during build for app-specific tables (prefixed by app ID)
-- [ ] Frontend generated with `fetch('/api/...')` calls instead of localStorage
-- [ ] Data persists across browser clears, devices, users
-- [ ] Iterative updates work on both frontend files AND runtime config
-- [ ] Rollback restores both frontend files AND database schema
-- [ ] End-to-end test: "build me a client tracker" → add 3 clients → clear browser → data still there
-
-**What does NOT ship in M2:** Auth, background jobs, real-time, email, payments, LLM, file uploads. Just the data layer.
+| ID | Request type | The client receives | Fails when |
+| --- | --- | --- | --- |
+| REQ-CAT-WR | Writing | The finished document in the requested format | The file is missing, empty, or not the requested document |
+| REQ-CAT-TR | Translation | The translated file in the requested language and format | The language or format does not match the quote |
+| REQ-CAT-MK | Sales and marketing | The campaign copy, SEO brief, ad set, email sequence, or landing page named on the quote | A named asset is missing |
+| REQ-CAT-DA | Data science and analytics | The cleaned dataset, analysis, and chart or dashboard named on the quote | The dataset or the analysis is missing |
+| REQ-CAT-SW | Web, mobile, and software | The working app or code change at a URL the client can open | The URL does not open, or saved data does not survive reload when the quote requires it |
+| REQ-CAT-AI | AI and machine learning | The working model, prompt system, or automation the client can run | The client cannot run the delivered system |
+| REQ-CAT-DE | Design and creative | The logo, graphic, UI, or presentation file | The delivery is text describing the design |
+| REQ-CAT-ME | Video, photo, and 3D | The edited media file in the requested format | The delivery is a storyboard in place of the requested media, unless the quote named a storyboard |
+| REQ-CAT-AD | Admin support | The completed sheet, SOP, draft, or schedule | The artifact is missing |
+| REQ-CAT-SU | Customer service | The support replies and the handoff log | Replies or the log are missing |
+| REQ-CAT-FI | Accounting and consulting | The workpaper, model, or bookkeeping file | The file is missing or has no figures |
+| REQ-CAT-IT | IT and networking | The config, script, or runbook the client can apply | The client cannot apply the delivered artifact |
+| REQ-CAT-EN | Engineering and architecture | The drawing, calculation, or specification file | The file is missing |
+| REQ-CAT-LE | Legal | The draft document named on the quote | The delivery claims to be legal representation |
 
 ---
 
-### Milestone 3 — Auth + File Storage
-**Goal:** Generated apps can be locked behind login and accept file uploads. No user API keys needed — AgentBox-owned infrastructure.
+## 9. Non-functional requirements
 
-**Done when:**
-- [ ] Auth primitive in runtime: login, registration, session management, invite-by-email
-- [ ] Route protection: runtime enforces auth on configured endpoints
-- [ ] Team management: app owner adds/removes users via email
-- [ ] Role support: owner vs member, Claude assigns roles based on app purpose
-- [ ] File upload primitive: drag-and-drop upload component, R2 storage, presigned URLs
-- [ ] File metadata in D1 (filename, size, type, associated record)
-- [ ] End-to-end test: "build a dispatch board, lock it to my team" → login works, unauthorized users blocked
+**REQ-NF-01.** A quote shall be shown without waiting on fulfillment.  
+Accept: quote time is recorded separately from fulfillment time.
 
----
+**REQ-NF-02.** Quote, payment, and delivery actions shall require the job owner.  
+Accept: a different user cannot read or pay another client's job.
 
-### Milestone 4 — Background Jobs + Email + LLM
-**Goal:** Generated apps can do things on a schedule, send email, and use AI — the primitives that enable AI SDRs, automated reports, and intelligent workflows.
+**REQ-NF-03.** An accepted quote's price, hours, rate, checks, and deliverable shall not change.  
+Accept: a later rate-table refresh leaves the accepted quote unchanged.
 
-**Done when:**
-- [ ] Background job primitive: DO alarms execute scheduled tasks per app
-- [ ] Job configs in `_runtime.json`: cron expression + action sequence
-- [ ] Email primitive: send transactional email via Resend/Mailgun (AgentBox-managed)
-- [ ] Email triggered by app events (form submit, status change, schedule)
-- [ ] LLM primitive: Claude API calls from runtime, metered per app
-- [ ] LLM triggered by events or scheduled jobs (classification, drafting, analysis)
-- [ ] API key vault: encrypted storage for user's third-party API keys
-- [ ] External API primitive: server-side fetch with managed keys + response caching
-- [ ] End-to-end test: "build an AI SDR" → leads scraped on schedule → classified by AI → outbound emails sent
+**REQ-NF-04.** Failure to fulfill shall leave the job failed or in revision, with the reason stored. A failed job shall not be shown as completed.  
+Accept: a fulfillment error sets a non-completed status.
+
+**REQ-NF-05.** The client screen shall show price, hours, rate, return time, deliverable, and acceptance checks before the accept action.  
+Accept: those fields are visible on the quote review screen.
 
 ---
 
-### Milestone 5 — Payments + Real-Time
-**Goal:** Generated apps can take money and show live updates. The final primitives that enable e-commerce, collaborative tools, and dashboards.
+## 10. Phase gates
 
-**Done when:**
-- [ ] Payments primitive: Stripe checkout, webhook handling, transaction tracking
-- [ ] API key collection flow: Claude walks user through getting Stripe keys
-- [ ] Real-time primitive: WebSocket channels via DO, pub/sub per entity
-- [ ] Live UI updates when data changes (another user edits, background job completes)
-- [ ] End-to-end test: "build a booking system with payments" → customer books, pays, confirmation appears
+A phase starts only after its gate requirements are agreed. A phase closes only when the gate passes on a live job. The next phase does not start because code was written.
 
----
+| Gate | Phase | Entry | Pass |
+| --- | --- | --- | --- |
+| G0 | This PRD | Draft PRD exists | The PRD, including section 4 pricing and this gate table, is accepted or revised and then accepted |
+| G1 | Quote | G0 passed | A live request returns every section 6 field. REQ-IN-04, REQ-QU-01 through REQ-QU-05, and REQ-NF-05 pass. Price matches section 4. |
+| G2 | Payment | G1 passed | REQ-PAY-01 through REQ-PAY-04 pass on a live job |
+| G3 | Acceptance record | G2 passed | REQ-AC-01 through REQ-AC-04 and REQ-RE-01 pass on a live job |
+| G4 | Writing | G3 passed | REQ-CAT-WR passes on one live paid writing job fulfilled by the product |
+| G5 | File categories | G4 passed | Each of translation, marketing, data, admin, support, finance, IT, engineering, and legal passes its section 8 requirement on a live paid job, one category at a time |
+| G6 | Design and media | G4 passed | REQ-CAT-DE and REQ-CAT-ME pass on live paid jobs |
+| G7 | Software | G4 passed | REQ-CAT-SW and REQ-FU-04 pass on a live paid software job |
+| G8 | AI | G4 passed | REQ-CAT-AI passes on a live paid job |
+| G9 | Mixed requests | G5 through G8 passed | REQ-FU-05 passes on a live paid mixed request |
+| G10 | Product done | G9 passed | Every section 8 type passes. No listed type still requires team fulfillment. |
 
-### Milestone 6 — Zero-Friction Onboarding
-**Goal:** A non-technical person who has never heard of AgentBox can land, understand the product, and have a working app in one session.
+Rules that apply to every gate:
 
-**Done when:**
-- [ ] Homepage: "What problem does your business need to solve?"
-- [ ] 3 real deployed app examples (not mockups — actual builds running on the platform)
-- [ ] Starter prompts tuned to ICP pain
-- [ ] Upwork comparison: time, cost, maintenance
-- [ ] Custom domain: connect own domain with guided DNS
-- [ ] Domain purchase via Cloudflare Registrar API
-
----
-
-### Milestone 7 — Grow Phase
-**Goal:** After a user has a deployed app, AgentBox helps them get their first external users.
-
-**Done when:**
-- [ ] AI generates marketing landing page for the built tool
-- [ ] Analytics panel: visits, unique users, top pages
-- [ ] Share link with optional email gate
-- [ ] GROW_ENABLED flag
+- The gate fails if the job stalls on a missing secret.
+- The gate fails if the deliverable is a placeholder, a plan, or a restatement of the request.
+- The gate fails if the quote, the payment record, or the acceptance record is missing.
+- Every path touched in the phase has tests. The live job is still required.
+- Team fulfillment can carry paid jobs during G4 through G9. Team fulfillment does not pass a category gate.
 
 ---
 
-### Milestone 8 — Operate Phase
-**Goal:** Users stay on AgentBox long-term because it actively maintains their app.
+## 11. Current state
 
-**Done when:**
-- [ ] Health monitoring every 5 minutes
-- [ ] Weekly digest email
-- [ ] Error surfacing in builder UI
-- [ ] Auto-fix attempt: AI diagnoses, patches, redeploys
-- [ ] Human-in-loop queue for errors AI can't fix
-- [ ] OPERATE_ENABLED flag
+This section is the baseline on 2026-12-31. It is not a claim of completion.
 
----
-
-### Milestone 9 — Human-in-Loop Marketplace (Stretch)
-**Goal:** AgentBox handles any request, even ones requiring human expertise.
-
-**Done when:**
-- [ ] AI identifies during intake if request exceeds automated scope
-- [ ] Price estimate and timeline in proposal
-- [ ] User approves → routed to vetted partner
-- [ ] Delivered through AgentBox platform
-- [ ] AgentBox invoices client, pays partner, keeps margin
+- The repository can store a quote with hours, price, return time, and acceptance checks, and it can route a non-software quote to a file fulfillment step.
+- Price still depends on a configured hourly rate, and intake still calls the model before a quote exists. A live writing request failed with no quote when the model key was absent.
+- Price is not yet computed from the category rate table in section 4.
+- Payment enforcement is off in local configuration.
+- No request type in section 8 has a proven completed client job in this environment. Two local salon booking builds failed with no artifacts.
+- The March 2026 PRD describes an app builder priced from tokens plus hosting. That product is not the destination in this document.
 
 ---
 
-## 12. End-to-End Dependency Chain
+## 12. Out of scope
 
-Every connection that must work from user prompt to running app:
-
-```
-User types prompt
-  → classifyRequest() detects which primitives needed
-  → Consultative intake asks clarifying questions
-  → plan() generates build steps using primitive-aware actions
-  → generateUserFacingProposal() shows plan + pricing with primitive line items
-  → User approves
-  → api-key-collector (if Stripe/Twilio/external API needed)
-  → build_backend generates _runtime.json (declarative config)
-  → D1 schema execution: CREATE TABLE for app-specific tables
-  → build_frontend generates multi-file app with fetch('/api/...') calls
-  → Preview-worker serves frontend files from R2
-  → Preview-worker interprets _runtime.json for /api/* requests
-  → Preview-worker queries D1 for data operations
-  → Preview-worker uses DO alarms for background jobs
-  → Preview-worker proxies WebSocket connections for real-time
-  → App is live at URL, fully functional
-```
-
-### Blockers Identified (Must Be Resolved Before Launch)
-
-| Blocker | Milestone | Risk | Resolution |
-|---------|-----------|------|------------|
-| `build_backend` is a stub — generates code but nothing executes it | M2 | Critical | Rewrite to generate `_runtime.json` declarative config |
-| Preview-worker has no D1 binding | M2 | Critical | Add D1 binding to preview-worker wrangler.toml |
-| Preview-worker only serves static files | M2 | Critical | Add `/api/*` route handler that interprets runtime config |
-| No D1 table creation during build | M2 | Critical | Execute `CREATE TABLE` statements during build_backend |
-| 3 pre-existing TypeScript errors | M1 | Medium | Fix before any deployment |
-| Frontend `next build` fails (stale modules) | M1 | Medium | `rm -rf node_modules && npm install` |
-| `classifyRequest()` only detects 4 boolean flags | M2 | Medium | Upgrade to detect all 10 primitives (IM0 done) |
-| No API key vault | M4 | Medium | Encrypted storage in D1 for user's third-party keys |
-| No email service integration | M4 | Medium | Resend/Mailgun account + Worker integration |
-| No DO alarm scheduling for apps | M4 | Medium | New AppRuntime DO class with alarm() handler |
-| No WebSocket proxy in preview-worker | M5 | Low | Add upgrade handler, proxy to AppRuntime DO |
-| Iterative updates don't modify runtime config | M2 | Medium | Extend handleIterativeUpdate to patch `_runtime.json` |
+- Upwork bidding, proposals, or freelancer profiles.
+- A monthly hosting subscription as the product price.
+- Pitch decks, growth experiments, and the factory standing wall.
+- Licensed legal representation.
+- Changing an accepted quote's price after payment, except through a new quote for changed scope.
 
 ---
 
-## 13. Success Metrics
+## 13. Risks
 
-| Milestone | Primary Metric | Target |
-|-----------|---------------|--------|
-| M1 | Time from prompt to live URL | < 60 minutes |
-| M1 | End-to-end success rate (no crashes, real URL loads) | > 80% |
-| M2 | Data persistence (survives browser clear) | 100% |
-| M3 | Auth flow completion (login → access) | > 95% |
-| M4 | Background job execution rate (scheduled → completed) | > 90% |
-| M5 | Payment success rate (checkout → confirmed) | > 95% |
-| M6 | Onboarding completion (homepage → working app) | > 40% |
-| M7 | 30-day retention | > 50% |
-| M8 | 90-day retention | > 40% |
-| All | NPS from non-technical users | > 50 |
+| Risk | Handling |
+| --- | --- |
+| Hour estimates are wrong | Calibration in section 4.7. Quotes stay assumed correct until that rule fires. |
+| Category rates move | Versioned rate table. Accepted quotes stay frozen. |
+| A category cannot yet be fulfilled by the product | Team fulfills the paid quote. The category stays a named gap. |
+| A request cannot be quoted from the text alone | Ask only the locking questions in REQ-IN-03. |
+| Software delivery stores data only in the browser | REQ-FU-04 fails the job. |
 
 ---
 
-## 14. Development Rules (Active)
+## 14. Requirement index
 
-Every implementation plan and every subagent must follow these rules. They are in `claude.md` and `.claude/claude.md` in the repository.
+P0: REQ-IN-01, REQ-IN-02, REQ-IN-03, REQ-IN-04, REQ-QU-01, REQ-QU-02, REQ-QU-03, REQ-QU-04, REQ-QU-05, REQ-PAY-01, REQ-PAY-02, REQ-PAY-03, REQ-PAY-04, REQ-AC-01, REQ-AC-02, REQ-AC-03, REQ-AC-04, REQ-RE-01, REQ-RE-02, REQ-NF-01, REQ-NF-02, REQ-NF-03, REQ-NF-04, REQ-NF-05.
 
-1. **FE/BE parity** — every backend change has a frontend surface or written justification
-2. **Vertical slices** — one feature = API + UI + wiring + types + error handling, committed together
-3. **Shared types** — no hand-coded duplicates; types derived from shared contracts
-4. **Never stall** — make a conservative assumption, document it, move forward
-5. **Security by default** — all endpoints auth-gated, no secrets to client
-6. **Feature flags** — unfinished features flagged in both FE and BE
-7. **Project structure** — new features under `features/<feature-name>/`
-8. **Testing** — every new endpoint has a happy-path test; every new component has basic rendering verification
-9. **UI foundation** — the current dark split-pane builder is the foundation; build on it, never replace it
-
----
-
-## 15. Open Questions (Decisions Required Before Implementation)
-
-These are items not yet resolved. They must be decided before the milestone that depends on them.
-
-| Question | Needed By | Options |
-|----------|-----------|---------|
-| Preview subdomain format | M1 | `[slug].box.j--a.net` vs `preview.box.j--a.net/[task-id]` |
-| D1 table prefix format | M2 | `app_{taskId}_tablename` vs separate D1 database per app (50K limit) |
-| Runtime config schema versioning | M2 | Embed version in `_runtime.json` vs separate migration log |
-| Auth implementation | M3 | Custom session management in runtime vs Clerk per-app instances |
-| Email provider | M4 | Resend vs Mailgun vs SES — cost, deliverability, API simplicity |
-| LLM usage metering and billing | M4 | Per-token billing vs bundled monthly quota vs usage tiers |
-| Pricing model | M6 | Monthly subscription vs per-build credits vs hybrid |
-| Partner network for human-in-loop | M9 | Build internal roster vs Upwork API vs Toptal partnership |
-| Domain purchase margin | M6 | Pass through Cloudflare cost vs markup |
-| Data retention policy for built apps | M6 | How long are inactive apps kept alive? |
+P1, by category gate: REQ-FU-01, REQ-FU-02, REQ-FU-03, REQ-FU-04, REQ-FU-05, and REQ-CAT-WR through REQ-CAT-LE.
