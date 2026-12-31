@@ -22,6 +22,7 @@ import { buildFactoryStanding } from './factory/standing';
 import { runFactoryGate } from './factory/gate';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { createStripeService } from './stripe-service';
+import { resolvePaymentAmountCents } from './quote/quote-contract';
 import { generateShareToken, hashViewer, isExpired, detectForwarded } from './share-links';
 import { decryptSecret, importSecretsKey, bytesToBase64, base64ToBytes } from './crypto/secrets';
 import type { ShareLinkRow } from './share-links';
@@ -2055,16 +2056,20 @@ async function handleCreatePaymentIntent(
   env: Env,
   requestContext: RequestContext
 ): Promise<Response> {
-  const body = (await request.json()) as { amountCents: number };
-  const amountCents = body.amountCents;
-  if (!amountCents || amountCents < 50) {
-    return json(request, env, { error: 'Invalid amount' }, 400);
-  }
+  const body = (await request.json()) as { amountCents?: number };
 
-  const task = await env.DB.prepare('SELECT id FROM tasks WHERE id = ? AND user_id = ?')
+  const task = await env.DB.prepare('SELECT id, quote_json FROM tasks WHERE id = ? AND user_id = ?')
     .bind(taskId, requestContext.userId)
-    .first();
+    .first() as { id: string; quote_json: string | null } | null;
   if (!task) return json(request, env, { error: 'Task not found' }, 404);
+
+  let amountCents: number;
+  try {
+    amountCents = resolvePaymentAmountCents(task.quote_json, body.amountCents);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Invalid amount';
+    return json(request, env, { error: message }, message === 'Quote price is missing' ? 409 : 400);
+  }
 
   const stripeService = createStripeService(env.STRIPE_SECRET_KEY!);
   const pi = await stripeService.createPaymentIntent(amountCents, taskId, requestContext.userId);

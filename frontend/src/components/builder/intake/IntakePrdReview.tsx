@@ -47,7 +47,7 @@ export default function IntakePrdReview({
   const [showRevise, setShowRevise] = useState(false);
   const [reviseNote, setReviseNote] = useState('');
   const integrationsEnabled = process.env.NEXT_PUBLIC_INTEGRATIONS_ENABLED !== 'false';
-  const estimatedTokens = estimatedTokensProp ?? proposal?.estimatedTokens ?? prd?.estimatedTokens;
+  void estimatedTokensProp;
 
   // Consultative flow — user-facing proposal
   if (proposal) {
@@ -62,13 +62,13 @@ export default function IntakePrdReview({
             <span className="font-mono text-xs font-semibold text-[var(--accent)]">
               {formatPrice(priceCents)}
             </span>
-            {estimatedTokens && (
+            {proposal.specialistHours ? (
               <span className="block font-mono text-[9px] text-[var(--text-tertiary)] mt-0.5">
-                ~{estimatedTokens.toLocaleString()} tokens × $0.0012/token
+                {proposal.specialistHours} specialist hours
               </span>
-            )}
+            ) : null}
             <span className="block font-mono text-[9px] text-[var(--text-tertiary)] mt-0.5">
-              + $23/mo hosting after deploy
+              Paid in full before work starts
             </span>
           </div>
         </div>
@@ -76,6 +76,33 @@ export default function IntakePrdReview({
         <div className="p-5 space-y-5">
           {/* Product name */}
           <h3 className="text-lg font-semibold text-[var(--text-primary)]">{proposal.productName}</h3>
+
+          {proposal.deliverable && (
+            <section className="space-y-1.5">
+              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">Deliverable</div>
+              <p className="text-sm leading-relaxed text-[var(--text-primary)]">{proposal.deliverable}</p>
+            </section>
+          )}
+
+          {proposal.returnAt && (
+            <section className="space-y-1.5">
+              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">Return time</div>
+              <p className="text-sm leading-relaxed text-[var(--text-primary)]">
+                {new Date(proposal.returnAt).toLocaleString('en-US', { timeZone: proposal.returnTimeZone || 'America/Los_Angeles' })} PT
+              </p>
+            </section>
+          )}
+
+          {proposal.acceptanceChecks && proposal.acceptanceChecks.length > 0 && (
+            <section className="space-y-1.5">
+              <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">Acceptance checks</div>
+              <ul className="space-y-1.5">
+                {proposal.acceptanceChecks.map((item) => (
+                  <li key={item} className="text-sm text-[var(--text-primary)]">{item}</li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {/* The Idea */}
           <section className="space-y-1.5">
@@ -282,13 +309,8 @@ export default function IntakePrdReview({
           <div className="border-t-2 border-[var(--border)] pt-4 space-y-3">
             <div className="flex items-baseline gap-2">
               <span className="font-mono text-xl font-bold text-[var(--text-primary)]">{formatPrice(priceCents)}</span>
-              <span className="font-mono text-[10px] text-[var(--text-tertiary)] uppercase tracking-[0.1em]">to build</span>
+              <span className="font-mono text-[10px] text-[var(--text-tertiary)] uppercase tracking-[0.1em]">paid in full</span>
             </div>
-            {estimatedTokens && (
-              <p className="font-mono text-[10px] text-[var(--text-tertiary)]">
-                Based on ~{estimatedTokens.toLocaleString()} estimated tokens
-              </p>
-            )}
 
             {showRevise ? (
               <div className="space-y-2">
@@ -329,7 +351,7 @@ export default function IntakePrdReview({
                   disabled={isSubmitting}
                   className="flex-1 border-2 border-[var(--border-strong)] bg-[var(--accent)] py-2.5 font-mono text-xs uppercase tracking-[0.15em] text-white transition-all hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
                 >
-                  {isSubmitting ? 'Starting build...' : 'Approve & Build'}
+                  {isSubmitting ? 'Starting work...' : 'Agree and pay'}
                 </button>
                 <button
                   onClick={() => setShowRevise(true)}
