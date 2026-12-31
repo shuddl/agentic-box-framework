@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Version | 5.0 |
+| Version | 5.1 |
 | Date | 2026-12-31 |
 | Status | Draft for review. Not accepted. |
 | Governs | All AgentBox product and engineering work after acceptance |
@@ -105,7 +105,7 @@ Out of scope:
 
 - Upwork bidding, proposals, or freelancer profiles
 - A monthly hosting subscription as the product price
-- Pitch decks, growth experiments, and the factory standing wall
+- Growth experiments and the factory standing wall
 - Licensed legal representation
 - Recurring work beyond the period and volume named on the quote
 - Changing an accepted quote except by issuing a new quote
@@ -356,7 +356,7 @@ If a required input is missing, the system asks for it and does not issue the qu
 | REQ-CAT-DA | Data | Source data, question | Cleaned CSV plus analysis | Figures match the cleaned data. | Dataset or analysis missing, or figures do not match |
 | REQ-CAT-SW | Software | User flow, whether data is saved | Openable URL | The quoted flow works. Saved data survives reload when required. | URL fails, flow fails, or storage is browser-only |
 | REQ-CAT-AI | AI | Task, how the client will run it | Runnable system plus run steps | The client can run it. | The client cannot run it |
-| REQ-CAT-DE | Design | Asset type, brand constraints if supplied | Named design file, SVG allowed only when the quote names SVG | The file opens as the named format. | Delivery is text, or the file does not open |
+| REQ-CAT-DE | Design | Asset type, brand constraints if supplied | Named design file, SVG allowed only when the quote names SVG. A deck request returns the deck package and a file the client can open. | The file opens as the named format. A deck opens and contains the quoted slides. | Delivery is text, or the file does not open |
 | REQ-CAT-ME | Media | Source media, format, edit | Edited media in the named format | The file opens as that format. | A storyboard is delivered in place of the requested media |
 | REQ-CAT-AD | Admin | Source material, artifact type | Sheet, SOP, draft, or schedule | The artifact matches the quote. | Artifact missing |
 | REQ-CAT-SU | Support | Threads or reply rules, quoted period | Replies and handoff log | Every quoted thread has a reply. The log names the handoff. | Replies or log missing |
@@ -514,12 +514,13 @@ Every phase fails if the job stalls on a missing secret, if a deliverable is a p
 **Definition of Done.**
 
 - [ ] One live paid design job returns a file that opens as the quoted format.
+- [ ] One live paid deck job returns a deck the client can open, with the quoted slides.
 - [ ] One live paid media job returns a file that opens as the quoted format.
 - [ ] A text stand-in fails.
 - [ ] Every acceptance check on both jobs passes.
 - [ ] Phase record lists both live job ids and the tests run.
 
-**Evidence.** Two live job ids and the opened files.
+**Evidence.** Three live job ids and the opened files, including the deck.
 
 ### G7 — Software
 
