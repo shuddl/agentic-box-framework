@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Version | 5.1 |
+| Version | 5.2 |
 | Date | 2026-12-31 |
 | Status | Draft for review. Not accepted. |
 | Governs | All AgentBox product and engineering work after acceptance |
@@ -36,7 +36,7 @@ This PRD is the build contract. It states:
 | GOAL-03 | Expectations are agreed before work | Work starts only after accept and full payment | 100% of paid jobs |
 | GOAL-04 | Delivery is checked | A job is delivered only when every acceptance check passed | 100% of delivered jobs |
 | GOAL-05 | Return time is kept or marked | Every delivered job is on time, or marked late | 100% of delivered jobs |
-| GOAL-06 | The product fulfills the work | At G10, every request type has a passing product-fulfilled live job | 14 of 14 request types |
+| GOAL-06 | The product fulfills the work | At G10, every request type has a passing product-fulfilled live job | 15 of 15 request types |
 
 ---
 
@@ -95,11 +95,23 @@ Request: "Build a booking website that saves appointments."
 4. The same acceptance checks run.
 5. The category remains a named gap until a product-fulfilled job passes G4.
 
+### UC-06 Deck generator
+
+Request: "Make a 10-slide investor deck for a bakery booking product."
+
+1. System classifies the request as a deck.
+2. System reads the presentation-design rate, $25.00, from the stored rate card.
+3. Hours = 4. Price = $100.00.
+4. Quote names the deck, the slide count, and the file the client can open.
+5. Client accepts and pays $100.00.
+6. The product returns the deck package and an openable deck file, including PPTX when the quote names PPTX.
+7. The deck contains the quoted slides. Every check is marked. The job becomes `delivered` only if every check passed.
+
 ---
 
 ## 5. Scope
 
-In scope: quoting, payment, fulfillment, acceptance, delivery, team fulfillment for ungated categories, and the records those steps require.
+In scope: quoting, payment, fulfillment, acceptance, delivery, the deck generator, team fulfillment for ungated categories, and the records those steps require. The deck generator is part of the product. A deck request is a product deliverable.
 
 Out of scope:
 
@@ -161,6 +173,7 @@ Launch rate card version: `rate-card-2026-12-31`.
 | Web, mobile, and software | $25.00 | 2500 | 8 |
 | AI and machine learning | $29.50 | 2950 | 6 |
 | Design and creative | $22.50 | 2250 | 4 |
+| Deck | $25.00 | 2500 | 4 |
 | Video, photo, and 3D | $22.50 | 2250 | 6 |
 | Admin support | $10.00 | 1000 | 2 |
 | Customer service | $10.00 | 1000 | 3 |
@@ -205,6 +218,7 @@ Base hours apply to one standard deliverable, source material provided, one deli
 | Each additional 5,000 data rows, or fraction | +2 |
 | Each additional software screen above 5 | +1 |
 | Each additional design asset | +4 |
+| Each additional 5 deck slides above 10, or fraction | +1 |
 | Each additional 60 seconds of video, or fraction | +3 |
 | Each additional 20 photos, or fraction | +2 |
 | Each additional support thread above 20 | +0.1, then round quote hours up to the next 0.5 |
@@ -284,7 +298,7 @@ Each requirement lists the phase that must satisfy it, the acceptance check, and
 | REQ-IN-01 | G1 | Accept a request in the client's own words, with no category selected. | A complete request produces a quote or a clarifying question. | Live job |
 | REQ-IN-02 | G1 | Store attached files, links, and examples, and name them on the quote. | The stored job contains the attachment, and the quote names it. | Live job |
 | REQ-IN-03 | G1 | Ask only for missing inputs required by section 11. | An incomplete request gets no quote and a question for the missing input. | Live job |
-| REQ-CL-01 | G1 | Assign one request type, or one line per named deliverable. | The five classification examples in section 4 and REQ-CL-01 tests pass. | Automated test and live job |
+| REQ-CL-01 | G1 | Assign one request type, or one line per named deliverable. A deck, pitch, presentation, or slide request is classified as Deck. | The classification examples in section 4, including UC-06, and REQ-CL-01 tests pass. | Automated test and live job |
 | REQ-CL-02 | G1 | Use the specialty rate when the request matches a specialty row. | "Build a website" uses 2750 cents. | Automated test |
 | REQ-CL-03 | G1 | Classify and quote with no model key configured. | A live request with the model key absent returns a complete quote. | Live job |
 
@@ -356,7 +370,8 @@ If a required input is missing, the system asks for it and does not issue the qu
 | REQ-CAT-DA | Data | Source data, question | Cleaned CSV plus analysis | Figures match the cleaned data. | Dataset or analysis missing, or figures do not match |
 | REQ-CAT-SW | Software | User flow, whether data is saved | Openable URL | The quoted flow works. Saved data survives reload when required. | URL fails, flow fails, or storage is browser-only |
 | REQ-CAT-AI | AI | Task, how the client will run it | Runnable system plus run steps | The client can run it. | The client cannot run it |
-| REQ-CAT-DE | Design | Asset type, brand constraints if supplied | Named design file, SVG allowed only when the quote names SVG. A deck request returns the deck package and a file the client can open. | The file opens as the named format. A deck opens and contains the quoted slides. | Delivery is text, or the file does not open |
+| REQ-CAT-DE | Design | Asset type, brand constraints if supplied | Named design file, SVG allowed only when the quote names SVG | The file opens as the named format. | Delivery is text, or the file does not open |
+| REQ-CAT-DK | Deck | Topic, audience, slide count, and format | Deck package plus an openable deck file. PPTX when the quote names PPTX. | The deck opens. It contains the quoted slide count. Each quoted slide is present. | The deck is missing, does not open, is missing a quoted slide, or a check fails |
 | REQ-CAT-ME | Media | Source media, format, edit | Edited media in the named format | The file opens as that format. | A storyboard is delivered in place of the requested media |
 | REQ-CAT-AD | Admin | Source material, artifact type | Sheet, SOP, draft, or schedule | The artifact matches the quote. | Artifact missing |
 | REQ-CAT-SU | Support | Threads or reply rules, quoted period | Replies and handoff log | Every quoted thread has a reply. The log names the handoff. | Replies or log missing |
@@ -507,18 +522,18 @@ Every phase fails if the job stalls on a missing secret, if a deliverable is a p
 
 ### G6 — Design and media
 
-**Objective.** The product returns real design and media files.
+**Objective.** The product returns real design files, decks, and media files.
 
-**Requirements.** REQ-CAT-DE, REQ-CAT-ME, REQ-FU-03, REQ-NF-06.
+**Requirements.** REQ-CAT-DE, REQ-CAT-DK, REQ-CAT-ME, REQ-FU-03, REQ-NF-06.
 
 **Definition of Done.**
 
 - [ ] One live paid design job returns a file that opens as the quoted format.
-- [ ] One live paid deck job returns a deck the client can open, with the quoted slides.
+- [ ] UC-06 passes on one live paid deck job. The deck opens and contains the quoted slides.
 - [ ] One live paid media job returns a file that opens as the quoted format.
 - [ ] A text stand-in fails.
-- [ ] Every acceptance check on both jobs passes.
-- [ ] Phase record lists both live job ids and the tests run.
+- [ ] Every acceptance check on all three jobs passes.
+- [ ] Phase record lists all three live job ids and the tests run.
 
 **Evidence.** Three live job ids and the opened files, including the deck.
 
@@ -599,7 +614,7 @@ The product is releasable only when every item below is checked.
 - [ ] The locked revision and refund rules are implemented.
 - [ ] The four client notices are implemented.
 - [ ] Every job record in section 9.1 can be read back.
-- [ ] Each of the 14 request types has a passing product-fulfilled live job.
+- [ ] Each of the 15 request types has a passing product-fulfilled live job, including the deck generator.
 - [ ] A mixed request returns every named deliverable.
 - [ ] No request type still requires team fulfillment.
 - [ ] The release record lists the live job id for each request type.
@@ -619,6 +634,7 @@ Baseline on 2026-12-31. This is not a claim of completion.
 | Quote screen | Shows price, hours, return time, and checks when those fields exist. Does not show every section 8 field. | REQ-UI-01 |
 | Payment | Payment can use stored `quote_json`. `REQUIRE_PAYMENT` is off in local configuration. | REQ-PAY-01 through REQ-PAY-04 |
 | Fulfillment | Non-software quotes can be routed to a file step. Software still uses the app-build path. Design and media plans emit SVG. Media delivery of a storyboard does not meet REQ-CAT-ME. | Section 11 |
+| Deck generator | Deck code remains in `backend/src/presentations/` and in the presentation and deck steps. The previous PRD draft listed pitch decks as out of scope. That exclusion is withdrawn. | REQ-CAT-DK, UC-06, G6 |
 | Acceptance | Check text matching exists. Job states, refunds, operator queue, and the four notices are not the contract in sections 9 and 10. | G3 |
 | Proof | No request type has a completed client job in this environment. Two local booking builds failed with no artifacts. | G4 through G10 |
 | Phases | G0 through G10 are not done. | Section 12 and section 13 |
@@ -634,7 +650,7 @@ Baseline on 2026-12-31. This is not a claim of completion.
 | GOAL-03 | REQ-QU-03, REQ-PAY-01, REQ-PAY-02 | G1, G2 |
 | GOAL-04 | REQ-AC-01, REQ-AC-02, REQ-FU-01 | G3, G4–G9 |
 | GOAL-05 | REQ-PAY-03, REQ-AC-04 | G2, G3 |
-| GOAL-06 | REQ-CAT-WR through REQ-CAT-LE, REQ-FU-05 | G4–G10 |
+| GOAL-06 | REQ-CAT-WR through REQ-CAT-LE, REQ-CAT-DK, REQ-FU-05 | G4–G10 |
 
 ---
 
