@@ -1,173 +1,201 @@
 # AgentBox Product Requirements Document
 
-**Version:** 4.0  
-**Date:** 2026-12-31  
-**Status:** Draft for agreement. This document governs AgentBox. The March 2026 app-builder PRD is archived at `docs/archive/PRD-app-builder-2026-03.md` and does not govern new work.  
-**Supersedes:** token-priced app builds, the `$23/month` hosting offer, and any roadmap that treats quoting as the finished product.
+| Field | Value |
+| --- | --- |
+| Version | 5.0 |
+| Date | 2026-12-31 |
+| Status | Draft for review. Not accepted. |
+| Governs | All AgentBox product and engineering work after acceptance |
+| Supersedes | PRD 4.0, and the March 2026 app-builder PRD archived at `docs/archive/PRD-app-builder-2026-03.md` |
+| Review standard | A product reviewer and an engineering reviewer can accept or reject each requirement, each phase, and the final release from this document alone |
 
-This PRD states the finished product, the Definition of Done for the product, and the requirements and Definition of Done for every phase from the first gate through the last gate. A requirement is unmet until its acceptance check passes on a live job. Code in the repository is not proof.
-
----
-
-## 1. Problem
-
-A client who can post a job on Upwork today faces four failures:
-
-1. Scope is negotiated after bids arrive. The client does not know the exact deliverable before paying.
-2. Price is a bid, not hours times a stated rate.
-3. Return time is a hope.
-4. Acceptance is argued after delivery.
-
-AgentBox replaces that sequence. The client describes the request. AgentBox returns one quote with the deliverable, the exclusions, the acceptance checks, the specialist hours, the price, and the return time. Work starts only after the client accepts that quote and pays the full price. The client receives the checked deliverable by the quoted time.
+A requirement is unmet until its verification passes. Code in the repository is not verification. A phase is unfinished until every item in that phase Definition of Done is checked.
 
 ---
 
-## 2. Product
+## 1. Why this document exists
 
-AgentBox takes any request that can be posted on Upwork today and returns the finished work.
+AgentBox must take a client request that could be posted on Upwork, return one quote with exact expectations, collect the full price, and return the checked deliverable by the quoted time.
 
-The client leaves with the thing they asked for: a file, a working URL, a completed admin artifact, or a service log. A plan, a proposal to hire someone else, or a restatement of the request is not a delivery.
+This PRD is the build contract. It states:
 
-### 2.1 North star
-
-The client submits a request, agrees to one quote, pays once, and receives work that passes every acceptance check on that quote, by the quoted return time.
-
-### 2.2 Who it is for
-
-The client is a person or business that would otherwise post the job on Upwork. They can describe the request in their own words. They are not required to pick a category, write a technical brief, or manage a freelancer.
-
-### 2.3 Who it is not for
-
-- A buyer who wants an open auction of freelancer bids.
-- A request that requires a licensed professional to act as the client's lawyer. Legal work in this PRD is a draft document only.
-- Physical-world work that cannot be delivered as a file, a URL, or a service log.
-
-### 2.4 Build path
-
-The product is built in phases G0 through G10. Each phase has requirements and a Definition of Done. A phase is done only when its Definition of Done passes. The last phase, G10, is done only when the product Definition of Done in section 15 passes.
-
-Until a request type passes its category gate, the team fulfills paid quotes of that type. The client still receives the same quote, payment, return time, and acceptance checks. Each team-fulfilled job stays a named gap.
+- the finished product
+- the requirements
+- the data and state the system must keep
+- the Definition of Done for every phase, including the last phase
+- the gap between the current system and that contract
 
 ---
 
-## 3. Decisions already locked
+## 2. Goals and success measures
 
-These decisions were recorded on 2026-12-31 and are requirements unless this PRD is revised:
+| ID | Goal | Measure | Pass |
+| --- | --- | --- | --- |
+| GOAL-01 | Every complete request gets a quote | Share of complete requests that receive a stored quote | 100% in the phase test set |
+| GOAL-02 | Price is deterministic | Quoted price equals hours × stored rate card, rounded to the nearest dollar | 100% of quotes in the phase test set |
+| GOAL-03 | Expectations are agreed before work | Work starts only after accept and full payment | 100% of paid jobs |
+| GOAL-04 | Delivery is checked | A job is delivered only when every acceptance check passed | 100% of delivered jobs |
+| GOAL-05 | Return time is kept or marked | Every delivered job is on time, or marked late | 100% of delivered jobs |
+| GOAL-06 | The product fulfills the work | At G10, every request type has a passing product-fulfilled live job | 14 of 14 request types |
+
+---
+
+## 3. Users
+
+**Client.** Submits the request, reviews the quote, pays, and receives the deliverable.
+
+**Operator.** Fulfills a paid job while that request type has not passed its category gate. Sees the quote, source material, return time, and acceptance checks. Uploads the deliverable.
+
+**System.** Issues the quote, enforces payment, runs acceptance, stores the job record, and notifies the client.
+
+---
+
+## 4. Use cases
+
+### UC-01 Writing quote and delivery
+
+Request: "Write a one-page bakery menu that lists prices."
+
+1. System classifies the request as writing.
+2. System reads the writing rate, $25.00, from the stored rate card.
+3. Hours = 2. Price = $50.00.
+4. Quote shows deliverable, checks, hours, rate, price, and return rule.
+5. Client accepts and pays $50.00.
+6. Return time = paid-at + 2 hours.
+7. Deliverable is a downloadable menu. Every check is marked. Job becomes `delivered` only if every check passed.
+
+### UC-02 Incomplete request
+
+Request: "Translate this." No source text and no target language.
+
+1. System does not issue a quote.
+2. System asks for the source and the target language.
+3. After both are supplied, UC flow continues.
+
+### UC-03 Revision of quote
+
+1. Client requests a change to a shown quote.
+2. System stores a new quote.
+3. The previous quote cannot be accepted or paid.
+
+### UC-04 Software delivery
+
+Request: "Build a booking website that saves appointments."
+
+1. Quote names a URL, the booking flow, and saved data.
+2. After payment, the client can open the URL.
+3. A saved appointment is still present after reload.
+4. Browser-only storage fails acceptance.
+
+### UC-05 Team fulfillment before the category gate
+
+1. A paid writing job arrives before G4 has passed.
+2. The job appears in the operator queue.
+3. The operator uploads the document.
+4. The same acceptance checks run.
+5. The category remains a named gap until a product-fulfilled job passes G4.
+
+---
+
+## 5. Scope
+
+In scope: quoting, payment, fulfillment, acceptance, delivery, team fulfillment for ungated categories, and the records those steps require.
+
+Out of scope:
+
+- Upwork bidding, proposals, or freelancer profiles
+- A monthly hosting subscription as the product price
+- Pitch decks, growth experiments, and the factory standing wall
+- Licensed legal representation
+- Recurring work beyond the period and volume named on the quote
+- Changing an accepted quote except by issuing a new quote
+
+---
+
+## 6. Decisions
+
+### 6.1 Locked
 
 | Decision | Rule |
 | --- | --- |
-| Quote accuracy | The agent quote is treated as correct until a later calibration changes the hour rules. |
+| Quote accuracy | The agent quote is treated as correct until calibration changes the hour rules. |
 | Capacity | Capacity is treated as available until a later adjustment changes return times. |
-| Payment | The client pays the full quoted price up front. Half up front is unused. |
-| Scope of quoting | Every request that can be posted on Upwork today gets a quote. |
+| Payment | Full quoted price, up front. |
+| Quoting scope | Every request that can be posted on Upwork today gets a quote. |
 | Short-term fulfillment | The team fulfills a paid quote when the product cannot yet produce that deliverable. |
-| Long-term fulfillment | The product fulfills the same range of requests. |
-| Time zone | Return times are stated in America/Los_Angeles. |
-| Separator versus Upwork | Exact expectations are agreed before work starts. |
-| Included revision | One revision inside the quoted scope is included. A scope change is a new quote. |
-| Late remedy | If the deliverable is not delivered within 24 hours after the return time, the client may take a full refund. |
-| Failed-delivery remedy | If the included revision still fails an acceptance check, the client may take a full refund. |
+| Long-term fulfillment | The product fulfills the same range. |
+| Time zone | America/Los_Angeles. |
+| Pricing source | The stored AgentBox rate card. Quote time does not look up Upwork. |
+
+### 6.2 Proposed, not locked
+
+These rules are written so the phases can be reviewed. They are not agreed until G0 accepts them or replaces them.
+
+| Proposal | Rule |
+| --- | --- |
+| Included revision | One revision inside the quoted scope. |
+| Late remedy | If still undelivered 24 hours after return-at, the client may take a full refund. |
+| Failed-delivery remedy | If the included revision still fails a check, the client may take a full refund. |
 
 ---
 
-## 4. Pricing
+## 7. Pricing
 
 Price is never taken from model tokens, hosting fees, or a client-typed amount.
 
-### 4.1 Method
+1. Classify the request.
+2. Read the hourly rate from the stored rate card.
+3. Estimate specialist hours from section 7.3.
+4. Price = hours × rate, rounded to the nearest dollar.
+5. Minimum price = one hour at that rate.
+6. Show request type, hours, rate, and price.
 
-Every quote is priced in this order:
+Launch rate card version: `rate-card-2026-12-31`.
 
-1. Classify the request to one request type in section 11. If the request matches a specialty row in section 4.3, use that specialty.
-2. Read the hourly rate from the AgentBox rate card in section 4.3. The rate card is stored in the product. Quote time reads that stored card.
-3. Estimate specialist hours with the hour rules in section 4.4. Hours are the time a capable specialist needs with AI assistance. They are not model runtime.
-4. Price = specialist hours × hourly rate.
-5. Round the price to the nearest dollar.
-6. The minimum price is one specialist hour at that quote's hourly rate.
-7. Show the client the request type, the specialist hours, the hourly rate, and the price.
+| Request type | Hourly rate | Cents | Base hours |
+| --- | --- | --- | --- |
+| Writing | $25.00 | 2500 | 2 |
+| Translation | $17.50 | 1750 | 2 |
+| Sales and marketing | $15.50 | 1550 | 4 |
+| Data science and analytics | $29.50 | 2950 | 4 |
+| Web, mobile, and software | $25.00 | 2500 | 8 |
+| AI and machine learning | $29.50 | 2950 | 6 |
+| Design and creative | $22.50 | 2250 | 4 |
+| Video, photo, and 3D | $22.50 | 2250 | 6 |
+| Admin support | $10.00 | 1000 | 2 |
+| Customer service | $10.00 | 1000 | 3 |
+| Accounting and consulting | $17.50 | 1750 | 4 |
+| IT and networking | $35.00 | 3500 | 4 |
+| Engineering and architecture | $22.50 | 2250 | 6 |
+| Legal | $55.00 | 5500 | 3 |
 
-The client, the operator, and the quote job do not look up a price on Upwork. The rate used on a quote is the number already written on the AgentBox rate card.
+Specialty overrides:
 
-The team's capability changes the hours. It does not add a markup on top of the rate card.
+| Specialty | Cents |
+| --- | --- |
+| Translation and localization | 1850 |
+| Digital marketing | 1650 |
+| Data analysis | 3250 |
+| Web development | 2750 |
+| Mobile development | 2250 |
+| AI apps and integration | 3250 |
+| Graphic, editorial, and presentation design | 2500 |
+| Branding and logo design | 2500 |
+| Product design | 3000 |
+| Video and animation | 1850 |
+| 3D modeling and CAD | 2250 |
+| Virtual assistance | 850 |
+| Data entry | 800 |
+| Accounting and bookkeeping | 1500 |
+| Financial planning | 4500 |
+| DevOps and solution architecture | 4250 |
+| Corporate and contract law | 6000 |
 
-A single team-wide rate is not used. The rate card sets a different hourly rate for each request type, from $10.00 for admin and customer service to $55.00 for legal.
+A photo request uses 2250 cents. A mixed request is priced per deliverable, and the quote total is the sum.
 
-### 4.2 Where the rate card comes from
+### 7.3 Hour rules
 
-The launch rate card is written in this PRD. Those numbers are the rates AgentBox charges. After launch, a quote uses the stored card only.
-
-The launch numbers were set once from published category rates: Upsight measured 36,076 hourly Upwork jobs posted from 2026-10-11 to 2026-11-09 and published the median midpoint by category. Source: [Upwork hourly rates by category, 2026](https://www.upsight.fyi/blog/upwork-hourly-rates-by-category-2026). That publication is the origin of the launch numbers. It is not a step in quoting.
-
-A later rate-card change is a written revision of section 4.3. The revision changes new quotes only. An accepted quote keeps the rate stored on that quote.
-
-### 4.3 Rate card
-
-Rates are US dollars per specialist hour. Cents are the stored unit. This table is the rate card. Launch version: `rate-card-2026-12-31`.
-
-| Request type | Hourly rate | Cents |
-| --- | --- | --- |
-| Writing | $25.00 | 2500 |
-| Translation | $17.50 | 1750 |
-| Sales and marketing | $15.50 | 1550 |
-| Data science and analytics | $29.50 | 2950 |
-| Web, mobile, and software | $25.00 | 2500 |
-| AI and machine learning | $29.50 | 2950 |
-| Design and creative | $22.50 | 2250 |
-| Video, photo, and 3D | $22.50 | 2250 |
-| Admin support | $10.00 | 1000 |
-| Customer service | $10.00 | 1000 |
-| Accounting and consulting | $17.50 | 1750 |
-| IT and networking | $35.00 | 3500 |
-| Engineering and architecture | $22.50 | 2250 |
-| Legal | $55.00 | 5500 |
-
-Specialty rows override the request-type rate when the request matches:
-
-| Specialty | Hourly rate | Cents |
-| --- | --- | --- |
-| Content writing | $25.00 | 2500 |
-| Translation and localization | $18.50 | 1850 |
-| Digital marketing | $16.50 | 1650 |
-| Data analysis | $32.50 | 3250 |
-| Web development | $27.50 | 2750 |
-| Mobile development | $22.50 | 2250 |
-| AI apps and integration | $32.50 | 3250 |
-| Graphic, editorial, and presentation design | $25.00 | 2500 |
-| Branding and logo design | $25.00 | 2500 |
-| Product design | $30.00 | 3000 |
-| Video and animation | $18.50 | 1850 |
-| 3D modeling and CAD | $22.50 | 2250 |
-| Virtual assistance | $8.50 | 850 |
-| Data entry | $8.00 | 800 |
-| Accounting and bookkeeping | $15.00 | 1500 |
-| Financial planning | $45.00 | 4500 |
-| DevOps and solution architecture | $42.50 | 4250 |
-| Corporate and contract law | $60.00 | 6000 |
-
-A photo request uses the design rate of $22.50.
-
-A request that spans more than one type is split into deliverables. Each deliverable is priced at its own rate and hours. The quote total is the sum. The quote lists each line.
-
-### 4.4 Hour rules
-
-The estimate uses these base hours for one standard deliverable: source material provided, one delivery, one included revision, acceptance checks limited to that deliverable.
-
-| Request type | Base hours | A standard deliverable is |
-| --- | --- | --- |
-| Writing | 2 | One document up to 1,500 words |
-| Translation | 2 | One document up to 1,500 words, one target language |
-| Sales and marketing | 4 | One campaign asset: copy set, SEO brief, ad set, or email sequence |
-| Data science and analytics | 4 | One cleaned table and one analysis of up to 5,000 rows |
-| Web, mobile, and software | 8 | One working flow at a URL, up to 5 screens, data saved if the request requires saved data |
-| AI and machine learning | 6 | One prompt system or automation the client can run |
-| Design and creative | 4 | One logo, graphic, UI screen, or presentation up to 10 slides |
-| Video, photo, and 3D | 6 | One edited asset up to 60 seconds, 20 photos, or one 3D still |
-| Admin support | 2 | One sheet, SOP, draft, or schedule |
-| Customer service | 3 | One reply set and handoff log, up to 20 threads, covering one quoted period |
-| Accounting and consulting | 4 | One workpaper or model |
-| IT and networking | 4 | One config, script, or runbook |
-| Engineering and architecture | 6 | One specification, calculation, or drawing note |
-| Legal | 3 | One draft document |
+Base hours apply to one standard deliverable, source material provided, one delivery.
 
 | Condition | Hours added |
 | --- | --- |
@@ -179,470 +207,445 @@ The estimate uses these base hours for one standard deliverable: source material
 | Each additional design asset | +4 |
 | Each additional 60 seconds of video, or fraction | +3 |
 | Each additional 20 photos, or fraction | +2 |
-| Each additional support thread above 20 | +0.1, then round the quote hours up to the next 0.5 |
-| Source material missing, and the client cannot supply it | Do not quote. Ask for the material. |
-| Client requires return sooner than the hour estimate | Do not compress the hours. Quote the honest hours and return time. |
+| Each additional support thread above 20 | +0.1, then round quote hours up to the next 0.5 |
+| Required source material missing | Do not quote. Ask for the material. |
 
 Hours are stored to one decimal place. A quote is never issued at zero hours.
 
-Worked example. "Write a one-page bakery menu that lists prices" is writing, standard length. Hours = 2. Rate = $25.00. Price = $50.00. If paid at 2026-12-31 09:00 PT, return time is 2026-12-31 11:00 PT.
+The launch rates were written into this card once. The published category figures used to set them are not a quoting step. A later card revision changes new quotes only.
 
-Worked example. "Build a booking website" is software, standard flow. Hours = 8. Rate = $25.00, or $27.50 if classified as web development. Price = $200.00 at the request-type rate.
-
-### 4.5 Return time
-
-The binding return time is the time payment succeeds, plus the quoted specialist hours.
-
-The quote shows the specialist hours, the return time that applies if payment succeeds when the quote is shown, and the sentence that the clock starts when payment succeeds.
-
-While capacity is assumed available, a quote of 24 specialist hours or fewer is returnable within 24 hours of payment. A quote above 24 specialist hours returns at payment time plus those hours.
-
-All displayed times use America/Los_Angeles.
-
-### 4.6 What the client pays
-
-- The charged amount equals the price on the accepted quote.
-- Payment is the full price, before work starts.
-- A client-supplied amount that differs from the quote is rejected.
-- Work does not start on an unpaid quote.
-- A scope change after acceptance voids the unpaid quote and produces a new quote. If the old quote was already paid, the price difference is quoted before the new scope starts.
-
-### 4.7 Calibration
-
-After each completed job, store quoted hours, actual specialist hours, quoted price, and whether the return time held.
-
-After 10 completed jobs of one request type:
-
-- If median actual hours divided by quoted hours is outside 0.80 to 1.25, revise that type's base hours.
-- If return time was missed on more than 2 of those 10 jobs, capacity for that type is no longer assumed, and new quotes use the observed return time.
-
-Calibration changes future quotes only.
+Binding return time = paid-at + quoted specialist hours. The quote shows the return time that applies if payment succeeds when the quote is shown, and states that the clock starts at payment.
 
 ---
 
-## 5. Client journey
+## 8. Quote contract
 
-1. The client describes the request in their own words and may attach files, links, and examples.
-2. If the deliverable, exclusions, or acceptance checks cannot be locked, AgentBox asks only the questions required to lock them.
-3. AgentBox shows one quote with every field in section 6.
-4. The client accepts, requests a change, or declines.
-5. A change produces a new quote. The previous quote cannot be accepted.
-6. The client pays the full price.
-7. Fulfillment starts. The return clock starts.
-8. The deliverable is produced and checked against every acceptance check.
-9. A failed check is revised once inside the quoted scope and checked again. The job is not marked done while any check fails.
-10. The client receives the deliverable, the return time, and each check marked passed or failed.
+A quote is valid only when every field below is present and stored.
 
----
-
-## 6. Quote
-
-Every request receives one quote before work starts. The quote contains all of the following:
-
-| Field | Requirement |
+| Field | Rule |
 | --- | --- |
-| Restated request | The client's request in plain language |
-| Request type | One type from section 11, or a line per type when the request is mixed |
-| Deliverable | The exact file, URL, or service result, including format |
-| Included | What the price covers, including one revision inside this scope |
-| Excluded | What the price does not cover |
-| Acceptance checks | 2 to 5 observable checks the client can verify without reading code |
-| Assumptions | Gaps that were filled, so the client can correct them |
-| Specialist hours | From section 4.4 |
-| Hourly rate | From the stored rate card in section 4.3 |
-| Rate card version | The version used to price the quote |
-| Price | Hours times rate, rounded to the nearest dollar, at least one hour |
-| Return time | Section 4.5, in America/Los_Angeles |
-| Payment due | Full price, up front |
-| Included revision | One revision inside the quoted scope |
+| `quoteId` | Stable id |
+| `restatedRequest` | Client request in plain language |
+| `requestType` | One type, or one line per type |
+| `deliverable` | Exact result and format |
+| `included` | What the price covers |
+| `excluded` | What the price does not cover |
+| `acceptanceChecks` | 2 to 5 checks a person can mark by opening the deliverable |
+| `assumptions` | Gaps filled by the quote |
+| `specialistHours` | From section 7.3 |
+| `hourlyRateCents` | From the stored rate card |
+| `rateCardVersion` | Card version used |
+| `priceCents` | Hours × rate, nearest dollar, minimum one hour |
+| `quotedAt` | Time the quote was stored |
+| `returnRule` | Return time = paid-at + specialist hours, America/Los_Angeles |
+| `paymentDue` | Full price, up front |
 
-The client can accept the quote, request changes, or decline. Declining ends the job with no charge.
-
-An acceptance check is valid only when a person can mark it passed or failed by opening the deliverable. "The work is high quality" is not a valid check. "The menu lists a price for every item" is a valid check.
-
----
-
-## 7. Job states
-
-Every job is in exactly one of these states:
-
-| State | Meaning |
-| --- | --- |
-| `quoted` | A current quote is stored and shown. Work has not started. |
-| `declined` | The client declined. No charge. |
-| `accepted` | The client accepted the current quote. Payment has not succeeded. |
-| `paid` | Full payment succeeded. The return clock is running. |
-| `in_progress` | Fulfillment has started. |
-| `in_revision` | An acceptance check failed, and the included revision is underway. |
-| `delivered` | Every acceptance check passed, and the client can open the deliverable. |
-| `late` | Delivered-at is later than return-at. The deliverable may still be delivered. |
-| `failed` | Fulfillment stopped, or the included revision still failed a check. |
-| `refunded` | A full refund was issued under section 3. |
-
-A job moves forward only through these states. A failed job is never shown as delivered.
+Invalid check example: "The work is high quality."  
+Valid check example: "The menu lists a price for every item."
 
 ---
 
-## 8. Classification
+## 9. Job record and state
 
-**REQ-CL-01.** The product shall assign every request one request type from section 11, or one line per type when the request names more than one deliverable.  
-Accept: "Write a bakery menu" is writing. "Translate this contract into Spanish" is translation. "Build a booking website" is software. "Write the menu and design the logo" produces two quote lines.
+### 9.1 Job record
 
-**REQ-CL-02.** When the request matches a specialty row in section 4.3, the product shall use that specialty rate.  
-Accept: "Build a website" uses the web development rate of $27.50. A writing request with no specialty match uses the writing rate of $25.00.
+Each job stores:
 
-**REQ-CL-03.** Classification and quoting shall succeed when no model key is configured.  
-Accept: a live request with the model key absent still returns a request type, a rate, and a complete quote.
+`jobId`, `clientId`, `requestText`, `attachments`, `state`, `quote`, `paymentId`, `paidAt`, `returnAt`, `fulfiller` (`team` or `product`), `deliverable`, `acceptanceResults`, `deliveredAt`, `late`, `quotedHours`, `actualHours`, `notices`.
 
----
+### 9.2 States and transitions
 
-## 9. Functional requirements
+| From | Event | To |
+| --- | --- | --- |
+| none | quote stored | `quoted` |
+| `quoted` | client declines | `declined` |
+| `quoted` | client requests a change | `quoted`, with a new quote id |
+| `quoted` | client accepts | `accepted` |
+| `accepted` | full payment succeeds | `paid` |
+| `paid` | fulfillment starts | `in_progress` |
+| `in_progress` | a check fails and the included revision remains | `in_revision` |
+| `in_progress` or `in_revision` | every check passes and the client can open the deliverable | `delivered` |
+| `delivered` | delivered-at is later than return-at | `delivered` with `late = true` |
+| `in_progress` or `in_revision` | fulfillment stops, or the included revision still fails | `failed` |
+| `failed`, or undelivered 24 hours after return-at | refund issued | `refunded` |
 
-Each requirement has an acceptance check. P0 is required before the product can take a paid job. P1 is required before that request type can leave team fulfillment.
-
-### 9.1 Request intake
-
-**REQ-IN-01.** The product shall accept a request written in the client's own words.  
-Accept: a request with no category selected produces a quote or a clarifying question.
-
-**REQ-IN-02.** The product shall accept files, links, and examples with the request.  
-Accept: an attached source file is stored with the job and named on the quote as source material.
-
-**REQ-IN-03.** The product shall ask a clarifying question only when the deliverable, an exclusion, or an acceptance check cannot be locked.  
-Accept: a complete request receives a quote with no clarifying question.
-
-### 9.2 Quote
-
-**REQ-QU-01.** Every request shall receive a quote containing every field in section 6.  
-Accept: a saved quote record contains every field, and the client screen shows every field.
-
-**REQ-QU-02.** Price shall be computed only by section 4, from the rate card stored in the product.  
-Accept: a writing quote of 2 hours is priced at 2 × the stored writing rate of $25.00, the token-price path is not used, and the quote succeeds with no Upwork lookup.
-
-**REQ-QU-03.** The client shall be able to accept, revise, or decline.  
-Accept: each action is available on the quote screen and changes job state.
-
-**REQ-QU-04.** A revision shall produce a new quote. The previous quote shall not remain acceptable.  
-Accept: after a revision, payment against the previous quote price is rejected.
-
-**REQ-QU-05.** The quote shall be stored before it is shown.  
-Accept: reloading the job shows the same quote id, price, and return rule.
-
-**REQ-QU-06.** Every acceptance check on the quote shall be valid under section 6.  
-Accept: a quote with fewer than 2 checks, more than 5 checks, or a check that cannot be marked by opening the deliverable is rejected and rewritten before it is shown.
-
-### 9.3 Payment
-
-**REQ-PAY-01.** Work shall not start until the full quoted price is paid.  
-Accept: an accepted unpaid quote stays unpaid and produces no deliverable.
-
-**REQ-PAY-02.** The payment amount shall equal the stored quote price.  
-Accept: a payment request for any other amount is rejected.
-
-**REQ-PAY-03.** The return clock shall start at successful payment.  
-Accept: the job record stores paid-at, and return-at equals paid-at plus specialist hours.
-
-**REQ-PAY-04.** Production payment enforcement shall be on before a real client is charged.  
-Accept: with payment enforcement on, fulfillment does not start without a successful payment.
-
-### 9.4 Fulfillment
-
-**REQ-FU-01.** After payment, the named deliverable shall be produced.  
-Accept: the delivered artifact matches the deliverable field, including format.
-
-**REQ-FU-02.** While a request type has not passed its gate, the team shall fulfill that paid quote, and the job shall be marked team-fulfilled.  
-Accept: the job record names the fulfiller as team or product.
-
-**REQ-FU-03.** A product fulfillment path shall return the file type required by section 11. A text stand-in fails when the required deliverable is a design file, a media file, or a working URL.  
-Accept: a design job's delivered file opens as the named design format.
-
-**REQ-FU-04.** Software delivery shall be a URL the client can open. If the quote says data is saved, the data shall survive reload.  
-Accept: reload shows the saved record. Browser-only storage fails.
-
-**REQ-FU-05.** A mixed request shall return every deliverable named on the quote.  
-Accept: the delivery contains each named artifact.
-
-**REQ-FU-06.** The quote shall include one revision inside the quoted scope.  
-Accept: the first failed check starts `in_revision`. A second failure of the same scope sets `failed` and offers the refund in section 3.
-
-### 9.5 Acceptance and delivery
-
-**REQ-AC-01.** Every acceptance check on the quote shall be marked passed or failed on delivery.  
-Accept: the delivery record lists each check and its result.
-
-**REQ-AC-02.** The job shall not be marked delivered while any acceptance check fails.  
-Accept: a forced failed check leaves the job in revision or failed, not delivered.
-
-**REQ-AC-03.** A failed check shall be revised and checked again, unless the client changes scope.  
-Accept: the job history shows the failed check, the revision, and the later result.
-
-**REQ-AC-04.** The client shall receive the deliverable by the binding return time, or the job shall be marked late.  
-Accept: delivered-at later than return-at sets the late flag.
-
-**REQ-AC-05.** A late job that is still undelivered 24 hours after return-at shall offer the full refund in section 3.  
-Accept: the job record shows the refund offer, and accepting it sets `refunded`.
-
-### 9.6 Team fulfillment
-
-**REQ-TM-01.** A paid job whose request type has not passed its category gate shall appear in the team queue with the quote, source material, return time, and acceptance checks.  
-Accept: an operator can open that job and see those fields.
-
-**REQ-TM-02.** The operator shall upload the deliverable against that job. The same acceptance checks shall run.  
-Accept: a team upload with a failing check does not mark the job delivered.
-
-**REQ-TM-03.** Team fulfillment shall not pass a category gate.  
-Accept: the category remains a named gap until a product-fulfilled live job passes.
-
-### 9.7 Notifications and records
-
-**REQ-NT-01.** The client shall be notified when the quote is ready, when payment succeeds, when the deliverable is delivered, and when the job is late.  
-Accept: each of those four events creates a client-visible notice on the job.
-
-**REQ-RE-01.** Each job shall store the quote, payment, fulfiller, deliverable, acceptance results, paid-at, return-at, delivered-at, and state.  
-Accept: those fields can be read back for a completed job.
-
-**REQ-RE-02.** Each completed job shall store quoted hours and actual hours for calibration.  
-Accept: the calibration record exists after completion.
+Illegal transitions are rejected and logged. A `failed` job is never displayed as `delivered`.
 
 ---
 
-## 10. Quote screen
+## 10. Requirements
 
-Before the accept action, the client screen shall show:
+Each requirement lists the phase that must satisfy it, the acceptance check, and the verification method.
 
-- Restated request
-- Deliverable and format
-- Included and excluded
-- Each acceptance check
-- Assumptions
-- Specialist hours
-- Hourly rate
-- Price
-- Return time in America/Los_Angeles
-- Payment due: full price, up front
-- Included revision
-- Accept, request a change, and decline
+### 10.1 Intake and classification
 
-**REQ-UI-01.** The quote screen shall show every item in this section before accept.  
-Accept: a reviewer can read each item on the screen without opening a separate record.
+| ID | Phase | Requirement | Acceptance | Verification |
+| --- | --- | --- | --- | --- |
+| REQ-IN-01 | G1 | Accept a request in the client's own words, with no category selected. | A complete request produces a quote or a clarifying question. | Live job |
+| REQ-IN-02 | G1 | Store attached files, links, and examples, and name them on the quote. | The stored job contains the attachment, and the quote names it. | Live job |
+| REQ-IN-03 | G1 | Ask only for missing inputs required by section 11. | An incomplete request gets no quote and a question for the missing input. | Live job |
+| REQ-CL-01 | G1 | Assign one request type, or one line per named deliverable. | The five classification examples in section 4 and REQ-CL-01 tests pass. | Automated test and live job |
+| REQ-CL-02 | G1 | Use the specialty rate when the request matches a specialty row. | "Build a website" uses 2750 cents. | Automated test |
+| REQ-CL-03 | G1 | Classify and quote with no model key configured. | A live request with the model key absent returns a complete quote. | Live job |
+
+### 10.2 Quote
+
+| ID | Phase | Requirement | Acceptance | Verification |
+| --- | --- | --- | --- | --- |
+| REQ-QU-01 | G1 | Store and show every field in section 8. | Saved quote and quote screen both contain every field. | Live job |
+| REQ-QU-02 | G1 | Price only from section 7 and the stored rate card. | A 2-hour writing quote is 5000 cents. No token price. No Upwork lookup. | Automated test and live job |
+| REQ-QU-03 | G1 | Client can accept, revise, or decline. | Each action changes state as section 9.2 requires. | Live job |
+| REQ-QU-04 | G1 | A revision stores a new quote. The previous quote cannot be paid. | Payment against the previous price is rejected. | Live job |
+| REQ-QU-05 | G1 | Store the quote before showing it. | Reload shows the same quote id and price. | Live job |
+| REQ-QU-06 | G1 | Reject a quote whose checks are missing, too many, or not markable from the deliverable. | An invalid check is rewritten before the quote is shown. | Automated test |
+| REQ-UI-01 | G1 | Quote screen shows every section 8 field, plus accept, change, and decline, before accept. | A reviewer can read each item on the screen. | Live UI check |
+
+### 10.3 Payment
+
+| ID | Phase | Requirement | Acceptance | Verification |
+| --- | --- | --- | --- | --- |
+| REQ-PAY-01 | G2 | Do not start work until the full quoted price is paid. | An accepted unpaid quote produces no deliverable. | Live job |
+| REQ-PAY-02 | G2 | Charge exactly `priceCents` from the stored quote. | Any other amount is rejected. | Live job |
+| REQ-PAY-03 | G2 | Set return-at to paid-at plus specialist hours. | The job record shows that calculation. | Live job |
+| REQ-PAY-04 | G2 | Production payment enforcement is on before a real client is charged. | With enforcement on, fulfillment does not start without successful payment. | Config check and live job |
+
+### 10.4 Fulfillment, acceptance, team, notices
+
+| ID | Phase | Requirement | Acceptance | Verification |
+| --- | --- | --- | --- | --- |
+| REQ-FU-01 | G4–G9 | Produce the deliverable named on the quote, in the required format. | The delivered artifact matches the quote. | Live job |
+| REQ-FU-02 | G3 | Mark the fulfiller `team` or `product`. | The job record names the fulfiller. | Live job |
+| REQ-FU-03 | G4–G8 | Reject a text stand-in when the required deliverable is a design file, media file, or URL. | A design delivery that is only text fails. | Live job |
+| REQ-FU-04 | G7 | Software delivery is an openable URL. Saved data survives reload when quoted. | Reload shows the saved record. Browser-only storage fails. | Live job |
+| REQ-FU-05 | G9 | Return every deliverable named on a mixed quote. | Each named artifact is present. | Live job |
+| REQ-FU-06 | G3 | Allow one revision inside the quoted scope. | First failed check sets `in_revision`. A second failure sets `failed`. | Live job |
+| REQ-AC-01 | G3 | Mark every check passed or failed on delivery. | The delivery record lists each check and result. | Live job |
+| REQ-AC-02 | G3 | Do not mark `delivered` while any check fails. | A forced failed check leaves the job not delivered. | Live job |
+| REQ-AC-03 | G3 | Revise and recheck a failed check unless scope changes. | History shows fail, revision, and later result. | Live job |
+| REQ-AC-04 | G3 | Mark the job late when delivered-at is later than return-at. | The late flag is set. | Live job |
+| REQ-AC-05 | G3 | Apply the late and failed remedies in section 6.2 once those remedies are locked. | The job can reach `refunded` under the locked rule. | Live job |
+| REQ-TM-01 | G3 | Show ungated paid jobs in the operator queue with quote, source, return time, and checks. | An operator can open the job and see those fields. | Live UI check |
+| REQ-TM-02 | G3 | Run the same acceptance checks on an operator upload. | A failing upload does not mark the job delivered. | Live job |
+| REQ-TM-03 | G3 | Team fulfillment does not pass a category gate. | The category stays a named gap. | Phase record |
+| REQ-NT-01 | G3 | Notify the client when the quote is ready, payment succeeds, the job is delivered, and the job is late. | Each event creates a client-visible notice. | Live job |
+| REQ-RE-01 | G3 | Store the full job record in section 9.1. | The record can be read back. | Live job |
+| REQ-RE-02 | G3 | Store quoted hours and actual hours after completion. | The calibration fields are present. | Live job |
+
+### 10.5 Non-functional
+
+| ID | Phase | Requirement | Acceptance | Verification |
+| --- | --- | --- | --- | --- |
+| REQ-NF-01 | G1 | Show the quote without waiting on fulfillment. | Quote time and fulfillment time are stored separately. | Live job |
+| REQ-NF-02 | G2 | Only the job owner can read, pay, or receive the job. | A different user is refused. | Live job |
+| REQ-NF-03 | G2 | An accepted quote does not change. | A later rate-card revision leaves the accepted quote unchanged. | Automated test |
+| REQ-NF-04 | G3 | A fulfillment failure stores the reason and a non-delivered state. | The job is `failed` or `in_revision`. | Live job |
+| REQ-NF-05 | G1 | Quote screen shows price, hours, rate, return time, deliverable, and checks before accept. | Those fields are visible. | Live UI check |
+| REQ-NF-06 | Every phase | Tests cover every path touched in the phase, and the live job is still required. | The phase record lists tests and the live job id. | Phase record |
 
 ---
 
-## 11. Deliverable requirements by request type
+## 11. Category specifications
 
-Each category requirement includes the inputs required to quote, the output, the quality bar, and the failure condition. One included revision applies to every category.
+If a required input is missing, the system asks for it and does not issue the quote. Default format is used when the client does not name a format.
 
-| ID | Request type | Required to quote | Client receives | Quality bar | Fails when |
+| ID | Type | Required inputs | Default deliverable | Default checks | Fails when |
 | --- | --- | --- | --- | --- | --- |
-| REQ-CAT-WR | Writing | Topic, audience, length or "standard", and format | The finished document in the requested format | Every acceptance check on the quote passes | The file is missing, empty, the wrong format, or a check fails |
-| REQ-CAT-TR | Translation | Source text or file, target language, and format | The translated file in that language and format | Every acceptance check passes, and the language matches the quote | The language or format does not match, or a check fails |
-| REQ-CAT-MK | Sales and marketing | The asset named, the offer, and the audience | Each named asset: campaign copy, SEO brief, ad set, email sequence, or landing page | Every named asset is present and every check passes | A named asset is missing, or a check fails |
-| REQ-CAT-DA | Data science and analytics | The source data, and the question to answer | The cleaned dataset, the analysis, and the chart or dashboard named on the quote | Figures in the analysis match the cleaned dataset | The dataset or the analysis is missing, or a figure does not match |
-| REQ-CAT-SW | Web, mobile, and software | The user flow, and whether data must be saved | The working app or code change at a URL the client can open | The quoted flow works. Saved data survives reload when the quote requires it | The URL does not open, the flow fails, or saved data is browser-only |
-| REQ-CAT-AI | AI and machine learning | The task the system must perform, and how the client will run it | The model, prompt system, or automation, plus the steps to run it | The client can run the delivered system and every check passes | The client cannot run it, or a check fails |
-| REQ-CAT-DE | Design and creative | The asset type, and any brand constraints supplied | The logo, graphic, UI, or presentation file in the named format | The file opens as that format and every check passes | The delivery is text describing the design, or the file does not open |
-| REQ-CAT-ME | Video, photo, and 3D | The source media, the requested format, and the edit | The edited media file in the requested format | The file opens as that format and every check passes | The delivery is a storyboard in place of the requested media, unless the quote named a storyboard |
-| REQ-CAT-AD | Admin support | The source material and the artifact type | The completed sheet, SOP, draft, or schedule | The artifact is complete against the quote and every check passes | The artifact is missing, or a check fails |
-| REQ-CAT-SU | Customer service | The threads or the reply rules, and the quoted period | The support replies and the handoff log | Every quoted thread has a reply, and the log names what was handed off | Replies or the log are missing |
-| REQ-CAT-FI | Accounting and consulting | The source figures and the workpaper or model requested | The workpaper, model, or bookkeeping file | The file contains the figures and every check passes | The file is missing, has no figures, or a check fails |
-| REQ-CAT-IT | IT and networking | The system, and the config, script, or runbook requested | The config, script, or runbook the client can apply | The client can apply the artifact by following it, and every check passes | The artifact cannot be applied as written, or a check fails |
-| REQ-CAT-EN | Engineering and architecture | The specification question, and any drawings or measurements supplied | The drawing, calculation, or specification file | The file contains the requested calculation or specification and every check passes | The file is missing, or a check fails |
-| REQ-CAT-LE | Legal | The document type and the facts supplied by the client | The draft document named on the quote | The draft matches the named document and every check passes | The delivery claims to be legal representation, or a check fails |
-
-If a required input is missing, the product asks for that input and does not issue the quote.
-
-Ongoing customer service or virtual assistance covers only the period and volume named on the quote. Further work is a new quote.
+| REQ-CAT-WR | Writing | Topic, audience, length, format | Markdown or the named format | The document addresses the request. The named format opens. | Missing, empty, wrong format, or a check fails |
+| REQ-CAT-TR | Translation | Source, target language, format | File in the target language | The language matches. The source content is present in translation. | Wrong language or format, or a check fails |
+| REQ-CAT-MK | Marketing | Named asset, offer, audience | Each named asset file | Every named asset is present. | A named asset is missing |
+| REQ-CAT-DA | Data | Source data, question | Cleaned CSV plus analysis | Figures match the cleaned data. | Dataset or analysis missing, or figures do not match |
+| REQ-CAT-SW | Software | User flow, whether data is saved | Openable URL | The quoted flow works. Saved data survives reload when required. | URL fails, flow fails, or storage is browser-only |
+| REQ-CAT-AI | AI | Task, how the client will run it | Runnable system plus run steps | The client can run it. | The client cannot run it |
+| REQ-CAT-DE | Design | Asset type, brand constraints if supplied | Named design file, SVG allowed only when the quote names SVG | The file opens as the named format. | Delivery is text, or the file does not open |
+| REQ-CAT-ME | Media | Source media, format, edit | Edited media in the named format | The file opens as that format. | A storyboard is delivered in place of the requested media |
+| REQ-CAT-AD | Admin | Source material, artifact type | Sheet, SOP, draft, or schedule | The artifact matches the quote. | Artifact missing |
+| REQ-CAT-SU | Support | Threads or reply rules, quoted period | Replies and handoff log | Every quoted thread has a reply. The log names the handoff. | Replies or log missing |
+| REQ-CAT-FI | Finance | Source figures, requested file | Workpaper, model, or bookkeeping file | The file contains the figures. | File missing or no figures |
+| REQ-CAT-IT | IT | System, requested artifact | Config, script, or runbook | The client can apply it by following it. | Artifact cannot be applied as written |
+| REQ-CAT-EN | Engineering | Question, drawings or measurements if supplied | Drawing, calculation, or specification | The file contains the requested calculation or specification. | File missing |
+| REQ-CAT-LE | Legal | Document type, client facts | Draft document | The draft matches the named document. It does not claim representation. | Representation is claimed, or a check fails |
 
 ---
 
-## 12. Non-functional requirements
+## 12. Phase plan
 
-**REQ-NF-01.** A quote shall be shown without waiting on fulfillment.  
-Accept: quote time is recorded separately from fulfillment time.
+A phase starts only after the previous phase Definition of Done has passed. G0 starts from this draft. The next phase does not start because code was written.
 
-**REQ-NF-02.** Quote, payment, and delivery actions shall require the job owner.  
-Accept: a different user cannot read or pay another client's job.
+Every phase fails if the job stalls on a missing secret, if a deliverable is a placeholder or a plan, or if a required quote, payment, or acceptance record is missing.
 
-**REQ-NF-03.** An accepted quote's price, hours, rate, checks, and deliverable shall not change.  
-Accept: a later rate-card revision leaves the accepted quote unchanged.
+### G0 — PRD review
 
-**REQ-NF-04.** Failure to fulfill shall leave the job failed or in revision, with the reason stored. A failed job shall not be shown as delivered.  
-Accept: a fulfillment error sets `failed` or `in_revision`.
+**Objective.** Agree the build contract.
 
-**REQ-NF-05.** The client screen shall show price, hours, rate, return time, deliverable, and acceptance checks before the accept action.  
-Accept: those fields are visible on the quote review screen.
+**In scope.** This PRD.
 
-**REQ-NF-06.** Every path touched in a phase shall have tests, and the phase gate shall still require the live job.  
-Accept: the phase record lists the tests run and the live job id.
+**Out of scope.** Product code changes.
 
----
+**Requirements.** Sections 1 through 16.
 
-## 13. Phase requirements and Definition of Done
+**Definition of Done.**
 
-A phase starts only after the previous phase Definition of Done has passed, except G0, which starts from this draft. A phase closes only when its own Definition of Done passes on the evidence named below. The next phase does not start because code was written.
+- [ ] A product reviewer accepts the goals, use cases, quote contract, category specifications, and proposed rules, or records replacements.
+- [ ] An engineering reviewer accepts the job record, state transitions, requirements, verification methods, and phase plan, or records replacements.
+- [ ] Every proposed rule in section 6.2 is locked or replaced.
+- [ ] The accepted version number is recorded.
+- [ ] No later phase has started.
 
-Rules that apply to every phase:
-
-- The phase fails if the job stalls on a missing secret.
-- The phase fails if the deliverable is a placeholder, a plan, or a restatement of the request.
-- The phase fails if a required quote, payment, or acceptance record is missing.
-- Tests cover every path touched in the phase. The live job is still required.
-- Team fulfillment can carry paid jobs during G4 through G9. Team fulfillment does not pass a category gate.
-
-### G0 — PRD
-
-**Requirements:** this PRD, including the rate card, the product Definition of Done, and the Definition of Done for G0 through G10.
-
-**Definition of Done:** the PRD is accepted, or revised and then accepted. No product build for a later phase starts before G0 is done.
-
-**Evidence:** the accepted PRD version.
+**Evidence.** The accepted PRD version and the two review records.
 
 ### G1 — Quote
 
-**Requirements:** REQ-CL-01, REQ-CL-02, REQ-CL-03, REQ-IN-01, REQ-IN-02, REQ-IN-03, REQ-QU-01 through REQ-QU-06, REQ-UI-01, REQ-NF-01, REQ-NF-05.
+**Objective.** A client can receive and act on a complete quote.
 
-**Definition of Done:** a live request returns every section 6 field from the stored rate card. The client can accept, revise, or decline. A revision produces a new quote. The quote succeeds with no model key and with no Upwork lookup. Price matches section 4.
+**In scope.** Intake, classification, pricing, quote storage, quote screen.
 
-**Evidence:** the live job id, the stored quote, and the quote screen.
+**Out of scope.** Payment enforcement, fulfillment.
+
+**Requirements.** REQ-IN-01 through REQ-IN-03, REQ-CL-01 through REQ-CL-03, REQ-QU-01 through REQ-QU-06, REQ-UI-01, REQ-NF-01, REQ-NF-05, REQ-NF-06.
+
+**Engineering deliverables.** Stored rate card. Quote writer that does not call a model and does not look up Upwork. Quote screen. Tests for classification, pricing, and invalid checks.
+
+**Definition of Done.**
+
+- [ ] UC-01 produces a stored writing quote for $50.00.
+- [ ] UC-02 asks for missing inputs and issues no quote.
+- [ ] UC-03 stores a new quote, and the old quote cannot be paid.
+- [ ] The same live request succeeds with the model key absent.
+- [ ] The quote screen shows every section 8 field before accept.
+- [ ] Automated tests for REQ-CL-01, REQ-CL-02, REQ-QU-02, and REQ-QU-06 pass.
+- [ ] Phase record lists the live job id and the tests run.
+
+**Evidence.** Live job id, stored quote, quote screen, test output.
 
 ### G2 — Payment
 
-**Requirements:** REQ-PAY-01 through REQ-PAY-04, REQ-NF-02, REQ-NF-03.
+**Objective.** Work starts only after the exact quoted price is paid.
 
-**Definition of Done:** work does not start until the full quoted price is paid. The charged amount equals the stored quote price. The return clock starts at successful payment. An accepted quote does not change.
+**In scope.** Payment amount, payment gate, return clock, job ownership.
 
-**Evidence:** the live job id, paid-at, return-at, and the rejected mismatched payment.
+**Out of scope.** Fulfillment quality.
 
-### G3 — Acceptance record
+**Requirements.** REQ-PAY-01 through REQ-PAY-04, REQ-NF-02, REQ-NF-03, REQ-NF-06.
 
-**Requirements:** REQ-AC-01 through REQ-AC-05, REQ-FU-06, REQ-NT-01, REQ-RE-01, REQ-RE-02, REQ-NF-04, and REQ-TM-01 through REQ-TM-03.
+**Engineering deliverables.** Payment amount read from the stored quote. Return-at written at payment. Owner check. Tests for amount mismatch and unpaid fulfillment.
 
-**Definition of Done:** a paid job can be team-fulfilled. Delivery marks every acceptance check passed or failed. The job cannot be marked delivered while any check fails. The included revision runs once. A late undelivered job offers the refund. The four client notices exist. The job record can be read back.
+**Definition of Done.**
 
-**Evidence:** one live paid job carried through team fulfillment to delivered or refunded, with the acceptance record and notices.
+- [ ] An accepted unpaid job produces no deliverable.
+- [ ] A payment for any amount other than the quote price is rejected.
+- [ ] Successful payment stores paid-at and return-at = paid-at + hours.
+- [ ] A different user cannot read or pay the job.
+- [ ] An accepted quote is unchanged after a rate-card revision.
+- [ ] Phase record lists the live job id and the tests run.
 
-### G4 — Writing
+**Evidence.** Live job id, payment record, rejected mismatch, test output.
 
-**Requirements:** REQ-CAT-WR, REQ-FU-01, REQ-FU-03.
+### G3 — Acceptance record and team fulfillment
 
-**Definition of Done:** one live paid writing job is fulfilled by the product. The client can download the document. Every acceptance check passes. The job is delivered by the return time, or marked late under REQ-AC-04.
+**Objective.** A paid job can be fulfilled by the team, checked, and closed or refunded under the locked rules.
 
-**Evidence:** the live job id, the downloaded file, and the acceptance record.
+**In scope.** Operator queue, acceptance record, revision, late flag, notices, job record.
+
+**Out of scope.** Product fulfillment of a category.
+
+**Requirements.** REQ-FU-02, REQ-FU-06, REQ-AC-01 through REQ-AC-05, REQ-TM-01 through REQ-TM-03, REQ-NT-01, REQ-RE-01, REQ-RE-02, REQ-NF-04, REQ-NF-06.
+
+**Engineering deliverables.** Operator queue. Acceptance runner. State transitions. Notices. Job record readback. Tests for failed checks and illegal delivery.
+
+**Definition of Done.**
+
+- [ ] UC-05 passes on a live paid job.
+- [ ] Every check is marked passed or failed.
+- [ ] A failed check cannot be marked delivered.
+- [ ] One included revision runs, and a second failure sets `failed`.
+- [ ] A late delivery sets the late flag.
+- [ ] The locked refund rule can move a job to `refunded`.
+- [ ] The four client notices exist.
+- [ ] The job record can be read back.
+- [ ] The category remains a named gap.
+- [ ] Phase record lists the live job id and the tests run.
+
+**Evidence.** Live job id, operator screen, acceptance record, notices, test output.
+
+### G4 — Writing fulfillment
+
+**Objective.** The product fulfills a paid writing job.
+
+**Requirements.** REQ-CAT-WR, REQ-FU-01, REQ-FU-03, REQ-NF-06.
+
+**Definition of Done.**
+
+- [ ] One live paid writing job is fulfilled by the product.
+- [ ] The client can download the document in the quoted format.
+- [ ] Every acceptance check passes.
+- [ ] The job is `delivered`, on time or marked late.
+- [ ] Phase record lists the live job id and the tests run.
+
+**Evidence.** Live job id, downloaded file, acceptance record.
 
 ### G5 — File categories
 
-**Requirements:** REQ-CAT-TR, REQ-CAT-MK, REQ-CAT-DA, REQ-CAT-AD, REQ-CAT-SU, REQ-CAT-FI, REQ-CAT-IT, REQ-CAT-EN, REQ-CAT-LE, REQ-FU-01, REQ-FU-03.
+**Objective.** The product fulfills each remaining file category.
 
-**Definition of Done:** each of those nine request types passes its section 11 requirement on a live paid job fulfilled by the product. The types are closed one at a time. A type that has not passed stays team-fulfilled.
+**Requirements.** REQ-CAT-TR, REQ-CAT-MK, REQ-CAT-DA, REQ-CAT-AD, REQ-CAT-SU, REQ-CAT-FI, REQ-CAT-IT, REQ-CAT-EN, REQ-CAT-LE, REQ-FU-01, REQ-FU-03, REQ-NF-06.
 
-**Evidence:** one live job id, deliverable, and acceptance record for each of the nine types.
+**Definition of Done.**
+
+- [ ] Translation has a passing product-fulfilled live job.
+- [ ] Marketing has a passing product-fulfilled live job.
+- [ ] Data has a passing product-fulfilled live job.
+- [ ] Admin has a passing product-fulfilled live job.
+- [ ] Support has a passing product-fulfilled live job.
+- [ ] Finance has a passing product-fulfilled live job.
+- [ ] IT has a passing product-fulfilled live job.
+- [ ] Engineering has a passing product-fulfilled live job.
+- [ ] Legal has a passing product-fulfilled live job.
+- [ ] Each type was closed separately. An unpassed type remains team-fulfilled.
+- [ ] Phase record lists each live job id and the tests run.
+
+**Evidence.** Nine live job ids, nine deliverables, nine acceptance records.
 
 ### G6 — Design and media
 
-**Requirements:** REQ-CAT-DE, REQ-CAT-ME, REQ-FU-03.
+**Objective.** The product returns real design and media files.
 
-**Definition of Done:** one live paid design job and one live paid media job each return the requested file type. A text stand-in fails. Every acceptance check passes.
+**Requirements.** REQ-CAT-DE, REQ-CAT-ME, REQ-FU-03, REQ-NF-06.
 
-**Evidence:** the two live job ids and the opened files.
+**Definition of Done.**
+
+- [ ] One live paid design job returns a file that opens as the quoted format.
+- [ ] One live paid media job returns a file that opens as the quoted format.
+- [ ] A text stand-in fails.
+- [ ] Every acceptance check on both jobs passes.
+- [ ] Phase record lists both live job ids and the tests run.
+
+**Evidence.** Two live job ids and the opened files.
 
 ### G7 — Software
 
-**Requirements:** REQ-CAT-SW, REQ-FU-04.
+**Objective.** The product returns working software.
 
-**Definition of Done:** one live paid software job returns a URL the client can open. The quoted flow works. If the quote says data is saved, the data survives reload. Browser-only storage fails the phase.
+**Requirements.** REQ-CAT-SW, REQ-FU-04, REQ-NF-06.
 
-**Evidence:** the live job id, the URL, and the reload result.
+**Definition of Done.**
+
+- [ ] UC-04 passes on a live paid software job.
+- [ ] The client can open the URL.
+- [ ] The quoted flow works.
+- [ ] Saved data survives reload.
+- [ ] Browser-only storage fails the job.
+- [ ] Phase record lists the live job id and the tests run.
+
+**Evidence.** Live job id, URL, reload result.
 
 ### G8 — AI
 
-**Requirements:** REQ-CAT-AI, REQ-FU-01.
+**Objective.** The product returns a system the client can run.
 
-**Definition of Done:** one live paid AI job returns a model, prompt system, or automation the client can run, and every acceptance check passes.
+**Requirements.** REQ-CAT-AI, REQ-FU-01, REQ-NF-06.
 
-**Evidence:** the live job id and the run result.
+**Definition of Done.**
+
+- [ ] One live paid AI job returns the system and the run steps.
+- [ ] The client can run it.
+- [ ] Every acceptance check passes.
+- [ ] Phase record lists the live job id and the tests run.
+
+**Evidence.** Live job id and run result.
 
 ### G9 — Mixed requests
 
-**Requirements:** REQ-FU-05, REQ-CL-01.
+**Objective.** One request can return more than one deliverable.
 
-**Definition of Done:** one live paid request that names more than one deliverable returns every named deliverable, and every acceptance check on every line passes.
+**Requirements.** REQ-FU-05, REQ-CL-01, REQ-NF-06.
 
-**Evidence:** the live job id and each delivered artifact.
+**Definition of Done.**
 
-### G10 — Product done
+- [ ] One live paid request names two deliverables.
+- [ ] The quote has two priced lines.
+- [ ] Both deliverables are returned.
+- [ ] Every check on both lines passes.
+- [ ] Phase record lists the live job id and the tests run.
 
-**Requirements:** every requirement in this PRD, and the product Definition of Done in section 15.
+**Evidence.** Live job id and both artifacts.
 
-**Definition of Done:** section 15 passes. No request type in section 11 still requires team fulfillment.
+### G10 — Final release
 
-**Evidence:** the G10 record listing each category's passing live job id, and confirmation that the team queue has no category still marked as a product gap.
+**Objective.** The product meets the final Definition of Done.
 
----
+**Requirements.** Every requirement in this PRD.
 
-## 14. Current state
+**Definition of Done.** Section 13 is fully checked.
 
-This section is the baseline on 2026-12-31. It is not a claim of completion.
-
-- G0 is not done. This PRD is a draft.
-- The repository can store a quote with hours, price, return time, and acceptance checks, and it can route a non-software quote to a file fulfillment step.
-- Price still depends on a configured hourly rate, and intake still calls the model before a quote exists. A live writing request failed with no quote when the model key was absent.
-- Price is not yet computed from the stored rate card in section 4.
-- Payment enforcement is off in local configuration.
-- No request type in section 11 has a proven completed client job in this environment. Two local salon booking builds failed with no artifacts.
-- G1 through G10 are not done.
+**Evidence.** The G10 record listing each category's passing live job id, and the release checklist.
 
 ---
 
-## 15. Product Definition of Done
+## 13. Final Definition of Done
 
-The product is done only when all of the following are true:
+The product is releasable only when every item below is checked.
 
-1. A client can submit any request type in section 11, in their own words, with files, links, and examples.
-2. The product issues one quote containing every field in section 6, priced from the stored rate card, with no Upwork lookup and with no model key required to issue the quote.
-3. The client can accept, request a change, or decline. A change produces a new quote.
-4. Work starts only after the full quoted price is paid. The charged amount equals the stored quote price.
-5. The return clock starts when payment succeeds. Return times are stated in America/Los_Angeles.
-6. The product produces every deliverable named on the quote, in the format required by section 11.
-7. Every acceptance check is marked passed or failed. The job is delivered only when every check has passed.
-8. One revision inside the quoted scope is included. A failed revision follows the refund rule in section 3.
-9. A late undelivered job follows the late remedy in section 3.
-10. The client is notified when the quote is ready, when payment succeeds, when the work is delivered, and when the job is late.
-11. Each job record stores the quote, payment, fulfiller, deliverable, acceptance results, state, paid-at, return-at, and delivered-at.
-12. Every request type in section 11 has passed its category gate on a live paid job fulfilled by the product.
-13. A mixed request returns every named deliverable.
-14. Team fulfillment is no longer required for any request type in section 11.
-15. G0 through G9 have each passed their Definition of Done.
+- [ ] G0 through G9 have each passed their Definition of Done.
+- [ ] GOAL-01 through GOAL-06 pass.
+- [ ] A client can submit every request type in section 11, in their own words, with attachments.
+- [ ] Every complete request receives a stored quote with every section 8 field, priced from the stored rate card.
+- [ ] Quote issuance does not require a model key and does not look up Upwork.
+- [ ] The client can accept, change, or decline. A change produces a new quote.
+- [ ] Work starts only after full payment of the stored quote price.
+- [ ] Return-at equals paid-at plus specialist hours, shown in America/Los_Angeles.
+- [ ] The product returns every named deliverable in the required format.
+- [ ] A job is `delivered` only when every acceptance check passed.
+- [ ] The locked revision and refund rules are implemented.
+- [ ] The four client notices are implemented.
+- [ ] Every job record in section 9.1 can be read back.
+- [ ] Each of the 14 request types has a passing product-fulfilled live job.
+- [ ] A mixed request returns every named deliverable.
+- [ ] No request type still requires team fulfillment.
+- [ ] The release record lists the live job id for each request type.
 
-Until every item above is true, the product is not done.
-
----
-
-## 16. Out of scope
-
-- Upwork bidding, proposals, or freelancer profiles.
-- A monthly hosting subscription as the product price.
-- Pitch decks, growth experiments, and the factory standing wall.
-- Licensed legal representation.
-- Changing an accepted quote's price after payment, except through a new quote for changed scope.
-- Recurring work beyond the period and volume named on the quote.
+Until every box is checked, the product is not done.
 
 ---
 
-## 17. Risks
+## 14. Current system gap
+
+Baseline on 2026-12-31. This is not a claim of completion.
+
+| Area | Current system | Required |
+| --- | --- | --- |
+| Intake | `runIntake()` calls `classifyRequest()`, which calls the model, before a quote exists. A live writing job failed with no quote when the model key was absent. | REQ-CL-03, REQ-IN-01 |
+| Pricing | `parseHourlyRateCents` throws unless `SPECIALIST_HOURLY_RATE_CENTS` is set. Price is not read from the rate card in section 7. | REQ-QU-02 |
+| Quote screen | Shows price, hours, return time, and checks when those fields exist. Does not show every section 8 field. | REQ-UI-01 |
+| Payment | Payment can use stored `quote_json`. `REQUIRE_PAYMENT` is off in local configuration. | REQ-PAY-01 through REQ-PAY-04 |
+| Fulfillment | Non-software quotes can be routed to a file step. Software still uses the app-build path. Design and media plans emit SVG. Media delivery of a storyboard does not meet REQ-CAT-ME. | Section 11 |
+| Acceptance | Check text matching exists. Job states, refunds, operator queue, and the four notices are not the contract in sections 9 and 10. | G3 |
+| Proof | No request type has a completed client job in this environment. Two local booking builds failed with no artifacts. | G4 through G10 |
+| Phases | G0 through G10 are not done. | Section 12 and section 13 |
+
+---
+
+## 15. Traceability
+
+| Goal | Requirements | Phase |
+| --- | --- | --- |
+| GOAL-01 | REQ-IN-01, REQ-IN-03, REQ-QU-01, REQ-CL-03 | G1 |
+| GOAL-02 | REQ-QU-02, REQ-CL-02 | G1 |
+| GOAL-03 | REQ-QU-03, REQ-PAY-01, REQ-PAY-02 | G1, G2 |
+| GOAL-04 | REQ-AC-01, REQ-AC-02, REQ-FU-01 | G3, G4–G9 |
+| GOAL-05 | REQ-PAY-03, REQ-AC-04 | G2, G3 |
+| GOAL-06 | REQ-CAT-WR through REQ-CAT-LE, REQ-FU-05 | G4–G10 |
+
+---
+
+## 16. Risks
 
 | Risk | Handling |
 | --- | --- |
-| Hour estimates are wrong | Calibration in section 4.7. Quotes stay assumed correct until that rule fires. |
-| A rate needs to change | Written rate-card revision. Accepted quotes stay frozen. Quoting never waits on an outside price lookup. |
-| A category cannot yet be fulfilled by the product | Team fulfills the paid quote. The category stays a named gap. |
-| A request cannot be quoted from the text alone | Ask only for the missing inputs in section 11. |
-| Software delivery stores data only in the browser | REQ-FU-04 fails the job. |
-| Delivery is late or the revision still fails | Section 3 refund rules. The job is not marked delivered. |
+| Hour estimates are wrong | Calibration after 10 completed jobs of a type. Future quotes only. |
+| A rate must change | Written rate-card revision. Accepted quotes stay frozen. |
+| A category cannot yet be product-fulfilled | Team fulfills the paid job. The category stays a named gap. |
+| Required input is missing | Ask for that input. Do not quote. |
+| Software stores data only in the browser | REQ-FU-04 fails the job. |
+| Delivery is late or the revision still fails | Apply the locked remedy in section 6.2. Do not mark the job delivered. |
 
----
-
-## 18. Requirement index
-
-P0, required by G3: REQ-CL-01, REQ-CL-02, REQ-CL-03, REQ-IN-01, REQ-IN-02, REQ-IN-03, REQ-QU-01, REQ-QU-02, REQ-QU-03, REQ-QU-04, REQ-QU-05, REQ-QU-06, REQ-UI-01, REQ-PAY-01, REQ-PAY-02, REQ-PAY-03, REQ-PAY-04, REQ-FU-02, REQ-FU-06, REQ-AC-01, REQ-AC-02, REQ-AC-03, REQ-AC-04, REQ-AC-05, REQ-TM-01, REQ-TM-02, REQ-TM-03, REQ-NT-01, REQ-RE-01, REQ-RE-02, REQ-NF-01, REQ-NF-02, REQ-NF-03, REQ-NF-04, REQ-NF-05, REQ-NF-06.
-
-P1, required by the category gates and G10: REQ-FU-01, REQ-FU-03, REQ-FU-04, REQ-FU-05, and REQ-CAT-WR through REQ-CAT-LE.
+Calibration rule, unchanged: after 10 completed jobs of one type, revise base hours if median actual/quoted hours is outside 0.80 to 1.25, and stop assuming capacity if return time was missed on more than 2 of those 10 jobs.
