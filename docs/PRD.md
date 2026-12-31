@@ -1,6 +1,6 @@
 # AgentBox Product Requirements Document
 
-**Version:** 3.0  
+**Version:** 3.1  
 **Date:** 2026-12-31  
 **Status:** Draft for agreement. This document governs AgentBox. The March 2026 app-builder PRD is archived at `docs/archive/PRD-app-builder-2026-03.md` and does not govern new work.  
 **Supersedes:** token-priced app builds, the `$23/month` hosting offer, and any roadmap that treats quoting as the finished product.
@@ -76,33 +76,32 @@ Price is never taken from model tokens, hosting fees, or a client-typed amount.
 Every quote is priced in this order:
 
 1. Classify the request to one request type in section 8. If the request matches a specialty row in section 4.3, use that specialty.
-2. Set the hourly rate from the rate table. The rate is the median hourly rate Upwork clients posted for that category or specialty.
+2. Read the hourly rate from the AgentBox rate card in section 4.3. The rate card is stored in the product. Quote time reads that stored card.
 3. Estimate specialist hours with the hour rules in section 4.4. Hours are the time a capable specialist needs with AI assistance. They are not model runtime.
 4. Price = specialist hours × hourly rate.
 5. Round the price to the nearest dollar.
 6. The minimum price is one specialist hour at that quote's hourly rate.
 7. Show the client the request type, the specialist hours, the hourly rate, and the price.
 
-The team's capability changes the hours. It does not add a markup on top of the market rate. The client pays the rate buyers already post for that kind of work, for the hours this team needs.
+The client, the operator, and the quote job do not look up a price on Upwork. The rate used on a quote is the number already written on the AgentBox rate card.
 
-A single team-wide rate is rejected. Posted Upwork rates in the October–November 2026 sample run from $10 an hour for admin and customer service to $55 an hour for legal. One blended rate would overcharge admin work and undercharge legal work.
+The team's capability changes the hours. It does not add a markup on top of the rate card. The client pays the card rate for that kind of work, for the hours this team needs.
 
-### 4.2 Why this benchmark
+A single team-wide rate is not used. The rate card sets a different hourly rate for each request type, from $10.00 for admin and customer service to $55.00 for legal. One blended rate would overcharge admin work and undercharge legal work.
 
-Two public numbers describe Upwork, and they are not the same number:
+### 4.2 Where the rate card comes from
 
-- **What clients post.** Upsight measured 36,076 hourly Upwork jobs posted from 2026-10-11 to 2026-11-09 that showed an hourly range. The rate is the midpoint of that range. The marketplace median was $20. Category medians are in section 4.3. Source: [Upwork hourly rates by category, 2026](https://www.upsight.fyi/blog/upwork-hourly-rates-by-category-2026).
-- **What freelancers advertise.** Upwork's own guide describes profile rates, which run higher than posted job budgets. Those profile rates are what sellers ask. They are not the price the client has already shown they will pay.
+The launch rate card is written in this PRD. Those numbers are the rates AgentBox charges. They were set once, before any quote, from published category rates. After launch, a quote uses the stored card only.
 
-AgentBox prices from the client-posted median. That is the benchmark a buyer can compare with the job they would otherwise post.
+The published source used to set the launch card: Upsight measured 36,076 hourly Upwork jobs posted from 2026-10-11 to 2026-11-09 that showed an hourly range, and published the median midpoint by category. Source: [Upwork hourly rates by category, 2026](https://www.upsight.fyi/blog/upwork-hourly-rates-by-category-2026). That publication is the origin of the launch numbers. It is not a step in quoting.
 
-Expert-level jobs in the same sample posted a median of $30, against $20 for all jobs. AgentBox does not apply that expert premium at launch. The launch price stays on the category median. After 10 paid jobs, quoted price is compared with the price those jobs would have carried on Upwork. A rate change after that comparison is a revision of this PRD, and it does not rewrite an accepted quote.
+A later rate-card change is a written revision of section 4.3. The revision changes new quotes only. An accepted quote keeps the rate stored on that quote.
 
-### 4.3 Rate table
+### 4.3 Rate card
 
-Rates are US dollars per specialist hour. Cents are the stored unit.
+Rates are US dollars per specialist hour. Cents are the stored unit. This table is the rate card.
 
-| Request type | Benchmark row | Median posted rate | Cents |
+| Request type | Rate card row | Hourly rate | Cents |
 | --- | --- | --- | --- |
 | Writing | Writing | $25.00 | 2500 |
 | Translation | Translation | $17.50 | 1750 |
@@ -121,7 +120,7 @@ Rates are US dollars per specialist hour. Cents are the stored unit.
 
 Specialty rows override the request-type rate when the request matches:
 
-| Specialty | Median posted rate | Cents |
+| Specialty | Hourly rate | Cents |
 | --- | --- | --- |
 | Content writing | $25.00 | 2500 |
 | Translation and localization | $18.50 | 1850 |
@@ -142,11 +141,11 @@ Specialty rows override the request-type rate when the request matches:
 | DevOps and solution architecture | $42.50 | 4250 |
 | Corporate and contract law | $60.00 | 6000 |
 
-Photo editing has no specialty row with at least 200 rated jobs in that sample. A photo request uses the Design & Creative rate of $22.50.
+A photo request uses the design rate of $22.50.
 
 A request that spans more than one type is split into deliverables. Each deliverable is priced at its own rate and hours. The quote total is the sum. The quote lists each line.
 
-The rate table is versioned. Refreshing the table requires a new 30-day sample with the same method: hourly jobs that posted a range, rate equal to the midpoint, median by category. A refresh changes new quotes only.
+The rate card is versioned. The launch version is `rate-card-2026-12-31`. A new version changes new quotes only.
 
 ### 4.4 Hour rules
 
@@ -256,11 +255,11 @@ Every request receives one quote before work starts. The quote contains all of t
 | Acceptance checks | Observable checks the client can verify without reading code |
 | Assumptions | Gaps that were filled, so the client can correct them |
 | Specialist hours | From section 4.4 |
-| Hourly rate | From section 4.3 |
+| Hourly rate | From the stored rate card in section 4.3 |
+| Rate card version | The version used to price the quote |
 | Price | Hours times rate, rounded to the nearest dollar, at least one hour |
 | Return time | Section 4.5, in America/Los_Angeles |
 | Payment due | Full price, up front |
-| Rate table version | The version used to price the quote |
 
 The client can accept the quote, request changes, or decline. Declining ends the job with no charge.
 
@@ -289,8 +288,8 @@ Accept: a live request with the model key absent still returns a complete quote.
 **REQ-QU-01.** Every request shall receive a quote containing every field in section 6.  
 Accept: a saved quote record contains every field, and the client screen shows every field.
 
-**REQ-QU-02.** Price shall be computed only by section 4.  
-Accept: a writing quote of 2 hours is priced at 2 × the writing rate, and the token-price path is not used.
+**REQ-QU-02.** Price shall be computed only by section 4, from the rate card stored in the product.  
+Accept: a writing quote of 2 hours is priced at 2 × the stored writing rate of $25.00, the token-price path is not used, and the quote succeeds with no Upwork lookup.
 
 **REQ-QU-03.** The client shall be able to accept, revise, or decline.  
 Accept: each action is available on the quote screen and changes job state.
@@ -430,7 +429,7 @@ This section is the baseline on 2026-12-31. It is not a claim of completion.
 
 - The repository can store a quote with hours, price, return time, and acceptance checks, and it can route a non-software quote to a file fulfillment step.
 - Price still depends on a configured hourly rate, and intake still calls the model before a quote exists. A live writing request failed with no quote when the model key was absent.
-- Price is not yet computed from the category rate table in section 4.
+- Price is not yet computed from the stored rate card in section 4.
 - Payment enforcement is off in local configuration.
 - No request type in section 8 has a proven completed client job in this environment. Two local salon booking builds failed with no artifacts.
 - The March 2026 PRD describes an app builder priced from tokens plus hosting. That product is not the destination in this document.
@@ -452,7 +451,7 @@ This section is the baseline on 2026-12-31. It is not a claim of completion.
 | Risk | Handling |
 | --- | --- |
 | Hour estimates are wrong | Calibration in section 4.7. Quotes stay assumed correct until that rule fires. |
-| Category rates move | Versioned rate table. Accepted quotes stay frozen. |
+| A rate needs to change | Written rate-card revision. Accepted quotes stay frozen. Quoting never waits on an outside price lookup. |
 | A category cannot yet be fulfilled by the product | Team fulfills the paid quote. The category stays a named gap. |
 | A request cannot be quoted from the text alone | Ask only the locking questions in REQ-IN-03. |
 | Software delivery stores data only in the browser | REQ-FU-04 fails the job. |
