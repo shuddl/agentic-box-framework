@@ -1,8 +1,11 @@
 /**
  * Quote contract for every client request.
- * Price is specialist hours times the configured hourly rate.
+ * The model prices the request. SPECIALIST_HOURLY_RATE_CENTS may still inform
+ * return-time estimates. It does not set priceCents on concierge quotes.
  * Return time assumes capacity until that assumption is adjusted.
  */
+
+import { splitMilestones } from '../../../features/concierge/shared/milestones';
 
 export const REQUEST_TYPES = [
   'writing',
@@ -34,10 +37,13 @@ export interface ClientQuote {
   specialistHours: number;
   hourlyRateCents: number;
   priceCents: number;
+  firstMilestoneCents: number;
+  secondMilestoneCents: number;
   quotedAt: string;
   returnAt: string;
   returnTimeZone: 'America/Los_Angeles';
-  paymentDue: 'full_upfront';
+  paymentDue: 'half_upfront';
+  revisionsIncluded: 3;
 }
 
 const TYPE_PATTERNS: Array<{ type: RequestType; pattern: RegExp }> = [
@@ -114,6 +120,9 @@ export function buildClientQuote(input: {
   if (!input.deliverable.trim()) throw new Error('Quote deliverable is required.');
   if (acceptanceChecks.length === 0) throw new Error('Quote needs at least one acceptance check.');
 
+  const priceCents = priceFromHours(input.specialistHours, input.hourlyRateCents);
+  const { firstMilestoneCents, secondMilestoneCents } = splitMilestones(priceCents);
+
   return {
     restatedRequest: input.restatedRequest.trim(),
     requestType,
@@ -124,25 +133,31 @@ export function buildClientQuote(input: {
     assumptions: input.assumptions.map((item) => item.trim()).filter(Boolean),
     specialistHours: input.specialistHours,
     hourlyRateCents: input.hourlyRateCents,
-    priceCents: priceFromHours(input.specialistHours, input.hourlyRateCents),
+    priceCents,
+    firstMilestoneCents,
+    secondMilestoneCents,
     quotedAt: quotedAt.toISOString(),
     returnAt: returnAtFromHours(quotedAt, input.specialistHours),
     returnTimeZone: 'America/Los_Angeles',
-    paymentDue: 'full_upfront',
+    paymentDue: 'half_upfront',
+    revisionsIncluded: 3,
   };
 }
 
 export function paymentMatchesQuote(amountCents: number, quote: ClientQuote): boolean {
-  return amountCents === quote.priceCents;
+  return amountCents === quote.firstMilestoneCents;
 }
 
 export function resolvePaymentAmountCents(quoteJson: string | null, requestedAmountCents?: number): number {
   if (quoteJson) {
-    const quote = JSON.parse(quoteJson) as { priceCents?: number };
-    if (!quote.priceCents || quote.priceCents < 50) {
-      throw new Error('Quote price is missing');
+    const quote = JSON.parse(quoteJson) as { firstMilestoneCents?: number; priceCents?: number };
+    if (Number.isInteger(quote.firstMilestoneCents) && (quote.firstMilestoneCents as number) >= 50) {
+      return quote.firstMilestoneCents as number;
     }
-    return quote.priceCents;
+    if (Number.isInteger(quote.priceCents) && (quote.priceCents as number) >= 50) {
+      return splitMilestones(quote.priceCents as number).firstMilestoneCents;
+    }
+    throw new Error('Quote price is missing');
   }
   if (!requestedAmountCents || requestedAmountCents < 50) {
     throw new Error('Invalid amount');

@@ -213,9 +213,12 @@ export interface UserFacingProposal {
   acceptanceChecks?: string[];
   specialistHours?: number;
   hourlyRateCents?: number;
+  firstMilestoneCents?: number;
+  secondMilestoneCents?: number;
+  revisionsIncluded?: 3;
   returnAt?: string;
   returnTimeZone?: string;
-  paymentDue?: 'full_upfront';
+  paymentDue?: 'half_upfront';
 }
 
 // === Builder UI types (new) ===

@@ -110,7 +110,10 @@ interface UserFacingProposal {
   hourlyRateCents?: number;
   returnAt?: string;
   returnTimeZone?: 'America/Los_Angeles';
-  paymentDue?: 'full_upfront';
+  firstMilestoneCents?: number;
+  secondMilestoneCents?: number;
+  revisionsIncluded?: 3;
+  paymentDue?: 'half_upfront';
   quote?: ClientQuote;
 }
 
@@ -2210,6 +2213,9 @@ RULES:
     proposal.specialistHours = quote.specialistHours;
     proposal.hourlyRateCents = quote.hourlyRateCents;
     proposal.priceCents = quote.priceCents;
+    proposal.firstMilestoneCents = quote.firstMilestoneCents;
+    proposal.secondMilestoneCents = quote.secondMilestoneCents;
+    proposal.revisionsIncluded = quote.revisionsIncluded;
     proposal.returnAt = quote.returnAt;
     proposal.returnTimeZone = quote.returnTimeZone;
     proposal.paymentDue = quote.paymentDue;
