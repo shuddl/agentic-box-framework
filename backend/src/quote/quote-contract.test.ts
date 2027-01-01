@@ -33,7 +33,7 @@ describe('quote contract', () => {
     expect(returnAtFromHours(quotedAt, 2)).toBe('2026-12-31T10:00:00.000Z');
   });
 
-  it('builds a full-upfront quote with acceptance checks', () => {
+  it('builds a half-upfront quote with acceptance checks', () => {
     const quote = buildClientQuote({
       restatedRequest: 'Write a one-page bakery menu',
       deliverable: 'A markdown menu file',
@@ -48,15 +48,20 @@ describe('quote contract', () => {
 
     expect(quote.requestType).toBe('writing');
     expect(quote.priceCents).toBe(30000);
-    expect(quote.paymentDue).toBe('full_upfront');
+    expect(quote.firstMilestoneCents).toBe(15000);
+    expect(quote.secondMilestoneCents).toBe(15000);
+    expect(quote.paymentDue).toBe('half_upfront');
+    expect(quote.revisionsIncluded).toBe(3);
     expect(quote.returnAt).toBe('2026-12-31T11:00:00.000Z');
     expect(quote.returnTimeZone).toBe('America/Los_Angeles');
-    expect(paymentMatchesQuote(30000, quote)).toBe(true);
-    expect(paymentMatchesQuote(15000, quote)).toBe(false);
+    expect(paymentMatchesQuote(15000, quote)).toBe(true);
+    expect(paymentMatchesQuote(30000, quote)).toBe(false);
   });
 
-  it('charges the stored quote price instead of a client-supplied amount', () => {
-    expect(resolvePaymentAmountCents(JSON.stringify({ priceCents: 30000 }), 100)).toBe(30000);
+  it('charges the first milestone instead of a client-supplied amount', () => {
+    expect(resolvePaymentAmountCents(JSON.stringify({ priceCents: 30000, firstMilestoneCents: 15000 }), 100)).toBe(15000);
+    expect(resolvePaymentAmountCents(JSON.stringify({ priceCents: 30001 }), 100)).toBe(15001);
+    expect(() => resolvePaymentAmountCents(JSON.stringify({}), 100)).toThrow(/Quote price is missing/);
     expect(() => resolvePaymentAmountCents(null, 20)).toThrow(/Invalid amount/);
   });
 
