@@ -3,40 +3,17 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useStore } from '@/store';
-import { listGoals, createGoal, listTemplates, getFactoryStanding, isApiError, type AppTemplate, type GoalListItem, type FactoryStanding } from '@/lib/api';
+import { listGoals, createGoal, getFactoryStanding, isApiError, type GoalListItem, type FactoryStanding } from '@/lib/api';
 import StandingWall from './StandingWall';
-import ChatInput from '@/components/builder/ChatInput';
+import CategoryEntry from '@features/concierge/frontend/CategoryEntry';
+import {
+  composeIntakeInstruction,
+  goalTypeForCategory,
+  type IntakeStartPayload,
+} from '@features/concierge/shared/intake-copy';
 import ProjectCard from './ProjectCard';
 import TopBar from '@/components/builder/TopBar';
 import type { Goal, GoalType, GoalStatus } from '@/types';
-
-/**
- * ICP-tuned starter prompts for non-technical business owners.
- * Each prompt maps to a specific, relatable pain point that lowers the barrier to entry.
- *
- * Assumptions:
- * - "Book appointments", "Follow up with leads", "Manage my clients" cover the three
- *   most common pain points for SMB owners (see docs/icp.md)
- * - Prompt copy uses plain English to give the intake flow enough signal
- *   to generate highly relevant discovery questions
- */
-const STARTER_PROMPTS = [
-  {
-    label: 'Book appointments online',
-    prompt:
-      'I need a way for my clients to book appointments with me online. They should be able to see my available times, pick a slot, and get a confirmation. Send them a reminder the day before.',
-  },
-  {
-    label: 'Follow up with leads',
-    prompt:
-      "I keep losing track of people who are interested in my business. I need something that shows me who I haven't followed up with and reminds me to reach out before they go cold.",
-  },
-  {
-    label: 'Manage my clients',
-    prompt:
-      'I need one place where I can see all my clients, what we\'re working on together, and what\'s coming up next. Right now everything is scattered across texts, emails, and notes.',
-  },
-];
 
 /**
  * Comparison data: AgentBox vs hiring a developer.
@@ -81,20 +58,9 @@ export default function HomeView() {
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [inputValue, setInputValue] = useState('');
-  // API-sourced templates — falls back to STARTER_PROMPTS if empty or errored
-  const [templates, setTemplates] = useState<AppTemplate[]>([]);
   const [standing, setStanding] = useState<FactoryStanding | null>(null);
   const [standingError, setStandingError] = useState<string | null>(null);
   const [standingLoading, setStandingLoading] = useState(true);
-
-  const trimmedInput = (inputValue || '').trim();
-  const starterPromptOptions =
-    templates
-      .flatMap((template) => {
-        const prompt = template.promptTemplate.trim();
-        return prompt ? [{ label: template.name, prompt }] : [];
-      });
 
   useEffect(() => {
     let cancelled = false;
@@ -152,22 +118,17 @@ export default function HomeView() {
     return () => { cancelled = true; };
   }, [setProjects, setHydrated]);
 
-  // Fetch templates from the API on mount.
-  // Errors are silently swallowed — the UI falls back to STARTER_PROMPTS.
-  useEffect(() => {
-    listTemplates().then(setTemplates).catch(() => {});
-  }, []);
-
-  const handleCreate = async (message: string, goalType?: GoalType) => {
+  const handleCreate = async (message: string, goalType?: GoalType, title?: string) => {
     if (isCreating) return;
     setIsCreating(true);
     setCreateError(null);
 
     try {
-      const res = await createGoal(message, undefined, goalType || 'build');
+      const projectTitle = (title || message).slice(0, 80);
+      const res = await createGoal(message, projectTitle, goalType || 'build');
       const newProject: Goal = {
         id: res.id,
-        title: message.slice(0, 80),
+        title: projectTitle,
         description: message,
         type: goalType || 'build',
         status: 'queued',
@@ -221,11 +182,10 @@ export default function HomeView() {
     }
   };
 
-  /** Handle starter prompt card click by filling the goal input. */
-  const handleStarterPromptClick = (prompt: string | undefined) => {
-    const trimmedPrompt = (prompt || '').trim();
-    if (!trimmedPrompt) return;
-    setInputValue(trimmedPrompt);
+  const handleGuidedStart = (payload: IntakeStartPayload) => {
+    const instruction = composeIntakeInstruction(payload);
+    const businessName = payload.answers[0]?.trim();
+    void handleCreate(instruction, goalTypeForCategory(payload.category), businessName);
   };
 
   return (
@@ -254,11 +214,11 @@ export default function HomeView() {
             className="type-mono-sm max-w-sm animate-stagger-up"
             style={{ animationDelay: '200ms' }}
           >
-            Describe what you need in plain English. AgentBox builds it, puts it online, and sets up AI assistants to keep things running.
+            Choose a starting example or name another request. AgentBox asks a few short questions, then takes it from there.
           </p>
 
           {/* First-visit explainer — dismissed on first interaction or manually */}
-          {!localStorage.getItem('agentbox_onboarded') && !trimmedInput && (
+          {!localStorage.getItem('agentbox_onboarded') && (
             <div
               className="w-full max-w-md border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-4 py-3 animate-stagger-up"
               style={{ animationDelay: '240ms' }}
@@ -267,7 +227,7 @@ export default function HomeView() {
                 <div className="space-y-1.5">
                   <p className="font-mono text-[11px] font-medium text-[var(--text-primary)]">How it works</p>
                   <ol className="space-y-1 font-mono text-[10px] text-[var(--text-secondary)]">
-                    <li>1. Tell us what your business needs</li>
+                    <li>1. Pick a starting example, or name something else</li>
                     <li>2. Answer a few quick questions</li>
                     <li>3. Review what we&apos;ll build and approve</li>
                     <li>4. Your tools are live in minutes — with AI assistants included</li>
@@ -284,21 +244,12 @@ export default function HomeView() {
             </div>
           )}
 
-          {/* Chat input */}
+          {/* Guided category entry — cards and questions, not a blank chat box */}
           <div
             className="w-full animate-stagger-up"
             style={{ animationDelay: '280ms' }}
           >
-            <ChatInput
-              onSend={handleCreate}
-              disabled={isCreating}
-              placeholder="e.g. I need my clients to book appointments and pay online..."
-              mode="centered"
-              showGoalTypes
-              value={inputValue}
-              onValueChange={setInputValue}
-              showGhostText
-            />
+            <CategoryEntry onStart={handleGuidedStart} disabled={isCreating} />
           </div>
 
           {/* Pricing signal */}
@@ -308,31 +259,6 @@ export default function HomeView() {
           >
             Priced by specialist hours. You agree to the quote and pay in full before work starts.
           </p>
-
-          {/* ICP-tuned starter prompt chips — shown when input is empty.
-              Source: API templates when available, STARTER_PROMPTS as fallback.
-              Performance: both data sources are available synchronously or near-instantly,
-              so no loading state is shown — chips just appear when templates load. */}
-          {!trimmedInput && (
-            <div
-              className="flex flex-wrap items-center gap-2 w-full animate-stagger-up"
-              style={{ animationDelay: '360ms' }}
-            >
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--text-tertiary)] mr-1">
-                Try:
-              </span>
-              {(starterPromptOptions.length > 0 ? starterPromptOptions : STARTER_PROMPTS).map((s) => (
-                <button
-                  key={s.label}
-                  onClick={() => handleStarterPromptClick(s.prompt)}
-                  disabled={isCreating}
-                  className="border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--text-secondary)] transition-all hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] active:scale-[0.97] disabled:opacity-40"
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
-          )}
 
           {/* Error toast */}
           {createError && (
