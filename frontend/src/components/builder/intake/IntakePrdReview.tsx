@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import type { UserFacingProposal, CanonicalPrd } from '@/types';
+import AlignmentBlueprint from '@features/concierge/frontend/AlignmentBlueprint';
+import type { VividAlignmentBlueprint } from '@features/concierge/shared/types';
 
 // Legacy props for pitch deck / PRD studio flows that still send a CanonicalPrd
 interface LegacyProps {
@@ -11,7 +13,7 @@ interface LegacyProps {
   priceCents: number;
   estimatedTokens?: number;
   isSmartShortcut?: boolean;
-  onApprove: (paymentIntentId?: string) => void;
+  onApprove: (paymentIntentId?: string, alignmentBlueprint?: VividAlignmentBlueprint) => void;
   onRevise: (feedback: string) => void;
   isSubmitting?: boolean;
 }
@@ -24,7 +26,7 @@ interface ProposalProps {
   priceCents: number;
   estimatedTokens?: number;
   isSmartShortcut?: boolean;
-  onApprove: (paymentIntentId?: string) => void;
+  onApprove: (paymentIntentId?: string, alignmentBlueprint?: VividAlignmentBlueprint) => void;
   onRevise: (feedback: string) => void;
   isSubmitting?: boolean;
 }
@@ -50,6 +52,17 @@ export default function IntakePrdReview({
   void estimatedTokensProp;
 
   // Consultative flow — user-facing proposal
+  if (proposal?.alignmentBlueprint) {
+    return (
+      <AlignmentBlueprint
+        blueprint={proposal.alignmentBlueprint}
+        isSubmitting={isSubmitting}
+        onApprove={(alignmentBlueprint) => onApprove(undefined, alignmentBlueprint)}
+        onRevise={onRevise}
+      />
+    );
+  }
+
   if (proposal) {
     return (
       <div className="animate-intake-card-enter w-full max-w-[540px] border-2 border-[var(--border)] bg-[var(--bg-secondary)] overflow-hidden">

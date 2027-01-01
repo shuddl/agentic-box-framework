@@ -219,6 +219,7 @@ export interface UserFacingProposal {
   returnAt?: string;
   returnTimeZone?: string;
   paymentDue?: 'half_upfront';
+  alignmentBlueprint?: import('@features/concierge/shared/types').VividAlignmentBlueprint;
 }
 
 // === Builder UI types (new) ===

@@ -42,6 +42,7 @@ import {
   OnPlanReviewData
 } from '@/types/streaming';
 import { streamGoal } from '@/lib/api';
+import { shouldAppendAssistantMessage, shouldAppendIntakeReview } from '@/lib/intake-review-dedup';
 import type { BuildStep, GoalStatus, CheckpointState, HumanTaskPriority, DesignPhilosophy, CanonicalPrd } from '@/types';
 import type { SlideSpec } from '@/types/presentation-types';
 
@@ -307,6 +308,8 @@ export function useStreamToChat(projectId: string | null) {
 
       onOutput: (data: OnOutputData) => {
         if (!mounted) return;
+        const existing = useStore.getState().messagesByProject[projectId] ?? [];
+        if (!shouldAppendAssistantMessage(existing, data.content)) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,
@@ -402,6 +405,8 @@ export function useStreamToChat(projectId: string | null) {
 
       onIntakePrdReview: (data: OnIntakePrdReviewData) => {
         if (!mounted) return;
+        const existing = useStore.getState().messagesByProject[projectId] ?? [];
+        if (!shouldAppendIntakeReview(existing)) return;
         addMessage(projectId, {
           id: makeId(),
           projectId,

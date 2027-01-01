@@ -30,8 +30,14 @@ import type { IntakeQuestion, IntakeAnswer } from './intake-questions';
 import { formatPrdSummary, buildPresentationSystemPrompt } from './prd-helpers';
 import { evaluateAcceptance, softwareDeliverableText, usesBrowserOnlyStorage } from '../quote/acceptance';
 import { buildFulfillmentPrompt, fulfillmentPlan, normalizeDeliverable } from '../quote/fulfillment';
-import { buildClientQuote, parseHourlyRateCents, paymentMatchesQuote, type ClientQuote, type RequestType } from '../quote/quote-contract';
+import { paymentMatchesQuote, type ClientQuote, type RequestType } from '../quote/quote-contract';
 import type { CanonicalPrd, PresentationVariant, PrdPage, PhaseGate } from './prd-helpers';
+import { buildConciergeQuote } from '../../../features/concierge/backend/quote';
+import { compileAlignment, parseGuidedIntake, prdReviewReconnect } from '../../../features/concierge/backend/intake';
+import { hashBlueprint } from '../../../features/concierge/shared/hash';
+import { blueprintWalkthrough } from '../../../features/concierge/shared/blueprint';
+import type { VividAlignmentBlueprint } from '../../../features/concierge/shared/types';
+import type { ConciergeQuote } from '../../../features/concierge/shared/types';
 
 type CheckpointMode = 'phase' | 'milestone';
 type CheckpointState = 'idle' | 'running' | 'awaiting_input' | 'replanning' | 'resumed';
@@ -114,7 +120,8 @@ interface UserFacingProposal {
   secondMilestoneCents?: number;
   revisionsIncluded?: 3;
   paymentDue?: 'half_upfront';
-  quote?: ClientQuote;
+  quote?: ClientQuote | ConciergeQuote;
+  alignmentBlueprint?: VividAlignmentBlueprint;
 }
 
 // PresentationVariant — imported from ./prd-helpers
@@ -157,6 +164,8 @@ interface IntakeState {
   };
   assumptions?: Array<{ field: string; assumption: string; confirmed: boolean }>;
   prdVersion?: number;
+  alignmentBlueprint?: VividAlignmentBlueprint;
+  scopeHash?: string;
 }
 
 interface TaskState {
@@ -2128,6 +2137,7 @@ Respond ONLY with valid JSON (no markdown):
   "requestType": "writing|translation|marketing|data|software|ai|design|media|admin|support|finance|it|engineering|legal",
   "deliverable": "The exact file, URL, or service result the client receives",
   "specialistHours": 2,
+  "priceCents": 25000,
   "acceptanceChecks": [
     "An observable check the finished work must pass"
   ]
@@ -2145,6 +2155,7 @@ RULES:
 - nextSteps: 2-3 items
 - ourAssumptions: 2-4 things inferred from context that the user should confirm
 - specialistHours: positive number of specialist hours required to finish the deliverable
+- priceCents: the fixed price for this request in integer cents. You set this price. Do not compute it from hours times a rate.
 - acceptanceChecks: 2-5 observable checks the finished work must pass
 - requestType: one of writing, translation, marketing, data, software, ai, design, media, admin, support, finance, it, engineering, legal
 - NEVER mention: HTML, CSS, JavaScript, API, database, localStorage, component, endpoint, deploy, server`,
@@ -2191,9 +2202,9 @@ RULES:
       });
       proposal.addOnMonthlyCents = 0; // All included in flat hosting
     }
-    const hourlyRateCents = parseHourlyRateCents(this.appEnv.SPECIALIST_HOURLY_RATE_CENTS);
     const specialistHours = Number(raw.specialistHours);
-    const quote = buildClientQuote({
+    const modelPriceCents = Number(raw.priceCents);
+    const quote = buildConciergeQuote({
       restatedRequest: (raw.restatedRequest as string) || instruction,
       requestType: raw.requestType as string | undefined,
       deliverable: (raw.deliverable as string) || proposal.whatSuccessLooksLike || proposal.theIdea,
@@ -2203,15 +2214,14 @@ RULES:
         ? (raw.acceptanceChecks as string[])
         : [proposal.whatSuccessLooksLike || 'The deliverable matches the agreed request'],
       assumptions: proposal.ourAssumptions,
-      specialistHours,
-      hourlyRateCents,
+      modelPriceCents,
+      specialistHours: Number.isFinite(specialistHours) && specialistHours > 0 ? specialistHours : 2,
     });
     proposal.restatedRequest = quote.restatedRequest;
     proposal.requestType = quote.requestType;
     proposal.deliverable = quote.deliverable;
     proposal.acceptanceChecks = quote.acceptanceChecks;
     proposal.specialistHours = quote.specialistHours;
-    proposal.hourlyRateCents = quote.hourlyRateCents;
     proposal.priceCents = quote.priceCents;
     proposal.firstMilestoneCents = quote.firstMilestoneCents;
     proposal.secondMilestoneCents = quote.secondMilestoneCents;
@@ -2223,11 +2233,24 @@ RULES:
     proposal.basePriceCents = quote.priceCents;
     proposal.totalMonthlyCents = 0;
 
+    const guided = parseGuidedIntake(instruction);
+    const compiled = await compileAlignment({
+      businessName: guided?.businessName || proposal.productName,
+      requestText: guided?.requestText || instruction,
+      answers: guided?.answers?.length ? guided.answers : [proposal.productName, proposal.whatSuccessLooksLike, ''],
+      modelPriceCents: quote.priceCents,
+    });
+    proposal.alignmentBlueprint = compiled.blueprint;
+    proposal.priceCents = compiled.blueprint.totalPriceCents;
+    proposal.firstMilestoneCents = compiled.blueprint.firstMilestoneCents;
+    proposal.secondMilestoneCents = compiled.blueprint.secondMilestoneCents;
+
     await this.persistQuote(quote);
+    await this.persistBlueprint(compiled.blueprint);
     return proposal;
   }
 
-  private async persistQuote(quote: ClientQuote): Promise<void> {
+  private async persistQuote(quote: ClientQuote | ConciergeQuote): Promise<void> {
     if (!this.state) return;
     try {
       await this.appEnv.DB.prepare('UPDATE tasks SET quote_json = ?, updated_at = ? WHERE id = ?')
@@ -2239,7 +2262,32 @@ RULES:
     }
   }
 
-  private async assertSoftwareAcceptance(quote: ClientQuote): Promise<void> {
+  private async persistBlueprint(blueprint: VividAlignmentBlueprint, scopeHash?: string): Promise<void> {
+    if (!this.state) return;
+    if (this.state.intakeState) {
+      this.state.intakeState.alignmentBlueprint = blueprint;
+      if (scopeHash) this.state.intakeState.scopeHash = scopeHash;
+      if (this.state.intakeState.userFacingProposal) {
+        this.state.intakeState.userFacingProposal.alignmentBlueprint = blueprint;
+        this.state.intakeState.userFacingProposal.priceCents = blueprint.totalPriceCents;
+        this.state.intakeState.userFacingProposal.firstMilestoneCents = blueprint.firstMilestoneCents;
+        this.state.intakeState.userFacingProposal.secondMilestoneCents = blueprint.secondMilestoneCents;
+      }
+    }
+    await this.persist();
+    try {
+      await this.appEnv.DB.prepare(
+        'UPDATE tasks SET blueprint_json = ?, scope_hash = COALESCE(?, scope_hash), updated_at = ? WHERE id = ?'
+      )
+        .bind(JSON.stringify(blueprint), scopeHash ?? null, new Date().toISOString(), this.state.taskId)
+        .run();
+    } catch (error) {
+      // Columns land with the later concierge migration. Intake state still holds the blueprint.
+      console.log('blueprint_column_persist_skipped', { taskId: this.state.taskId, error: String(error) });
+    }
+  }
+
+  private async assertSoftwareAcceptance(quote: ClientQuote | ConciergeQuote): Promise<void> {
     if (!this.state?.activePreviewId) {
       throw new Error('Software deliverable has no preview to check.');
     }
@@ -2267,7 +2315,7 @@ RULES:
     }
   }
 
-  private async fulfillAgreedQuote(quote: ClientQuote): Promise<void> {
+  private async fulfillAgreedQuote(quote: ClientQuote | ConciergeQuote): Promise<void> {
     if (!this.state) return;
     this.state.status = 'executing';
     this.broadcast('status', { status: 'executing', message: 'Producing the agreed deliverable...' });
@@ -3061,9 +3109,20 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
     intake.assumptions = intake.assumptions || [];
     intake.prdVersion = intake.prdVersion || 0;
 
+    // Guided category-card intake already collected the business answers.
+    // Chat then walks the buyer through the alignment document.
+    const guidedIntake = parseGuidedIntake(this.state.instruction);
+    if (guidedIntake && intake.consultantPhase === 'GREET') {
+      this.broadcast('output', {
+        content: `Thanks, ${guidedIntake.businessName}. I have what I need to write your alignment document.`,
+      });
+      intake.consultantPhase = 'PRD_DRAFT';
+      await this.persist();
+    }
+
     // ── Fast-track: skip conversation for clear, detailed prompts ──
     const isDetailedPrompt = classification.ambiguityScore <= 2;
-    if (isDetailedPrompt && intake.consultantPhase === 'GREET') {
+    if (!guidedIntake && isDetailedPrompt && intake.consultantPhase === 'GREET') {
       console.log('intake_fast_track', { taskId: this.state.taskId, ambiguity: classification.ambiguityScore });
       this.broadcast('output', {
         content: `Got it — your request is clear. Building your plan now.`,
@@ -3231,7 +3290,7 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
       this.generateCanonicalPrd(classification, intake.answers),
     ]);
 
-    proposal.priceCents = proposal.quote?.priceCents ?? proposal.priceCents;
+    proposal.priceCents = proposal.alignmentBlueprint?.totalPriceCents ?? proposal.quote?.priceCents ?? proposal.priceCents;
 
     // Inject conversation-derived assumptions into proposal
     if (intake.assumptions && intake.assumptions.length > 0) {
@@ -3245,9 +3304,13 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
 
     intake.userFacingProposal = proposal;
     intake.canonicalPrd = prd;
+    intake.alignmentBlueprint = proposal.alignmentBlueprint;
     intake.consultantPhase = 'PRD_REVIEW';
     intake.prdVersion = (intake.prdVersion || 0) + 1;
     await this.persist();
+    if (proposal.alignmentBlueprint) {
+      this.broadcast('output', { content: blueprintWalkthrough(proposal.alignmentBlueprint) });
+    }
 
     // Phase PRD_REVIEW: Existing approval/revision loop
     let proposalAction = '';
@@ -3274,10 +3337,17 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
           this.generateCanonicalPrd(classification, intake.answers),
         ]);
 
-        revisedProposal.priceCents = revisedProposal.quote?.priceCents ?? revisedProposal.priceCents;
+        revisedProposal.priceCents = revisedProposal.alignmentBlueprint?.totalPriceCents
+          ?? revisedProposal.quote?.priceCents
+          ?? revisedProposal.priceCents;
         Object.assign(proposal, revisedProposal);
         intake.canonicalPrd = revisedPrd;
+        intake.alignmentBlueprint = revisedProposal.alignmentBlueprint;
+        intake.scopeHash = undefined;
         await this.persist();
+        if (proposal.alignmentBlueprint) {
+          this.broadcast('output', { content: blueprintWalkthrough(proposal.alignmentBlueprint) });
+        }
       }
     }
 
@@ -3830,7 +3900,30 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
       );
     }
 
+    if (actionType === 'toggle_assumption') {
+      if (intake.prdApproved || intake.scopeHash) {
+        return new Response(
+          JSON.stringify({ error: 'This plan is already approved. Request a new approval to change it.' }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, message: 'Assumed choices can change until you approve.' }));
+    }
+
     if (actionType === 'approve') {
+      const acceptedBlueprint = (body.blueprint as VividAlignmentBlueprint | undefined)
+        ?? intake.alignmentBlueprint
+        ?? intake.userFacingProposal?.alignmentBlueprint;
+      if (acceptedBlueprint && intake.prdApproved && intake.scopeHash) {
+        const nextHash = await hashBlueprint(acceptedBlueprint);
+        if (nextHash !== intake.scopeHash) {
+          return new Response(
+            JSON.stringify({ error: 'This plan is already approved. Request a new approval to change it.' }),
+            { status: 409, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+      }
+
       // ── Payment verification guard (skipped when payment not required) ──────────
       const requirePayment = this.appEnv.REQUIRE_PAYMENT !== 'false' && this.appEnv.DEV_BYPASS_AUTH !== 'true';
       if (requirePayment) {
@@ -3853,7 +3946,9 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
             { status: 402, headers: { 'Content-Type': 'application/json' } }
           );
         }
-        const quote = intake.userFacingProposal?.quote;
+        const quote = acceptedBlueprint
+          ? { firstMilestoneCents: acceptedBlueprint.firstMilestoneCents }
+          : intake.userFacingProposal?.quote;
         if (quote && !paymentMatchesQuote(paymentRecord.amount_cents, quote)) {
           return new Response(
             JSON.stringify({ error: 'Payment amount does not match the agreed quote' }),
@@ -3879,9 +3974,28 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
       }
       // ── End payment verification ────────────────────────────────────
 
+      if (acceptedBlueprint) {
+        intake.alignmentBlueprint = acceptedBlueprint;
+        intake.scopeHash = await hashBlueprint(acceptedBlueprint);
+        await this.persistBlueprint(acceptedBlueprint, intake.scopeHash);
+        if (intake.userFacingProposal?.quote) {
+          const quote = {
+            ...intake.userFacingProposal.quote,
+            priceCents: acceptedBlueprint.totalPriceCents,
+            firstMilestoneCents: acceptedBlueprint.firstMilestoneCents,
+            secondMilestoneCents: acceptedBlueprint.secondMilestoneCents,
+          };
+          intake.userFacingProposal.quote = quote;
+          await this.persistQuote(quote);
+        }
+      }
+
       intake.prdApproved = true;
       intake.status = 'confirmed';
-      intake.agreedPriceCents = intake.userFacingProposal?.quote?.priceCents || intake.canonicalPrd?.priceCents || 0;
+      intake.agreedPriceCents = intake.alignmentBlueprint?.totalPriceCents
+        || intake.userFacingProposal?.quote?.priceCents
+        || intake.canonicalPrd?.priceCents
+        || 0;
       if (intake.canonicalPrd) {
         this.state.canonicalPrd = JSON.stringify(intake.canonicalPrd);
         this.state.inputs = {
@@ -3898,7 +4012,11 @@ STATUS: pass=clearly met, warn=partially met or minor concerns, fail=not met`,
         this.pendingIntakeAction = { type: 'approve' };
         await this.persist();
       }
-      return new Response(JSON.stringify({ ok: true, agreedPriceCents: intake.agreedPriceCents }));
+      return new Response(JSON.stringify({
+        ok: true,
+        agreedPriceCents: intake.agreedPriceCents,
+        scopeHash: intake.scopeHash,
+      }));
     }
 
     if (actionType === 'revise') {
@@ -7774,6 +7892,22 @@ render();
               })}\n\n`
             )
           );
+          const replay = this.state.intakeState ? prdReviewReconnect(this.state.intakeState) : null;
+          if (replay?.walkthrough) {
+            controller.enqueue(
+              encoder.encode(`event: output\ndata: ${JSON.stringify({ content: replay.walkthrough })}\n\n`)
+            );
+          }
+          if (replay) {
+            controller.enqueue(
+              encoder.encode(
+                `event: intake_prd_review\ndata: ${JSON.stringify({
+                  proposal: replay.proposal,
+                  priceCents: replay.priceCents,
+                })}\n\n`
+              )
+            );
+          }
         }
       },
       cancel: (controller) => {
