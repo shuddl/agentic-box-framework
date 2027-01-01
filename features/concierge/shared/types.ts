@@ -23,3 +23,39 @@ export interface ConciergeQuote {
   paymentDue: 'half_upfront';
   revisionsIncluded: 3;
 }
+
+export interface AlignmentSwap {
+  id: string;
+  label: string;
+  priceDeltaCents: number;
+}
+
+export interface AssumedDefault {
+  id: string;
+  label: string;
+  choice: string;
+  priceDeltaCents: number;
+  selectedSwapId: string | null;
+  swaps: AlignmentSwap[];
+}
+
+export interface BlueprintDeliverable {
+  id: string;
+  label: string;
+}
+
+/**
+ * Buyer-facing alignment document compiled before payment.
+ * Toggles stay open until approval. Approval records a SHA-256 of this object.
+ */
+export interface VividAlignmentBlueprint {
+  businessName: string;
+  previewHeadline: string;
+  deliverables: BlueprintDeliverable[];
+  exclusions: string[];
+  assumedDefaults: AssumedDefault[];
+  totalPriceCents: number;
+  firstMilestoneCents: number;
+  secondMilestoneCents: number;
+  revisionsIncluded: 3;
+}

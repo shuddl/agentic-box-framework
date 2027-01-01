@@ -61,12 +61,16 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     }
   };
 
-  const handleIntakeApprove = async (paymentIntentId?: string) => {
+  const handleIntakeApprove = async (
+    paymentIntentId?: string,
+    alignmentBlueprint?: import('@features/concierge/shared/types').VividAlignmentBlueprint
+  ) => {
     setIntakeSubmitting(true);
     try {
       await sendIntakeAction(message.projectId, {
         type: 'approve',
         ...(paymentIntentId ? { paymentIntentId } : {}),
+        ...(alignmentBlueprint ? { blueprint: alignmentBlueprint } : {}),
       });
       updateMessage(message.projectId, message.id, { approvalStatus: 'approved' });
     } catch {} finally {

@@ -144,7 +144,7 @@ export function buildClientQuote(input: {
   };
 }
 
-export function paymentMatchesQuote(amountCents: number, quote: ClientQuote): boolean {
+export function paymentMatchesQuote(amountCents: number, quote: { firstMilestoneCents: number }): boolean {
   return amountCents === quote.firstMilestoneCents;
 }
 
